@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 19 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 33 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -37,7 +37,8 @@ Table SYS_tbMenu {
 
 // ---------------------------------------------------------------------------
 // 編碼/序號管理資料表（各模組統一發號，取代各自 DateTime.Now 拼字串）
-// 編碼規則四段組成：DocType-OrgCode-PeriodKey-Seq，格式樣板由程式碼定義；
+// 編碼規則四段組成：DocType-OrgCode-PeriodKey-Seq，格式樣板由程式碼定義；Seq 左補零 4 碼，
+// 允許不分部門的模組 OrgCode 為空字串時省略該段（如 PA-RD-20260911-0042、DOC-20260702-0001）；
 // PeriodKey 歸零週期統一固定為「日」，格式固定為 YYYYMMDD。
 // 不是計數器，每發行一個號碼即一列，PK 本身保證不會重複發放，同時就是發行歷程。
 // ---------------------------------------------------------------------------
@@ -195,7 +196,7 @@ Table DOC_tbDocument [headercolor: #8e44ad] {
   OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼；不分部門時為空字串']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼，格式 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
-  DocumentId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生']
+  DocumentId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼、空 OrgCode 省略該段，如 DOC-RD-20260702-0001）']
   DocumentName varchar(100) [not null, note: '書表／文件名稱']
   Description varchar(500) [note: '文件說明']
   LatestVersionNo integer [note: '目前主要發行版本號；NULL 表示尚未發行']
@@ -250,16 +251,36 @@ Table DOC_ttDocumentAttachment [headercolor: #8e44ad] {
   Note: '文件附件關聯；每筆固定關聯至特定文件版本，BizTableName/BizDataId 為多型關聯'
 }
 
+Table DOC_ttDocumentPermission [headercolor: #8e44ad] {
+  Id integer [pk, increment, note: '流水號']
+  DocumentId varchar(40) [not null, note: '文件代碼 (FK: DOC_tbDocument.DocumentId)']
+  TargetType varchar(10) [not null, note: '授權對象類型：PUBLIC/USER/GROUP/ORG；多筆規則採 OR，沒有規則時拒絕']
+  User_No varchar(20) [note: 'TargetType=USER 時的使用者帳號 (FK: SYS_tbUser.User_No)']
+  UserGroup_id integer [note: 'TargetType=GROUP 時的群組 id (FK: SYS_tbGroup.Id)']
+  Org_id integer [note: 'TargetType=ORG 時的組織 id (FK: SYS_tbOrg.Id)，授權包含下層組織']
+  PermissionLevel varchar(10) [not null, note: 'READ 或 EDIT；EDIT 隱含 READ；PUBLIC 僅能 READ']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+  update_dt timestamp [note: '最後更新時間']
+  update_user varchar(20) [note: '最後更新人員']
+
+  Indexes {
+    DocumentId
+  }
+
+  Note: '文件存取權限；PUBLIC 對所有人（含未登入者）開放讀取，指定 USER/GROUP/ORG 可部分公開；CHECK 與部分唯一索引詳 PostgreSQL DDL'
+}
+
 // ---------------------------------------------------------------------------
 // 電子簽核資料表
 // ---------------------------------------------------------------------------
 
 Table WF_tbDefine [headercolor: #16a085] {
   DocType varchar(4) [pk, not null, default: 'WFD', note: '樣板類型碼，固定為 WFD']
-  OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼；不分部門時為空字串']
-  PeriodKey varchar(8) [pk, not null, note: '日期序列碼，依歸零週期：YYYY／YYYYMM／YYYYMMDD']
+  OrgCode varchar(10) [pk, not null, note: '歸屬組織代碼；必填不可為空字串（CHECK OrgCode <> ''），邏輯對應 SYS_tbOrg.Code；不代表使用範圍，發起權限見 WF_tbDefineInitiatorPermission']
+  PeriodKey varchar(8) [pk, not null, note: '日期序列碼，固定 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
-  DefineId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生']
+  DefineId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼，如 WFD-IT-20260702-0001）']
   VersionNo integer [note: '目前正式且已發行的版本號；必須指向同一 DefineId 下已存在且 Published_dt 非 NULL 的版本；NULL 表示尚未發行']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
   insert_user varchar(20) [note: '建立人員']
@@ -271,6 +292,25 @@ Table WF_tbDefine [headercolor: #16a085] {
   }
 
   Note: '流程定義主檔／版本索引表；DefineId 為複合 PK 的衍生唯一鍵'
+}
+
+Table WF_tbDefineInitiatorPermission [headercolor: #16a085] {
+  Id integer [pk, increment, note: '流水號']
+  DefineId varchar(40) [not null, note: '流程定義代碼 (FK: WF_tbDefine.DefineId)；權限不綁定流程版本']
+  TargetType varchar(10) [not null, note: '授權對象類型：ALL/USER/GROUP/ORG；多筆規則採 OR，沒有規則時拒絕']
+  User_No varchar(20) [note: 'TargetType=USER 時的使用者帳號 (FK: SYS_tbUser.User_No)']
+  UserGroup_id integer [note: 'TargetType=GROUP 時的群組 id (FK: SYS_tbGroup.Id)']
+  Org_id integer [note: 'TargetType=ORG 時的組織 id (FK: SYS_tbOrg.Id)，授權包含下層組織']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+  update_dt timestamp [note: '最後更新時間']
+  update_user varchar(20) [note: '最後更新人員']
+
+  Indexes {
+    DefineId
+  }
+
+  Note: '流程發起權限；CHECK 限制 TargetType 與唯一目標欄位一致；部分唯一索引防止重複對象（詳 PostgreSQL DDL）'
 }
 
 Table WF_tbDefineProcess [headercolor: #16a085] {
@@ -300,10 +340,12 @@ Table WF_tbDefineNode [headercolor: #16a085] {
   PrevNodeCode varchar(20) [note: '父流程節點；同一版本自我參考 FK；起始關卡為 NULL；多個節點可共用以形成平行分支']
   RejectNodeCode varchar(20) [note: '退回流程節點；同一版本自我參考 FK；NULL 表示交由簽核引擎預設處理']
   NodeSeq integer [not null, note: '由 PrevNodeCode 與流程圖計算後回填的拓撲排序快取']
-  NodeType varchar(20) [not null, note: '節點行為／流程控制類型：Approve/Countersign/Notify/Gateway']
-  ApproveMode varchar(20) [note: '決策／過關規則：Single/AndSign/OrSign；Notify/Gateway 時為 NULL']
+  NodeType varchar(20) [not null, note: '設計期節點類型：Start/Approve/Notify/Gateway/Condition(條件分歧)/Initiator/End；會辦於流程發起後以執行期 COORDINATE 動態加入']
+  ApproveMode varchar(20) [note: '決策／過關規則：Approve 使用 Single/AndSign/OrSign；其他節點為 NULL']
   TimeoutDays integer [not null, default: 7, note: '逾時天數']
-  TimeoutAction varchar(20) [not null, default: 'RETURN_TO_INITIATOR', note: '逾時處理類型：RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT']
+  TimeoutAction varchar(20) [default: 'RETURN_TO_INITIATOR', note: '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件']
+  IsDigitalSignature boolean [not null, default: false, note: '是否數位簽章；true 時本關卡同意/退件須以自然人憑證簽章；僅 Approve 節點可為 true']
+  ConditionJson jsonb [note: '條件分歧規則；僅 Condition 必填（JSON 物件），其他為 NULL；{rules:[{name,to,logic:AND|OR,conditions:[{field,op,value}]}],default}；rules 依序判斷，第一個成立者決定走向，皆不成立走 default']
   update_dt timestamp [note: '更新時間']
   update_user varchar(20) [note: '更新人員']
   insert_dt timestamp [not null, default: `now()`, note: '新增時間']
@@ -313,7 +355,44 @@ Table WF_tbDefineNode [headercolor: #16a085] {
     (DefineId, VersionNo, NodeSeq) [unique]
   }
 
-  Note: '流程定義關卡節點表；允許流程循環，NodeSeq 僅供查詢/顯示與應用層推演；應用層提供可完成性分析與警示，是否發行及設計是否完整由流程設計師決定；Approve/Countersign 必須指定 ApproveMode，Notify/Gateway 不適用；已發行版本不得編輯或更新，版本控制由應用層處理'
+  Note: '流程定義關卡節點表；設計期節點為 Start/Approve/Notify/Gateway/Condition/Initiator/End，Condition 依 ConditionJson 擇一分支前進；會辦不是設計期節點，須於流程發起後以 COORDINATE 動態加入；允許流程循環，NodeSeq 僅供查詢/顯示與應用層推演；應用層提供可完成性分析與警示；Approve 必須指定 ApproveMode，其他節點不適用；已發行版本不得編輯或更新'
+}
+
+Table WF_tbDefineGatewayGroup [headercolor: #16a085] {
+  DefineId varchar(40) [pk, not null, note: '流程定義代碼 (PK，與 VersionNo 組成 FK: WF_tbDefineProcess)']
+  VersionNo integer [pk, not null, note: '流程版本號 (PK，與 DefineId 組成 FK: WF_tbDefineProcess)']
+  GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼，同一流程版本下唯一']
+  SplitNodeCode varchar(20) [not null, note: '分流開始 Gateway X (FK: WF_tbDefineNode)']
+  GatewayNodeCode varchar(20) [not null, note: '合流 Gateway Y (FK: WF_tbDefineNode)']
+  JoinMode varchar(20) [not null, default: 'AND', note: '合流規則；目前僅支援 AND，等待節點皆成功完成']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+  update_dt timestamp [note: '最後修改時間']
+  update_user varchar(20) [note: '最後修改人員']
+
+  Indexes {
+    (DefineId, VersionNo, SplitNodeCode) [unique]
+    (DefineId, VersionNo, GatewayNodeCode) [unique]
+  }
+
+  Note: '設計期 Gateway 群組；明確配對分流 X 與合流 Y；兩者須為不同 Gateway 節點；每群組至少一個等待端點，另列 WF_tbDefineGatewayGroupNode；發行前由應用層驗證分支可達性、等待端點完整性與巢狀群組'
+}
+
+Table WF_tbDefineGatewayGroupNode [headercolor: #16a085] {
+  DefineId varchar(40) [pk, not null, note: '流程定義代碼 (PK，組成 FK: WF_tbDefineGatewayGroup)']
+  VersionNo integer [pk, not null, note: '流程版本號 (PK，組成 FK: WF_tbDefineGatewayGroup)']
+  GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼 (PK，FK: WF_tbDefineGatewayGroup)']
+  NodeCode varchar(20) [pk, not null, note: 'Y 合流前必須完成的末端節點，如 A2/B/C2 (FK: WF_tbDefineNode)']
+  WaitNodeSeq integer [not null, note: '等待節點列舉順序；同群組唯一，不代表流程先後']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+
+  Indexes {
+    (DefineId, VersionNo, GatewayGroupCode, WaitNodeSeq) [unique]
+    (DefineId, VersionNo, NodeCode)
+  }
+
+  Note: '設計期合流等待端點；A→A2、B、C→C2 的等待清單應記錄 A2/B/C2，而非分支起點；端點屬於同流程版本且不能是 X/Y，由應用層驗證'
 }
 
 Table WF_tbDefineNodeApprover [headercolor: #16a085] {
@@ -321,8 +400,8 @@ Table WF_tbDefineNodeApprover [headercolor: #16a085] {
   VersionNo integer [pk, not null, note: '流程版本號 (FK: WF_tbDefineNode.VersionNo)']
   NodeCode varchar(20) [pk, not null, note: '關卡代碼 (FK: WF_tbDefineNode.NodeCode)']
   ApproverSeq integer [pk, not null, note: '簽核人序號，由 1 起算；僅代表資料列識別，不代表簽核順序']
-  ApproveRole varchar(20) [note: 'Approve/Countersign 時為簽核角色；Notify 時為被知會角色；由程式碼定義']
-  ApproveUser_No varchar(20) [note: 'Approve/Countersign 時為簽核人員；Notify 時為被知會人員 (FK: SYS_tbUser.User_No)']
+  ApproveRole varchar(20) [note: 'Approve 時為簽核角色；Notify 時為被知會角色；由程式碼定義；與 ApproveUser_No 擇一']
+  ApproveUser_No varchar(20) [note: 'Approve 時為簽核人員；Notify 時為被知會人員 (FK: SYS_tbUser.User_No)；與 ApproveRole 擇一']
   update_dt timestamp [note: '更新時間']
   update_user varchar(20) [note: '更新人員']
   insert_dt timestamp [not null, default: `now()`, note: '新增時間']
@@ -332,7 +411,7 @@ Table WF_tbDefineNodeApprover [headercolor: #16a085] {
     ApproveUser_No
   }
 
-  Note: '流程定義關卡簽核人表；Notify 節點中記錄被知會對象；ApproveRole 或 ApproveUser_No 至少填一；Gateway 不可配置簽核人；已發行版本不得編輯或更新，版本控制由應用層處理'
+  Note: '流程定義關卡簽核人表；Notify 節點中記錄被知會對象；ApproveRole 與 ApproveUser_No 每列擇一填寫（多個對象請新增多列，由 ApproveMode 決定過關規則）；Gateway 不可配置簽核人；已發行版本不得編輯或更新，版本控制由應用層處理'
 }
 
 Table WF_tbDefineField [headercolor: #16a085] {
@@ -370,7 +449,7 @@ Table WF_ttProcess [headercolor: #16a085] {
   OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼，格式 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
-  Id varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生；展示用衍生欄位，非本表 PK']
+  Id varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼、空 OrgCode 省略該段，如 WF-IT-20260702-0001）；展示用衍生欄位，非本表 PK']
   DefineId varchar(40) [not null, note: '關聯使用的流程定義代碼 (與 DefineVersionNo 組成 FK: WF_tbDefineProcess)']
   DefineVersionNo integer [not null, note: '發起時固定使用的流程版本號；正式送出時由應用層驗證當時等於 WF_tbDefine.VersionNo 且已發行，送出後不受目前版本切換影響；與 DefineId 組成 FK: WF_tbDefineProcess']
   BizTableName varchar(100) [note: '綁定的業務系統／表名；由程式碼定義，非資料庫 FK；簽核中鎖檔由應用層處理']
@@ -395,7 +474,7 @@ Table WF_ttProcess [headercolor: #16a085] {
     (BizTableName, BizDataId) // 一般索引，供應用層檢查進行中流程；不具唯一性
   }
 
-  Note: '流程實例表；固定參照發起當下採用的流程版本；平行分支以下游 Gateway 作為合流標記，等待合流時 CurrentNodeCode 指向 Gateway，分支完成判斷與推進由應用層在同一交易維護；DRAFT/IN_PROGRESS/APPROVED/WITHDRAWN 狀態與時間欄位亦由應用層維護；WITHDRAWN 時受影響節點更新為 REJECTED'
+  Note: '流程實例表；固定參照發起當下採用的流程版本；正式送出時複製 Gateway 群組及等待端點至執行期快照；CurrentNodeCode 只代表性指向目前位置，不作平行待辦判斷；合流依等待端點由應用層在同一交易、冪等地判斷與推進；DRAFT/IN_PROGRESS/APPROVED/WITHDRAWN 狀態與時間欄位亦由應用層維護'
 }
 
 Table WF_ttProcessFormValue [headercolor: #16a085] {
@@ -418,10 +497,12 @@ Table WF_ttProcessNode [headercolor: #16a085] {
   PrevNodeCode varchar(20) [note: '父流程節點；同一流程實例自我參考 FK；起始關卡為 NULL；多個節點可共用以形成平行分支']
   RejectNodeCode varchar(20) [note: '退回流程節點；同一流程實例自我參考 FK；NULL 表示交由簽核引擎預設處理']
   NodeSeq integer [not null, note: '由 PrevNodeCode 與流程圖計算後回填的拓撲排序快取']
-  NodeType varchar(20) [not null, note: '節點行為／流程控制類型：Approve/Countersign/Notify/Gateway，或動態插入的 PRE_ADD/POST_ADD/COORDINATE']
-  ApproveMode varchar(20) [note: '決策／過關規則：Single/AndSign/OrSign；Notify/Gateway 時為 NULL']
+  NodeType varchar(20) [not null, note: '設計期快照：Start/Approve/Notify/Gateway/Condition/Initiator/End；執行期動態插入：PRE_ADD/POST_ADD/COORDINATE']
+  ApproveMode varchar(20) [note: '決策／過關規則：Approve/PRE_ADD/POST_ADD/COORDINATE 使用 Single/AndSign/OrSign；其他節點為 NULL']
   TimeoutDays integer [not null, default: 7, note: '逾時天數']
-  TimeoutAction varchar(20) [not null, default: 'RETURN_TO_INITIATOR', note: '逾時處理類型：RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT']
+  TimeoutAction varchar(20) [default: 'RETURN_TO_INITIATOR', note: '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件']
+  IsDigitalSignature boolean [not null, default: false, note: '是否數位簽章（複製自樣板或加簽/會辦指定）；true 時 APPROVE/REJECT 須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/POST_ADD/COORDINATE 可為 true']
+  ConditionJson jsonb [note: '條件分歧規則，複製自樣板；僅 Condition 必填，其他為 NULL；引擎依表單值判斷走向，未選取分支設為 SKIPPED']
   IsDynamicNode boolean [not null, default: false, note: '是否為執行期臨時動態插入的節點']
   NodeStatus varchar(20) [not null, default: 'PENDING', note: '節點簽核狀態：PENDING/APPROVED/REJECTED/SKIPPED/WITHDRAWN']
   GeneratedTime timestamp [not null, default: `now()`, note: '生成時間']
@@ -437,7 +518,40 @@ Table WF_ttProcessNode [headercolor: #16a085] {
     IsDynamicNode
   }
 
-  Note: '執行期關卡節點/狀態表；簽核發起前由 WF_tbDefineNode 逐筆複製而來的快照，不對其建立實體 FK；前加簽/後加簽/會辦動態插入新關卡列，並行加簽只改既有關卡的 ApproveMode 與 WF_ttProcessNodeAssignee'
+  Note: '執行期關卡節點/狀態表；正式送出時由 WF_tbDefineNode 逐筆複製的快照，不對其建立實體 FK；Gateway 群組及等待端點亦複製至執行期群組快照表；執行期新增分支須同步更新等待端點'
+}
+
+Table WF_ttProcessGatewayGroup [headercolor: #16a085] {
+  Id varchar(40) [pk, not null, note: '所屬流程實例鍵 (FK: WF_ttProcess.Id)']
+  GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼，複製自流程版本']
+  SplitNodeCode varchar(20) [not null, note: '分流開始 Gateway X (FK: WF_ttProcessNode)']
+  GatewayNodeCode varchar(20) [not null, note: '合流 Gateway Y (FK: WF_ttProcessNode)']
+  JoinMode varchar(20) [not null, note: '合流規則快照；目前為 AND']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+
+  Indexes {
+    (Id, SplitNodeCode) [unique]
+    (Id, GatewayNodeCode) [unique]
+  }
+
+  Note: '執行期 Gateway 群組快照；正式送出時與節點及等待端點在同一交易複製；合流檢查及放行須由應用層以同一交易、冪等方式處理'
+}
+
+Table WF_ttProcessGatewayGroupNode [headercolor: #16a085] {
+  Id varchar(40) [pk, not null, note: '所屬流程實例鍵 (PK，組成 FK: WF_ttProcessGatewayGroup)']
+  GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼 (PK，FK: WF_ttProcessGatewayGroup)']
+  NodeCode varchar(20) [pk, not null, note: 'Y 合流前等待完成的末端節點，如 A2/B/C2 (FK: WF_ttProcessNode)']
+  WaitNodeSeq integer [not null, note: '等待節點列舉順序；同群組唯一，不代表流程先後']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+
+  Indexes {
+    (Id, GatewayGroupCode, WaitNodeSeq) [unique]
+    (Id, NodeCode)
+  }
+
+  Note: '執行期合流等待端點快照；不 FK 至設計層；正常合流要求等待節點成功完成；執行期擴充分支須與 Gateway 放行互斥'
 }
 
 Table WF_ttProcessNodeAssignee [headercolor: #16a085] {
@@ -463,9 +577,9 @@ Table WF_ttProcessSign [headercolor: #16a085] {
   ApproveUser_No varchar(20) [note: '實際簽核人員帳號；系統產生的撤回/跳過/逾時事件可為 NULL (與 Id, NodeCode 組成 FK: WF_ttProcessNodeAssignee)']
   SignStatus varchar(20) [not null, note: '簽核事件：APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)']
   SignComment varchar(500) [note: '簽核意見/評語']
-  Signature bytea [note: '自然人憑證數位簽章']
+  Signature bytea [note: '自然人憑證數位簽章；關卡 IsDigitalSignature = true 時 APPROVE/REJECT 由應用層建議必填，允許空值']
   SignTime timestamp [not null, default: `now()`, note: '簽核時間']
-  TimeoutAction varchar(20) [note: 'SignStatus=TIMEOUT 時必填；其他事件為 NULL；RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT']
+  TimeoutAction varchar(20) [note: 'SignStatus=TIMEOUT 時必填；其他事件為 NULL；RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；關卡 TimeoutAction 為 NULL(不作動)時不產生 TIMEOUT 事件']
 
   Indexes {
     ApproveUser_No
@@ -591,14 +705,27 @@ Ref: DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumbe
 Ref: DOC_ttDocumentVersion.DocumentId > DOC_tbDocument.DocumentId // 檔案版本所屬文件
 Ref: DOC_tbDocument.(DocumentId, LatestVersionNo) > DOC_ttDocumentVersion.(DocumentId, VersionNo) // 主檔目前發行版本
 Ref: DOC_ttDocumentAttachment.(DocumentId, VersionNo) > DOC_ttDocumentVersion.(DocumentId, VersionNo) // 附件固定指向文件版本
+Ref: DOC_ttDocumentPermission.DocumentId > DOC_tbDocument.DocumentId // 文件存取權限所屬文件
+Ref: DOC_ttDocumentPermission.User_No > SYS_tbUser.User_No // 指定文件權限使用者
+Ref: DOC_ttDocumentPermission.UserGroup_id > SYS_tbGroup.Id // 指定文件權限群組
+Ref: DOC_ttDocumentPermission.Org_id > SYS_tbOrg.Id // 指定文件權限組織
 Ref: SYS_ttLog.User_No > SYS_tbUser.User_No // 操作日誌帳號，邏輯關聯，未建立實體 FK
 Ref: SYS_ttScheduleLog.TaskName > SYS_tbSchedule.TaskName // 排程執行紀錄所屬工作
 Ref: SYS_tbScheduleTrigger.TaskName > SYS_tbSchedule.TaskName [delete: cascade] // 觸發程序所屬工作
 Ref: SYS_ttIssuedSerialNumber.IssuedUser_No > SYS_tbUser.User_No // 開立帳號，邏輯關聯，未建立實體 FK
 Ref: WF_tbDefineProcess.DefineId > WF_tbDefine.DefineId // 流程版本內容所屬的流程定義
+Ref: WF_tbDefineInitiatorPermission.DefineId > WF_tbDefine.DefineId // 流程發起權限所屬的流程定義
+Ref: WF_tbDefineInitiatorPermission.User_No > SYS_tbUser.User_No // 指定發起人
+Ref: WF_tbDefineInitiatorPermission.UserGroup_id > SYS_tbGroup.Id // 指定發起人群組
+Ref: WF_tbDefineInitiatorPermission.Org_id > SYS_tbOrg.Id // 指定發起人組織
 Ref: WF_tbDefineNode.(DefineId, VersionNo) > WF_tbDefineProcess.(DefineId, VersionNo) // 關卡節點所屬的流程版本
 Ref: WF_tbDefineNode.(DefineId, VersionNo, PrevNodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 父關卡（自我參考；可一對多形成平行分支）
 Ref: WF_tbDefineNode.(DefineId, VersionNo, RejectNodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 退回關卡（自我參考）
+Ref: WF_tbDefineGatewayGroup.(DefineId, VersionNo) > WF_tbDefineProcess.(DefineId, VersionNo) // Gateway 群組所屬流程版本
+Ref: WF_tbDefineGatewayGroup.(DefineId, VersionNo, SplitNodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 分流 Gateway
+Ref: WF_tbDefineGatewayGroup.(DefineId, VersionNo, GatewayNodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 合流 Gateway
+Ref: WF_tbDefineGatewayGroupNode.(DefineId, VersionNo, GatewayGroupCode) > WF_tbDefineGatewayGroup.(DefineId, VersionNo, GatewayGroupCode) // 群組的等待端點
+Ref: WF_tbDefineGatewayGroupNode.(DefineId, VersionNo, NodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 合流前等待節點
 Ref: WF_tbDefineNodeApprover.(DefineId, VersionNo, NodeCode) > WF_tbDefineNode.(DefineId, VersionNo, NodeCode) // 簽核人設定所屬的關卡
 Ref: WF_tbDefineNodeApprover.ApproveUser_No > SYS_tbUser.User_No // 簽核人員
 Ref: WF_tbDefineField.(DefineId, VersionNo) > WF_tbDefineProcess.(DefineId, VersionNo) // 動態表單欄位所屬的流程版本
@@ -609,6 +736,11 @@ Ref: WF_ttProcess.InitiatorUser_No > SYS_tbUser.User_No // 流程發起人
 Ref: WF_ttProcessNode.Id > WF_ttProcess.Id // 執行期關卡節點所屬的流程實例
 Ref: WF_ttProcessNode.(Id, PrevNodeCode) > WF_ttProcessNode.(Id, NodeCode) // 父關卡（自我參考；可一對多形成平行分支）
 Ref: WF_ttProcessNode.(Id, RejectNodeCode) > WF_ttProcessNode.(Id, NodeCode) // 退回關卡（自我參考）
+Ref: WF_ttProcessGatewayGroup.Id > WF_ttProcess.Id // 執行期 Gateway 群組所屬的流程實例
+Ref: WF_ttProcessGatewayGroup.(Id, SplitNodeCode) > WF_ttProcessNode.(Id, NodeCode) // 執行期分流 Gateway
+Ref: WF_ttProcessGatewayGroup.(Id, GatewayNodeCode) > WF_ttProcessNode.(Id, NodeCode) // 執行期合流 Gateway
+Ref: WF_ttProcessGatewayGroupNode.(Id, GatewayGroupCode) > WF_ttProcessGatewayGroup.(Id, GatewayGroupCode) // 執行期群組的等待端點
+Ref: WF_ttProcessGatewayGroupNode.(Id, NodeCode) > WF_ttProcessNode.(Id, NodeCode) // 執行期合流前等待節點
 Ref: WF_ttProcess.(Id, CurrentNodeCode) > WF_ttProcessNode.(Id, NodeCode) // 流程實例目前停留的執行期關卡
 Ref: WF_ttProcessNodeAssignee.(Id, NodeCode) > WF_ttProcessNode.(Id, NodeCode) // 簽核人設定所屬的執行期關卡
 Ref: WF_ttProcessNodeAssignee.ApproveUser_No > SYS_tbUser.User_No // 簽核人員
@@ -640,7 +772,8 @@ TableGroup 人事組織資料表 {
 TableGroup 文件檔案管理資料表 {
   DOC_ttDocumentAttachment
   DOC_tbDocument
-  DOC_ttDocumentVersion  
+  DOC_ttDocumentVersion
+  DOC_ttDocumentPermission
 }
 
 TableGroup 代理人資料表 {
@@ -649,13 +782,18 @@ TableGroup 代理人資料表 {
 
 TableGroup 電子簽核資料表 {
   WF_tbDefine
+  WF_tbDefineInitiatorPermission
   WF_tbDefineProcess
   WF_tbDefineNode
+  WF_tbDefineGatewayGroup
+  WF_tbDefineGatewayGroupNode
   WF_tbDefineNodeApprover
   WF_tbDefineField
   WF_ttProcess
   WF_ttProcessFormValue
   WF_ttProcessNode
+  WF_ttProcessGatewayGroup
+  WF_ttProcessGatewayGroupNode
   WF_ttProcessNodeAssignee
   WF_ttProcessSign
 }
