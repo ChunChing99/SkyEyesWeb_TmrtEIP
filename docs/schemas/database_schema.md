@@ -387,28 +387,6 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 **歷程與版本管理**：本表是 append-only 歷程表，不記錄單一版塊的增刪，而是記錄整個首頁配置快照。每次使用者修改首頁（新增/刪除/排序版塊、調整尺寸）應在同一筆交易內驗證使用者權限與版塊可用性，驗證成功後產生新的 `Config` 快照並新增一列。應用層查詢首頁時應取得該使用者最新一筆記錄（`ORDER BY insert_dt DESC LIMIT 1`），並以其 `Config` 組態首頁。若使用者未曾修改過首頁，系統應在首次存取時自動產生一筆預設配置（`IsDefault = true`），包含所有啟用的內建版塊及其預設排序。
 
-### SYS_ttCustomHomepageBlockChange (使用者首頁版塊操作紀錄表 - 規劃中)
-
-記錄使用者對首頁版塊的每筆操作（新增、刪除、排序、調整尺寸等），與 `SYS_ttCustomHomepage` 配置快照形成互補的詳細操作日誌。本表為規劃用途，當前透過 `SYS_ttCustomHomepage.Config` 快照已足以重建使用者配置歷程；日後若需詳細操作稽核可參考本設計。
-
-| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
-|---------|---------|------|---------|-------|------|
-| Id | bigint | - | NO | identity | 流水號 (PK) |
-| User_No | varchar | 20 | NO | - | 使用者帳號 (FK: SYS_tbUser.User_No) |
-| BlockCode | varchar | 50 | NO | - | 版塊代碼 (邏輯參照 SYS_tbCustomHomepageBlock.BlockCode) |
-| Action | varchar | 20 | NO | - | 操作類型：`ADD`（新增版塊）、`REMOVE`（刪除版塊）、`REORDER`（重新排序）、`RESIZE`（調整尺寸）、`TOGGLE`（啟用/停用） |
-| OldValue | jsonb | - | YES | - | 操作前的值快照（如舊尺寸、舊排序）；`ADD` 操作時為 `NULL` |
-| NewValue | jsonb | - | YES | - | 操作後的值快照（如新尺寸、新排序）；`REMOVE` 操作時為 `NULL` |
-| ActionTime | timestamp | - | NO | now() | 操作時間 |
-| RequestId | varchar | 100 | YES | - | 請求追蹤識別碼 |
-| ClientIp | inet | - | YES | - | 請求來源 IP |
-
-> 本表為規劃用途，於實現對首頁操作的詳細稽核時建立。應用層應在每筆首頁配置變更後，依據新舊 `Config` 內容差異產生相應的 `SYS_ttCustomHomepageBlockChange` 紀錄，逐筆記錄每個版塊的操作細節。
-| insert_user | varchar | 20 | YES | - | 新增人員 |
-
-> ⚠️ `TokenModels.User`（[`clsToken.cs`](../../SkyEyesWeb_TmrtEIP.Server/Application/Common/Infrastructure/Token/clsToken.cs)）目前的 `UserGroup_id` 為 `string` 型別，與此處設計的 `integer` FK 型別不同；待後續開發登入/使用者管理功能、實際串接本資料表時，應用層程式碼需一併調整型別轉換方式，屬應用層待辦事項，非資料庫設計限制。
-
-## 代理人資料表
 
 員工請假/出差期間，可設定代理人代為處理待辦事項與簽核；供電子簽核模組等判斷「目前這筆待辦該轉給誰」使用。
 
@@ -1579,8 +1557,8 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - 已有應用程式碼（Controller/Service）實際查詢使用：`SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_ttLog`、`SYS_ttToken`；其中 `SYS_tbMenu`/`SYS_ttLog`/`SYS_ttToken` 是由舊模版的 `Web_Menu`/`Web_Log`/`Web_Token` 正規化重新命名而來（詳見遷移對話紀錄）。
   - `SYS_ttImpersonation` 為新設計、尚未串接應用程式碼。
   - `DOC_ttDocumentLog` 為新設計、尚未串接應用程式碼。
-  - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock` 為新增設計，與既有的 `SYS_tbCustomHomepageBlock` 組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；預計資料表數量由 40 張新增至 42 張
-    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_ttCustomHomepage`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+  - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_tbCustomHomepageBlock` 為新增設計，組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；無額外操作記錄表；預計資料表數量由 40 張新增至 42 張
+    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。
