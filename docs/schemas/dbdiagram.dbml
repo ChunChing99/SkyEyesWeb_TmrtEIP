@@ -192,7 +192,7 @@ Table SYS_tbDelegate {
 // ---------------------------------------------------------------------------
 
 Table SYS_tbCustomHomepageLayout [headercolor: #27ae60] {
-  User_No varchar(20) [pk, ref: '> SYS_tbUser.User_No', note: '使用者帳號或 SYSTEM（系統預設版型）']
+  User_No varchar(20) [pk, note: '使用者帳號或 SYSTEM（系統預設版型）']
   LayoutCode varchar(20) [pk, note: '版型代碼；使用者內唯一，系統內建版型如 343、237、84、48，對應寬度配比']
   LayoutName varchar(100) [not null, note: '版型名稱；如「三欄（小-中-小）」、「二欄（大-小）」等']
   LayoutStructure jsonb [not null, note: '版型結構定義；包含 columnCount、columnWidths、columnLabels、description']
@@ -213,7 +213,7 @@ Table SYS_tbCustomHomepageLayout [headercolor: #27ae60] {
 Table SYS_tbCustomHomepageLayoutBlock [headercolor: #27ae60] {
   User_No varchar(20) [pk, note: '使用者帳號或 SYSTEM (PK)']
   LayoutCode varchar(20) [pk, note: '版型代碼 (PK)']
-  BlockCode varchar(50) [pk, ref: '> SYS_tbCustomHomepageBlock.BlockCode', note: '版塊代碼 (PK, FK)；系統中每個版塊在該版型內只分配一次']
+  BlockCode varchar(50) [pk, note: '版塊代碼 (PK, FK)；系統中每個版塊在該版型內只分配一次']
   ColumnIndex integer [not null, note: '欄位索引 (0-based)；表示版塊在版型中的欄位位置']
   Ord integer [not null, default: 0, note: '排序序號；版塊在該欄位中的排序順序']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
@@ -228,6 +228,8 @@ Table SYS_tbCustomHomepageLayoutBlock [headercolor: #27ae60] {
 }
 
 Ref: SYS_tbCustomHomepageLayoutBlock.(User_No, LayoutCode) > SYS_tbCustomHomepageLayout.(User_No, LayoutCode)
+Ref: SYS_tbCustomHomepageLayout.User_No > SYS_tbUser.User_No // 使用者版型所屬使用者或系統預設
+Ref: SYS_tbCustomHomepageLayoutBlock.BlockCode > SYS_tbCustomHomepageBlock.BlockCode // 版型版塊對應所屬版塊
 
 Table SYS_tbCustomHomepageBlock [headercolor: #27ae60] {
   BlockCode varchar(50) [pk, note: '版塊代碼 (PK)；對應 Vue 組件檔案；前端動態載入 components/homepage/{BlockCode}.vue']
@@ -864,7 +866,6 @@ Ref: SYS_tbUser.UserGroup_id > SYS_tbGroup.Id // 使用者權限群組
 Ref: SYS_tbUser.Manager_User_No > SYS_tbUser.User_No // 使用者自我參考（直屬主管）
 Ref: SYS_tbDelegate.Delegator_User_No > SYS_tbUser.User_No // 被代理人（委任人）
 Ref: SYS_tbDelegate.Delegate_User_No > SYS_tbUser.User_No // 代理人
-Ref: SYS_ttCustomHomepage.User_No > SYS_tbUser.User_No // 使用者自訂首頁配置所屬使用者
 Ref: DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 文件編號沿用統一發號結果
 Ref: DOC_ttDocumentTag.DocumentId > DOC_tbDocument.DocumentId // 文件關鍵字標籤所屬文件
 Ref: DOC_ttDocumentVersion.DocumentId > DOC_tbDocument.DocumentId // 檔案版本所屬文件
@@ -955,7 +956,6 @@ TableGroup 自訂首頁資料表 {
   SYS_tbCustomHomepageLayout
   SYS_tbCustomHomepageLayoutBlock
   SYS_tbCustomHomepageBlock
-  SYS_ttCustomHomepage
 }
 
 TableGroup 電子簽核資料表 {
