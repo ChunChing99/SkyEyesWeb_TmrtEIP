@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { HomeDemoService, type ScheduleItem } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type ScheduleItem } from '@/pages/Home/homeDemoService';
 import { onMounted, ref } from 'vue';
 
 const schedule = ref<ScheduleItem[]>([]);

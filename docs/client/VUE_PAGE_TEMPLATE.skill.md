@@ -9,9 +9,9 @@
 
 ## 檔案位置與命名
 
-- 頁面檔案：依功能模組放置，例如 `src/web/<Module>/<Page>/<Page>.vue`
+- 頁面檔案：依功能模組放置，例如 `src/pages/<Module>/<Page>/<Page>.vue`
 - 同頁面樣式：同資料夾建立 `<Page>.css`，並由頁面以 `@import` 引入
-- 頁面 Skill 文件：各頁的 Skill 說明請放在該頁相同目錄下，檔名使用 `*.skill.md`（例如 `src/web/<Module>/<Page>/<Page>.skill.md`）
+- 頁面 Skill 文件：各頁的 Skill 說明請放在該頁相同目錄下，檔名使用 `*.skill.md`（例如 `src/pages/<Module>/<Page>/<Page>.skill.md`）
 - 命名慣例
   - 頁面：`PascalCase.vue`（例：`<Page>.vue`）
   - 共用元件：`componentXxx.vue`（例：`componentSelectAirport.vue`）

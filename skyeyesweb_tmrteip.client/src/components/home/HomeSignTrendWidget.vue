@@ -2,7 +2,7 @@
 // 近 7 日簽核統計。圖表配色寫法比照 src/sakai/components/dashboard/RevenueStreamWidget.vue，
 // 深色模式或主題色切換時重新取 CSS 變數。
 import { useLayout } from '@/sakai/layout/composables/layout';
-import { HomeDemoService, type SignTrend } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type SignTrend } from '@/pages/Home/homeDemoService';
 import { onMounted, ref, watch } from 'vue';
 
 const { layoutConfig, isDarkTheme } = useLayout();

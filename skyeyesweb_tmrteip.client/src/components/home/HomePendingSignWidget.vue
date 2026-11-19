@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 待我簽核清單。DEMO 版：核准／退回只在前端移除該筆並顯示提示，不呼叫後端。
-import { HomeDemoService, type PendingSignItem, type SignUrgency } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type PendingSignItem, type SignUrgency } from '@/pages/Home/homeDemoService';
 import { useToast } from 'primevue/usetoast';
 import { onMounted, ref } from 'vue';
 

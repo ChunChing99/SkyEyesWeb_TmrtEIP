@@ -37,22 +37,22 @@
 
 ### Skill 文件輸出位置原則
 
-雖可參考 `docs/templates` 內的範本，但**實際輸出仍應以 `src/web` 目錄下的頁面 Skill 文件為主**。
+雖可參考 `docs/templates` 內的範本，但**實際輸出仍應以 `src/pages` 目錄下的頁面 Skill 文件為主**。
 
 建議規則如下：
 
-- 頁面實作檔：`skyeyesweb_tmrteip.client/src/web/<Module>/<Page>/<Page>.vue`
-- 頁面 Skill 檔：`skyeyesweb_tmrteip.client/src/web/<Module>/<Page>/<Page>.skill.md`
+- 頁面實作檔：`skyeyesweb_tmrteip.client/src/pages/<Module>/<Page>/<Page>.vue`
+- 頁面 Skill 檔：`skyeyesweb_tmrteip.client/src/pages/<Module>/<Page>/<Page>.skill.md`
 
 例如：
 
-- `skyeyesweb_tmrteip.client/src/web/Task/TaskList/TaskList.vue`
-- `skyeyesweb_tmrteip.client/src/web/Task/TaskList/TaskList.skill.md`
+- `skyeyesweb_tmrteip.client/src/pages/Task/TaskList/TaskList.vue`
+- `skyeyesweb_tmrteip.client/src/pages/Task/TaskList/TaskList.skill.md`
 
 也就是說：
 
 - `docs/templates/*`：作為**參考範本**
-- `skyeyesweb_tmrteip.client/src/web/**/**/*.skill.md`：作為**實際產出與維護文件**
+- `skyeyesweb_tmrteip.client/src/pages/**/**/*.skill.md`：作為**實際產出與維護文件**
 
 ### Skill 文件撰寫方向
 

@@ -1,6 +1,6 @@
--- ============================================================================
+﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 33 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 42 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 編碼/序號管理資料表（新設計，DDL 已備妥，ICodeGeneratorService 尚未實作）：
@@ -9,8 +9,11 @@
 --       SYS_tbOrg / SYS_tcRank / SYS_tbPosition / SYS_tbGroup / SYS_tbUser
 --   - 代理人資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       SYS_tbDelegate
+--   - 自訂首頁資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
+--       SYS_tbCustomHomepageLayout（版型主檔） / SYS_tbCustomHomepageLayoutBlock（版型版塊對應） / SYS_tbCustomHomepageBlock（首頁功能版塊清單） / SYS_ttCustomHomepage（使用者首頁配置）
+--   - 管理員切換帳號紀錄表（設計中，尚未串接應用程式）：SYS_ttImpersonation
 --   - 文件檔案管理資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
---       DOC_tbDocument / DOC_ttDocumentVersion / DOC_ttDocumentAttachment / DOC_ttDocumentPermission
+--       DOC_tbDocument / DOC_ttDocumentTag / DOC_ttDocumentVersion / DOC_ttDocumentLog / DOC_ttDocumentAttachment / DOC_ttDocumentPermission
 --   - 電子簽核資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       WF_tbDefine（流程定義主檔／版本索引表） / WF_tbDefineInitiatorPermission（流程發起權限表） /
 --       WF_tbDefineProcess（流程定義樣板表） /
@@ -20,7 +23,8 @@
 --       WF_ttProcess（流程實例表） / WF_ttProcessFormValue（流程實例表單資料表） /
 --       WF_ttProcessNode（執行期關卡節點/狀態表） /
 --       WF_ttProcessGatewayGroup（執行期 Gateway 群組快照表） / WF_ttProcessGatewayGroupNode（執行期等待節點快照表） /
---       WF_ttProcessNodeAssignee（節點簽核人員表） / WF_ttProcessSign（簽核意見與紀錄表）
+--       WF_ttProcessNodeAssignee（節點簽核人員表） / WF_ttProcessSign（簽核意見與紀錄表） /
+--       WF_tbUserCertBinding（帳號與憑證綁定表）
 --
 -- ⚠️ 這是目標 PostgreSQL Schema（尚未實際建立/遷移）；目前實際運行中的資料庫
 -- 仍是 SQL Server，詳見 docs/server/README.md「資料庫引擎（PostgreSQL 遷移中）」。
@@ -415,7 +419,208 @@ CREATE INDEX ix_sys_tbdelegate_delegatoruserno ON SYS_tbDelegate (Delegator_User
 CREATE INDEX ix_sys_tbdelegate_delegateuserno  ON SYS_tbDelegate (Delegate_User_No);
 CREATE INDEX ix_sys_tbdelegate_active_lookup   ON SYS_tbDelegate (Delegate_User_No, Enabled, StartDate, EndDate);
 
+-- ============================================================================
+-- 自訂首頁資料表
+-- ============================================================================
+
+-- ============================================================================
+-- 新增版型主檔與版塊對應表（v4 升級）
+-- ============================================================================
+
 -- ----------------------------------------------------------------------------
+-- SYS_tbCustomHomepageLayout（自訂首頁版型主檔 - 使用者自訂版型）
+-- 每個使用者擁有自己的版型配置集合，系統內建版型由 User_No = 'SYSTEM' 的記錄代表。
+-- 新使用者登入時若無自訂版型配置則使用 SYSTEM 的預設版型。
+-- LayoutStructure 為 JSONB 物件，包含：
+--   - columnCount: 欄位數（如 2 或 3）
+--   - columnWidths: 各欄寬度配比陣列（如 [3,4,3] 表示 3+4+3=10 的柵欄分布）
+--   - columnLabels: 欄位標籤陣列（如 ["左欄","中欄","右欄"]，用於管理介面展示）
+--   - description: 版型描述（如「三欄布局：小欄（3）-中欄（4）-小欄（3）」）
+-- LayoutCode 是每個使用者內版型的業務標識，與 User_No 組成複合主鍵。
+-- Enabled 控制該版型是否可用；若停用舊版型，不影響已選用該版型的使用者配置。
+-- Ord 決定版型在管理介面選單中的排序順序。
+
+-- ----------------------------------------------------------------------------
+CREATE TABLE SYS_tbCustomHomepageLayout (
+    User_No         varchar(20) NOT NULL,
+    LayoutCode      varchar(20) NOT NULL,
+    LayoutName      varchar(100) NOT NULL,
+    LayoutStructure jsonb       NOT NULL,
+    Enabled         boolean     NOT NULL DEFAULT true,
+    Ord             integer     NOT NULL DEFAULT 0,
+    insert_dt       timestamp   NOT NULL DEFAULT now(),
+    update_dt       timestamp,
+    PRIMARY KEY (User_No, LayoutCode),
+    FOREIGN KEY (User_No) REFERENCES SYS_tbUser (User_No)
+);
+
+COMMENT ON TABLE  SYS_tbCustomHomepageLayout                    IS '自訂首頁版型主檔，每個使用者擁有自己的版型配置；User_No=SYSTEM 時為系統預設版型';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.User_No            IS '使用者帳號或 SYSTEM（系統預設版型）';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.LayoutCode         IS '版型代碼；使用者內唯一，系統內建版型如 343、237、84、48，對應寬度配比';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.LayoutName         IS '版型名稱；如「三欄（小-中-小）」、「二欄（大-小）」等';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.LayoutStructure    IS '版型結構定義 (JSONB)；包含 columnCount、columnWidths、columnLabels、description';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.Enabled            IS '是否啟用；若停用，不影響已選用該版型的使用者配置';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.Ord                IS '排序序號；決定版型在管理介面選單中的顯示順序';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.insert_dt          IS '建立時間';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayout.update_dt          IS '更新時間';
+
+-- 索引建議
+CREATE INDEX ix_sys_tbcustomhomepagelay_enabled ON SYS_tbCustomHomepageLayout (Enabled);
+CREATE INDEX ix_sys_tbcustomhomepagelay_ord     ON SYS_tbCustomHomepageLayout (Ord);
+CREATE INDEX ix_sys_tbcustomhomepagelay_userno  ON SYS_tbCustomHomepageLayout (User_No);
+
+-- 初始化數據示例
+-- INSERT INTO SYS_tbCustomHomepageLayout (LayoutCode, LayoutName, LayoutStructure, Enabled, Ord) VALUES
+--   ('343', '三欄（小-中-小）', '{"columnCount":3,"columnWidths":[3,4,3],"columnLabels":["左欄","中欄","右欄"],"description":"三欄布局：小欄（3）-中欄（4）-小欄（3）"}', true, 1),
+--   ('237', '三欄（小-小-大）', '{"columnCount":3,"columnWidths":[2,3,7],"columnLabels":["左欄","中欄","右欄"],"description":"三欄布局：小欄（2）-小欄（3）-大欄（7）"}', true, 2),
+--   ('84', '二欄（大-小）', '{"columnCount":2,"columnWidths":[8,4],"columnLabels":["左欄","右欄"],"description":"二欄布局：大欄（8）-小欄（4）"}', true, 3),
+--   ('48', '二欄（小-大）', '{"columnCount":2,"columnWidths":[4,8],"columnLabels":["左欄","右欄"],"description":"二欄布局：小欄（4）-大欄（8）"}', true, 4);
+
+-- ============================================================================
+-- SYS_tbCustomHomepageLayoutBlock（使用者版型版塊對應表）
+-- 定義某個使用者的版型內各版塊的位置和排序。
+-- 建立用戶版型與版塊之間的 N:M 對應關係：
+--   - 一個使用者的版型可包含多個版塊（排列於不同欄位）
+--   - 一個版塊在同一版型內只分配一次（版塊互不重複，避免顯示多次）
+-- 每筆記錄代表「某使用者的某版型的某欄位位置上要顯示哪些版塊及其排序」。
+--
+-- 複合主鍵 (User_No, LayoutCode, BlockCode)：
+--   - User_No + LayoutCode 決定使用者的版型
+--   - 每個版塊在該版型內只分配一次（BlockCode 在該版型內唯一）
+--
+-- 唯一索引 (User_No, LayoutCode, ColumnIndex, Ord)：
+--   - 確保同一版型內，同一欄位內的 Ord（排序）不重複
+--   - 防止多個版塊在同一位置擁有相同的排序序號
+--
+-- ColumnIndex: 欄位索引（0-based，如三欄版型中為 0、1、2）
+-- Ord: 版塊在該欄位中的排序序號
+-- 應用層查詢版型內的版塊時，應按 ColumnIndex、Ord 排序，並透過 BlockCode 查詢
+-- SYS_tbCustomHomepageBlock 獲取版塊詳細資訊。
+-- ============================================================================
+
+CREATE TABLE SYS_tbCustomHomepageLayoutBlock (
+    User_No         varchar(20) NOT NULL,
+    LayoutCode      varchar(20) NOT NULL,
+    BlockCode       varchar(50) NOT NULL,
+    ColumnIndex     integer     NOT NULL,
+    Ord             integer     NOT NULL DEFAULT 0,
+    insert_dt       timestamp   NOT NULL DEFAULT now(),
+    update_dt       timestamp,
+    PRIMARY KEY (User_No, LayoutCode, BlockCode),
+    FOREIGN KEY (User_No, LayoutCode) REFERENCES SYS_tbCustomHomepageLayout (User_No, LayoutCode),
+    FOREIGN KEY (BlockCode) REFERENCES SYS_tbCustomHomepageBlock (BlockCode)
+);
+
+COMMENT ON TABLE  SYS_tbCustomHomepageLayoutBlock                   IS '使用者版型版塊對應表；定義某個使用者的版型內各版塊的位置和排序';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.User_No           IS '使用者帳號或 SYSTEM (PK, FK: SYS_tbCustomHomepageLayout)';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.LayoutCode        IS '版型代碼 (PK, FK: SYS_tbCustomHomepageLayout)';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.BlockCode         IS '版塊代碼 (PK, FK: SYS_tbCustomHomepageBlock.BlockCode)；系統中每個版塊在該版型內只分配一次';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.ColumnIndex       IS '欄位索引 (0-based)；表示版塊在版型中的欄位位置（如三欄版型中為 0、1、2）';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.Ord               IS '排序序號；版塊在該欄位中的排序順序（同欄內不重複）';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.insert_dt         IS '建立時間';
+COMMENT ON COLUMN SYS_tbCustomHomepageLayoutBlock.update_dt         IS '更新時間';
+
+-- 唯一索引：確保同一版型內，同一欄位內的 Ord 不重複
+CREATE UNIQUE INDEX uix_sys_tbcustomhomepageblock_user_layout_col_ord 
+    ON SYS_tbCustomHomepageLayoutBlock (User_No, LayoutCode, ColumnIndex, Ord);
+
+-- 普通索引：快速查詢某版塊屬於哪個版型
+CREATE INDEX ix_sys_tbcustomhomepageblock_blockcode 
+    ON SYS_tbCustomHomepageLayoutBlock (BlockCode);
+
+-- 初始化數據示例
+-- INSERT INTO SYS_tbCustomHomepageLayoutBlock (LayoutCode, BlockCode, ColumnIndex, Ord) VALUES
+--   ('343', 'todo-list', 0, 1),
+--   ('343', 'notification-center', 1, 1),
+--   ('343', 'workflow-pending', 2, 1),
+--   ('237', 'todo-list', 0, 1),
+--   ('237', 'notification-center', 1, 1),
+--   ('237', 'workflow-pending', 2, 1),
+--   ('84', 'todo-list', 0, 1),
+--   ('84', 'notification-center', 1, 1),
+--   ('48', 'todo-list', 1, 1),
+--   ('48', 'notification-center', 0, 1);
+
+-- ============================================================================
+----------------------------------------------------------------------------
+-- SYS_tbCustomHomepageBlock（自訂首頁功能版塊清單）
+-- 系統提供的功能版塊定義表，列出所有可在首頁中顯示的功能模組。
+-- 版塊由系統定義，不直接由使用者建立；使用者透過 SYS_ttCustomHomepage 
+-- 選擇要顯示的版塊及其排序。
+-- 本表設計強調簡化：BlockCode 直接作為自然主鍵，對應 Vue 組件（約定：components/homepage/{BlockCode}.vue），
+-- 無須冗餘地存儲組件路徑或序號；前端應按 BlockCode 動態載入組件。
+-- BlockCode 是系統定義的業務標識，不可修改，適合作為主鍵。
+-- DefaultWidth/DefaultHeight 提供版塊的預設尺寸，使用者於 SYS_ttCustomHomepage 中可覆寫。
+-- RequiredPermission 為可選的權限檢查；若非 NULL，應用層應在前端組件掛載時驗證使用者權限，
+-- 拒絕無權限的版塊顯示。
+
+-- ----------------------------------------------------------------------------
+CREATE TABLE SYS_tbCustomHomepageBlock (
+    BlockCode           varchar(50) PRIMARY KEY,
+    BlockName           varchar(100) NOT NULL,
+    Description         varchar(500),
+    RequiredPermission  varchar(100),
+    DefaultWidth        integer     NOT NULL DEFAULT 12,
+    DefaultHeight       integer     NOT NULL DEFAULT 400,
+    Enabled             boolean     NOT NULL DEFAULT true,
+    Ord                 integer     NOT NULL DEFAULT 0,
+    insert_dt           timestamp   NOT NULL DEFAULT now(),
+    update_dt           timestamp
+);
+
+COMMENT ON TABLE  SYS_tbCustomHomepageBlock                     IS '自訂首頁功能版塊清單；系統級定義，使用者透過 SYS_ttCustomHomepage 選擇要顯示的版塊及其排序';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.BlockCode            IS '版塊代碼 (PK)；對應 Vue 組件檔案，如 todo-list、notification-center；前端動態載入 components/homepage/{BlockCode}.vue';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.BlockName            IS '版塊名稱；如「待辦事項」、「訊息中心」、「待簽流程」、「最近文件」';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.Description          IS '版塊說明';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.RequiredPermission   IS '存取所需權限代碼，NULL 表示所有使用者可見；詳見後端權限定義';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.DefaultWidth         IS '預設寬度（12 欄柵欄系統；範圍 1-12），預設 12 欄滿寬';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.DefaultHeight        IS '預設高度（像素）';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.Enabled              IS '是否啟用';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.Ord                  IS '預設排序（系統內建版塊在未自訂時的預設排序順序）';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.insert_dt            IS '建立時間';
+COMMENT ON COLUMN SYS_tbCustomHomepageBlock.update_dt            IS '更新時間';
+
+-- 索引建議
+CREATE INDEX ix_sys_tbcustomhomepageblock_enabled ON SYS_tbCustomHomepageBlock (Enabled);
+CREATE INDEX ix_sys_tbcustomhomepageblock_ord     ON SYS_tbCustomHomepageBlock (Ord);
+
+-- ----------------------------------------------------------------------------
+-- SYS_ttCustomHomepage（使用者自訂首頁配置）
+-- 每筆記錄一個使用者的首頁配置快照，包括選擇的版塊清單、排序及各版塊的尺寸覆寫。
+-- 使用者設定首頁後產生一筆記錄；每次修改首頁配置（新增/刪除/排序版塊、調整尺寸）
+-- 同樣追加一筆新記錄，以保留使用者配置的完整歷程。應用層應查詢該使用者最新的配置紀錄
+-- 來應用首頁設定。
+-- 本表是 append-only 歷程表，不記錄單一版塊的增刪，而是記錄整個首頁配置快照。
+-- 每次使用者修改首頁應在同一筆交易內驗證使用者權限與版塊可用性，驗證成功後產生
+-- 新的 Config 快照並新增一列。應用層查詢首頁時應取得該使用者最新一筆記錄
+-- (ORDER BY insert_dt DESC LIMIT 1)，並以其 Config 組態首頁。若使用者未曾修改過首頁，
+-- 系統應在首次存取時自動產生一筆預設配置（IsDefault = true），包含所有啟用的內建
+-- 版塊及其預設排序。
+-- Config 為 JSONB 物件，結構見 docs/schemas/database_schema.md 詳細說明。
+-- 修改後的配置應 deep copy 至此欄位，以保護歷史快照完整性。
+-- 應用層不應直接依賴 Config JSON 結構版本；若版本遷移或結構調整，應提供版本欄位或在應用層做向前相容的解析。
+-- 為防止 Config 結構版本不匹配，建議應用層維護 JSON schema 版本控制。
+-- ----------------------------------------------------------------------------
+-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+-- SYS_ttCustomHomepage（使用者自訂首頁配置）
+-- 採用新的分層設計：
+--   1. SYS_tbCustomHomepageLayout 定義版型（如三欄、二欄等）
+--   2. SYS_tbCustomHomepageLayoutBlock 定義某版型內各版塊的位置和排序
+--   3. SYS_ttCustomHomepage 存儲使用者配置快照（選擇的版型及覆寫配置）
+--
+-- 每筆記錄代表一個使用者在某時刻的首頁配置快照。
+-- 使用者設定首頁後產生一筆記錄；每次修改首頁配置（選擇不同版型、調整版塊尺寸等）
+-- 同樣追加一筆新記錄，以保留使用者配置的完整歷程。應用層應查詢該使用者最新的配置紀錄
+-- 來應用首頁設定。本表是 append-only 歷程表。
+--
+-- LayoutCode 參照 SYS_tbCustomHomepageLayout，決定整體頁面佈局（欄位數、寬度配比）。
+-- ConfigOverride 為 JSONB 物件，存儲覆寫配置（如版塊尺寸、顯示狀態等差異），
+-- 實現稀疏表示（只存與預設不同的配置），以保持記錄精簡。
+-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+
+-- ============================================================================
+-- 自訂首頁資料表架構說明（v5 簡化版本 - 三層架構，2026-11-19）
+-- ============================================================================
 -- DOC_tbDocument（表單／文件主檔）
 -- 文件編號沿用 SYS_ttIssuedSerialNumber；LatestVersionNo 指向目前主要發行版本。
 -- ----------------------------------------------------------------------------
@@ -459,6 +664,27 @@ COMMENT ON COLUMN DOC_tbDocument.update_dt          IS '最後更新時間';
 COMMENT ON COLUMN DOC_tbDocument.update_user        IS '最後更新人員';
 
 CREATE INDEX ix_doc_tbdocument_enabled ON DOC_tbDocument (Enabled);
+
+-- ----------------------------------------------------------------------------
+-- DOC_ttDocumentTag（文件關鍵字標籤表）
+-- 每列為一份文件的一個標籤；同一文件內標籤名稱不得重複。
+-- ----------------------------------------------------------------------------
+CREATE TABLE DOC_ttDocumentTag (
+    DocumentId   varchar(40) NOT NULL REFERENCES DOC_tbDocument (DocumentId),
+    TagName      varchar(50) NOT NULL,
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    PRIMARY KEY (DocumentId, TagName),
+    CONSTRAINT ck_doc_ttdocumenttag_tagname CHECK (length(btrim(TagName)) > 0)
+);
+
+COMMENT ON TABLE  DOC_ttDocumentTag                  IS '文件關鍵字標籤表；每份文件可有多筆標籤';
+COMMENT ON COLUMN DOC_ttDocumentTag.DocumentId       IS '所屬文件代碼 (PK，FK: DOC_tbDocument.DocumentId)';
+COMMENT ON COLUMN DOC_ttDocumentTag.TagName          IS '文件關鍵字／標籤名稱 (PK)，同一文件內不可重複且不可為空白';
+COMMENT ON COLUMN DOC_ttDocumentTag.insert_dt        IS '建立時間';
+COMMENT ON COLUMN DOC_ttDocumentTag.insert_user      IS '建立人員';
+
+CREATE INDEX ix_doc_ttdocumenttag_tagname ON DOC_ttDocumentTag (TagName);
 
 -- ----------------------------------------------------------------------------
 -- DOC_ttDocumentVersion（檔案版本紀錄表）
@@ -505,6 +731,74 @@ ALTER TABLE DOC_tbDocument
     DEFERRABLE INITIALLY DEFERRED;
 
 CREATE INDEX ix_doc_ttdocumentversion_publisheddt ON DOC_ttDocumentVersion (Published_dt);
+
+-- ----------------------------------------------------------------------------
+-- DOC_ttDocumentLog（文件操作紀錄表）
+-- 文件、版本、帳號及切換紀錄為邏輯關聯，以保留失敗及刪除後的歷程。
+-- ----------------------------------------------------------------------------
+CREATE TABLE DOC_ttDocumentLog (
+    Id                bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    DocumentId        varchar(40),
+    VersionNo         integer,
+    Action            varchar(20)  NOT NULL,
+    Result            varchar(10)  NOT NULL,
+    ActorType         varchar(10)  NOT NULL,
+    ActorUser_No      varchar(20),
+    EffectiveUser_No  varchar(20),
+    ImpersonationId   bigint,
+    EventTime         timestamptz  NOT NULL DEFAULT clock_timestamp(),
+    RequestId         varchar(100),
+    ClientIp          inet,
+    UserAgent         text,
+    Detail            jsonb,
+    CONSTRAINT ck_doc_ttdocumentlog_action CHECK (Action IN ('CREATE', 'UPDATE', 'VIEW', 'DOWNLOAD', 'DELETE', 'PUBLISH')),
+    CONSTRAINT ck_doc_ttdocumentlog_result CHECK (Result IN ('SUCCESS', 'DENIED', 'ERROR')),
+    CONSTRAINT ck_doc_ttdocumentlog_document CHECK (
+        (Result <> 'SUCCESS' OR DocumentId IS NOT NULL)
+        AND (VersionNo IS NULL OR (DocumentId IS NOT NULL AND VersionNo > 0))
+    ),
+    CONSTRAINT ck_doc_ttdocumentlog_actor CHECK (
+        (ActorType = 'USER' AND ActorUser_No IS NOT NULL AND EffectiveUser_No IS NOT NULL)
+        OR (ActorType IN ('ANONYMOUS', 'SYSTEM') AND ActorUser_No IS NULL
+            AND EffectiveUser_No IS NULL AND ImpersonationId IS NULL)
+    ),
+    CONSTRAINT ck_doc_ttdocumentlog_detail CHECK (Detail IS NULL OR jsonb_typeof(Detail) = 'object')
+);
+
+COMMENT ON TABLE  DOC_ttDocumentLog                     IS '文件操作紀錄表；append-only，尚未串接應用程式';
+COMMENT ON COLUMN DOC_ttDocumentLog.Id                  IS '流水號 (PK)';
+COMMENT ON COLUMN DOC_ttDocumentLog.DocumentId          IS '文件代碼；失敗且無法取得時可為 NULL，邏輯關聯';
+COMMENT ON COLUMN DOC_ttDocumentLog.VersionNo           IS '操作的文件版本；未涉及或無法確認時為 NULL';
+COMMENT ON COLUMN DOC_ttDocumentLog.Action              IS 'CREATE、UPDATE、VIEW、DOWNLOAD、DELETE、PUBLISH';
+COMMENT ON COLUMN DOC_ttDocumentLog.Result              IS 'SUCCESS、DENIED、ERROR';
+COMMENT ON COLUMN DOC_ttDocumentLog.ActorType           IS 'USER、ANONYMOUS、SYSTEM';
+COMMENT ON COLUMN DOC_ttDocumentLog.ActorUser_No        IS '實際操作者帳號；USER 必填';
+COMMENT ON COLUMN DOC_ttDocumentLog.EffectiveUser_No    IS '操作時使用的帳號；USER 必填';
+COMMENT ON COLUMN DOC_ttDocumentLog.ImpersonationId     IS '管理員切換帳號紀錄的邏輯關聯';
+COMMENT ON COLUMN DOC_ttDocumentLog.EventTime           IS '伺服器記錄時間';
+COMMENT ON COLUMN DOC_ttDocumentLog.RequestId           IS '請求追蹤識別碼';
+COMMENT ON COLUMN DOC_ttDocumentLog.ClientIp            IS '請求來源 IP';
+COMMENT ON COLUMN DOC_ttDocumentLog.UserAgent           IS '請求 User-Agent';
+COMMENT ON COLUMN DOC_ttDocumentLog.Detail              IS '經過濾的操作摘要，JSON 物件';
+
+CREATE OR REPLACE FUNCTION doc_prevent_documentlog_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'DOC_ttDocumentLog 僅允許 INSERT，不允許 UPDATE 或 DELETE';
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER trg_doc_ttdocumentlog_prevent_change
+BEFORE UPDATE OR DELETE ON DOC_ttDocumentLog
+FOR EACH ROW
+EXECUTE FUNCTION doc_prevent_documentlog_change();
+
+CREATE INDEX ix_doc_ttdocumentlog_document_time ON DOC_ttDocumentLog (DocumentId, EventTime);
+CREATE INDEX ix_doc_ttdocumentlog_actor_time ON DOC_ttDocumentLog (ActorUser_No, EventTime);
+CREATE INDEX ix_doc_ttdocumentlog_requestid ON DOC_ttDocumentLog (RequestId);
 
 -- ----------------------------------------------------------------------------
 -- DOC_ttDocumentAttachment（文件附件關聯表）
@@ -979,7 +1273,8 @@ CREATE TABLE WF_tbDefineField (
     MinValue       numeric,
     MaxValue       numeric,
     OptionTable    varchar(50),
-    SortSeq        integer      NOT NULL,
+    OptionItems    jsonb,
+    SortSeq       integer      NOT NULL,
     update_dt      timestamp,
     update_user    varchar(20),
     insert_dt      timestamp    NOT NULL DEFAULT now(),
@@ -990,7 +1285,7 @@ CREATE TABLE WF_tbDefineField (
         REFERENCES WF_tbDefineProcess (DefineId, VersionNo),
     CONSTRAINT ck_wf_tbdefinefield_code CHECK (FieldCode ~ '^[A-Za-z0-9_]+$'),
     CONSTRAINT ck_wf_tbdefinefield_type
-        CHECK (FieldType IN ('InputText', 'InputNumber', 'Select', 'Textarea', 'DatePicker')),
+        CHECK (FieldType IN ('InputText', 'InputNumber', 'Select', 'MultiSelect', 'Textarea', 'DatePicker', 'FileUpload')),
     CONSTRAINT ck_wf_tbdefinefield_datemode
         CHECK (
             (FieldType = 'DatePicker' AND DateMode IN ('Date', 'DateTime', 'Time'))
@@ -1003,10 +1298,17 @@ CREATE TABLE WF_tbDefineField (
     CONSTRAINT ck_wf_tbdefinefield_number
         CHECK (FieldType = 'InputNumber' OR (MinValue IS NULL AND MaxValue IS NULL)),
     CONSTRAINT ck_wf_tbdefinefield_minmax CHECK (MinValue IS NULL OR MaxValue IS NULL OR MinValue <= MaxValue),
-    CONSTRAINT ck_wf_tbdefinefield_optiontable
+    -- Select / MultiSelect：OptionTable 與 OptionItems 恰好擇一；其他類型兩者皆為 NULL
+    CONSTRAINT ck_wf_tbdefinefield_options
         CHECK (
-            (FieldType = 'Select' AND OptionTable IS NOT NULL)
-            OR (FieldType <> 'Select' AND OptionTable IS NULL)
+            (FieldType IN ('Select', 'MultiSelect') AND num_nonnulls(OptionTable, OptionItems) = 1)
+            OR (FieldType NOT IN ('Select', 'MultiSelect') AND OptionTable IS NULL AND OptionItems IS NULL)
+        ),
+    -- OptionItems 須為非空 JSON 陣列；元素結構 {value, label} 與 value 唯一性由應用層驗證
+    CONSTRAINT ck_wf_tbdefinefield_optionitems
+        CHECK (
+            OptionItems IS NULL
+            OR CASE WHEN jsonb_typeof(OptionItems) = 'array' THEN jsonb_array_length(OptionItems) > 0 ELSE false END
         ),
     CONSTRAINT ck_wf_tbdefinefield_sortseq CHECK (SortSeq > 0),
     UNIQUE (DefineId, VersionNo, SortSeq)
@@ -1017,7 +1319,7 @@ COMMENT ON COLUMN WF_tbDefineField.DefineId       IS '流程定義代碼 (PK，F
 COMMENT ON COLUMN WF_tbDefineField.VersionNo      IS '流程版本號 (PK，FK: WF_tbDefineProcess.VersionNo)';
 COMMENT ON COLUMN WF_tbDefineField.FieldCode      IS '欄位代碼 (PK)，同一流程版本下唯一；僅限英數與底線，作為表單資料 key';
 COMMENT ON COLUMN WF_tbDefineField.FieldLabel     IS '欄位顯示名稱';
-COMMENT ON COLUMN WF_tbDefineField.FieldType      IS '元件類型：InputText/InputNumber/Select/Textarea/DatePicker';
+COMMENT ON COLUMN WF_tbDefineField.FieldType      IS '元件類型：InputText/InputNumber/Select/MultiSelect/Textarea/DatePicker/FileUpload';
 COMMENT ON COLUMN WF_tbDefineField.DateMode       IS '僅 DatePicker 必填：Date/DateTime/Time；其他類型為 NULL';
 COMMENT ON COLUMN WF_tbDefineField.ColSpan        IS '桌面版寬度，佔 12 分割中的格數 (1~12)';
 COMMENT ON COLUMN WF_tbDefineField.ColSpanMd      IS '平板寬度 (1~12)；NULL 時沿用 ColSpan';
@@ -1025,10 +1327,11 @@ COMMENT ON COLUMN WF_tbDefineField.ColSpanSm      IS '手機寬度 (1~12)；NULL
 COMMENT ON COLUMN WF_tbDefineField.MaxLength      IS '資料長度上限 (1~200)';
 COMMENT ON COLUMN WF_tbDefineField.IsRequired     IS '是否必填';
 COMMENT ON COLUMN WF_tbDefineField.Placeholder    IS '提示文字';
-COMMENT ON COLUMN WF_tbDefineField.DefaultValue   IS '預設值（以字串保存，依 FieldType 解析）';
+COMMENT ON COLUMN WF_tbDefineField.DefaultValue   IS '預設值（以字串保存，依 FieldType 解析；MultiSelect 為 JSON 陣列字串）';
 COMMENT ON COLUMN WF_tbDefineField.MinValue       IS '僅 InputNumber：最小值';
 COMMENT ON COLUMN WF_tbDefineField.MaxValue       IS '僅 InputNumber：最大值';
-COMMENT ON COLUMN WF_tbDefineField.OptionTable    IS '僅 Select：選項來源的資料庫資料表名稱；Select 必填，非 FK，由應用層白名單驗證';
+COMMENT ON COLUMN WF_tbDefineField.OptionTable    IS '僅 Select/MultiSelect：選項來源的資料庫資料表名稱；與 OptionItems 擇一，非 FK，由應用層白名單驗證';
+COMMENT ON COLUMN WF_tbDefineField.OptionItems    IS '僅 Select/MultiSelect：自訂選項 JSON 陣列 [{"value":"A","label":"選項A"}]；與 OptionTable 擇一';
 COMMENT ON COLUMN WF_tbDefineField.SortSeq        IS '表單顯示排序（由 1 起算），同一版本下唯一；依序排列並依 ColSpan 累計滿 12 自動換行';
 COMMENT ON COLUMN WF_tbDefineField.update_dt      IS '更新時間';
 COMMENT ON COLUMN WF_tbDefineField.update_user    IS '更新人員';
@@ -1131,7 +1434,7 @@ COMMENT ON TABLE  WF_ttProcessFormValue              IS '流程實例表單資�
 COMMENT ON COLUMN WF_ttProcessFormValue.Id           IS '所屬流程實例鍵 (PK，FK: WF_ttProcess.Id)';
 COMMENT ON COLUMN WF_ttProcessFormValue.FieldCode    IS '欄位代碼／Key (PK)，對應 WF_tbDefineField.FieldCode；由應用層驗證';
 COMMENT ON COLUMN WF_ttProcessFormValue.FieldValue   IS '欄位值／Value；一律以字串保存，長度不超過 200';
-COMMENT ON COLUMN WF_ttProcessFormValue.FieldText    IS '僅 Select：送出當下的選項顯示文字；其他類型為 NULL';
+COMMENT ON COLUMN WF_ttProcessFormValue.FieldText    IS '僅 Select/MultiSelect：送出當下的選項顯示文字（MultiSelect 以「、」串接）；其他類型為 NULL';
 COMMENT ON COLUMN WF_ttProcessFormValue.insert_dt    IS '新增時間';
 COMMENT ON COLUMN WF_ttProcessFormValue.insert_user  IS '新增人員';
 COMMENT ON COLUMN WF_ttProcessFormValue.update_dt    IS '更新時間（僅 DRAFT 階段可更新）';
@@ -1339,27 +1642,40 @@ CREATE INDEX ix_wf_ttprocessnodeassignee_approveuserno ON WF_ttProcessNodeAssign
 
 -- ----------------------------------------------------------------------------
 -- WF_ttProcessSign（簽核意見與紀錄表）
--- 純粹的執行期歷程紀錄，只允許 INSERT，不允許 UPDATE/DELETE；不設 update_dt/update_user，也不另設
--- insert_dt/insert_user，SignTime/ApproveUser_No 即為建立時間/建立人。
+-- 執行期歷程紀錄，只允許 INSERT，不允許 UPDATE/DELETE；FormSnapshot 保留事件當下表單內容，
+-- ActorType/ActorNameSnapshot/ClientIp/UserAgent/RequestId 保留操作者及請求稽核資訊。
 -- ApproveUser_No 為 NULL 代表系統產生的撤回、跳過或逾時事件（比照 SYS_ttIssuedSerialNumber.
 -- IssuedUser_No「背景排程觸發時可為空」慣例，不寫入 'SYSTEM' 之類字面值哨兵，
 -- 否則會違反下方對 WF_ttProcessNodeAssignee 的複合 FK）；PostgreSQL 複合 FK
--- 預設 MATCH SIMPLE，ApproveUser_No 為 NULL 時會略過該筆 FK 檢查。
+-- 預設 MATCH SIMPLE，ApproveUser_No 為 NULL 時會略過該筆 FK 檢查。ActorType 仍明確記錄 USER/SYSTEM。
 -- ----------------------------------------------------------------------------
 CREATE TABLE WF_ttProcessSign (
-    Id              varchar(40)  NOT NULL REFERENCES WF_ttProcess (Id),
-    NodeCode        varchar(20)  NOT NULL,
-    SignSeq         integer      NOT NULL,
-    ApproveUser_No  varchar(20),
-    SignStatus      varchar(20)  NOT NULL,
-    SignComment     varchar(500),
-    Signature       bytea,
-    SignTime        timestamp    NOT NULL DEFAULT now(),
-    TimeoutAction   varchar(20),
+    Id                varchar(40)  NOT NULL REFERENCES WF_ttProcess (Id),
+    NodeCode          varchar(20)  NOT NULL,
+    SignSeq           integer      NOT NULL,
+    ApproveUser_No    varchar(20),
+    ActorType         varchar(20)  NOT NULL,
+    ActorNameSnapshot varchar(100),
+    SignStatus        varchar(20)  NOT NULL,
+    SignComment       varchar(500),
+    Signature         bytea,
+    FormSnapshot      jsonb        NOT NULL,
+    ClientIp          inet,
+    UserAgent         text,
+    RequestId         varchar(100),
+    SignTime          timestamptz  NOT NULL DEFAULT clock_timestamp(),
+    TimeoutAction     varchar(20),
     PRIMARY KEY (Id, NodeCode, SignSeq),
     CONSTRAINT ck_wf_ttprocesssign_signseq CHECK (SignSeq > 0),
+    CONSTRAINT ck_wf_ttprocesssign_actortype
+        CHECK (
+            (ActorType = 'USER' AND ApproveUser_No IS NOT NULL)
+            OR (ActorType = 'SYSTEM' AND ApproveUser_No IS NULL)
+        ),
     CONSTRAINT ck_wf_ttprocesssign_signstatus
-        CHECK (SignStatus IN ('APPROVE', 'REJECT', 'TRANSFER', 'WITHDRAW', 'SKIP', 'TIMEOUT')),
+        CHECK (SignStatus IN ('APPROVE', 'REJECT', 'TRANSFER', 'RESUBMIT', 'WITHDRAW', 'SKIP', 'TIMEOUT')),
+    CONSTRAINT ck_wf_ttprocesssign_formsnapshot
+        CHECK (jsonb_typeof(FormSnapshot) = 'object'),
     CONSTRAINT ck_wf_ttprocesssign_timeoutaction
         CHECK (
             (SignStatus = 'TIMEOUT' AND TimeoutAction IN ('RETURN_TO_INITIATOR', 'FORWARD_TO_SUPERIOR', 'AUTO_APPROVE_NEXT'))
@@ -1373,16 +1689,22 @@ CREATE TABLE WF_ttProcessSign (
         REFERENCES WF_ttProcessNodeAssignee (Id, NodeCode, ApproveUser_No)
 );
 
-COMMENT ON TABLE  WF_ttProcessSign                  IS '簽核意見與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；為逐人簽核狀態的唯一歷程來源';
-COMMENT ON COLUMN WF_ttProcessSign.Id               IS '所屬流程實例鍵 (PK，FK: WF_ttProcess.Id)';
-COMMENT ON COLUMN WF_ttProcessSign.NodeCode         IS '關卡代碼 (PK)';
-COMMENT ON COLUMN WF_ttProcessSign.SignSeq          IS '簽核流水號 (PK)，同一關卡下第幾筆簽核紀錄，由 1 起算';
-COMMENT ON COLUMN WF_ttProcessSign.ApproveUser_No   IS '實際簽核人員帳號；系統產生的撤回/跳過/逾時事件可為 NULL (與 Id, NodeCode 組成 FK: WF_ttProcessNodeAssignee)';
-COMMENT ON COLUMN WF_ttProcessSign.SignStatus       IS '簽核事件：APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)';
-COMMENT ON COLUMN WF_ttProcessSign.SignComment      IS '簽核意見/評語';
-COMMENT ON COLUMN WF_ttProcessSign.Signature        IS '自然人憑證數位簽章；關卡 WF_ttProcessNode.IsDigitalSignature = true 時，APPROVE/REJECT 事件由應用層建議必填，允許空值';
-COMMENT ON COLUMN WF_ttProcessSign.SignTime         IS '簽核時間';
-COMMENT ON COLUMN WF_ttProcessSign.TimeoutAction    IS '逾時處理類型；SignStatus=TIMEOUT 時必填，其他事件必須為 NULL：RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT（關卡 TimeoutAction 為 NULL 不作動時不產生 TIMEOUT 事件）';
+COMMENT ON TABLE  WF_ttProcessSign                  IS '簽核意見與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；保存每筆事件的表單快照及操作者/請求稽核資訊，為逐人簽核狀態的唯一歷程來源';
+COMMENT ON COLUMN WF_ttProcessSign.Id                IS '所屬流程實例鍵 (PK，FK: WF_ttProcess.Id)';
+COMMENT ON COLUMN WF_ttProcessSign.NodeCode          IS '關卡代碼 (PK)';
+COMMENT ON COLUMN WF_ttProcessSign.SignSeq           IS '簽核流水號 (PK)，同一關卡下第幾筆簽核紀錄，由 1 起算';
+COMMENT ON COLUMN WF_ttProcessSign.ApproveUser_No    IS '實際簽核人員帳號；系統產生的撤回/跳過/逾時事件可為 NULL (與 Id, NodeCode 組成 FK: WF_ttProcessNodeAssignee)';
+COMMENT ON COLUMN WF_ttProcessSign.ActorType         IS '事件操作者類型：USER(使用者)/SYSTEM(系統服務)';
+COMMENT ON COLUMN WF_ttProcessSign.ActorNameSnapshot IS '事件當下操作者顯示名稱快照；系統事件可為 NULL';
+COMMENT ON COLUMN WF_ttProcessSign.SignStatus        IS '簽核事件：APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/RESUBMIT(重送)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)';
+COMMENT ON COLUMN WF_ttProcessSign.SignComment       IS '簽核意見/評語';
+COMMENT ON COLUMN WF_ttProcessSign.Signature         IS '自然人憑證數位簽章；關卡 WF_ttProcessNode.IsDigitalSignature = true 時，APPROVE/REJECT 事件由應用層建議必填，允許空值';
+COMMENT ON COLUMN WF_ttProcessSign.FormSnapshot      IS '本事件當下不可變的表單資料快照 (JSON 物件)；每次新增事件均須提供，RESUBMIT 使用修改後內容；必要的業務資料須由業務模組明確納入';
+COMMENT ON COLUMN WF_ttProcessSign.ClientIp          IS '事件請求來源 IP (inet)；僅信任伺服器或已設定反向代理提供的來源資訊';
+COMMENT ON COLUMN WF_ttProcessSign.UserAgent         IS '事件請求的 User-Agent；系統事件可為 NULL';
+COMMENT ON COLUMN WF_ttProcessSign.RequestId         IS '請求追蹤識別碼，用於關聯應用程式日誌';
+COMMENT ON COLUMN WF_ttProcessSign.SignTime          IS '資料庫伺服器記錄事件的時間 (含時區)，預設 clock_timestamp()；不採信用戶端時間';
+COMMENT ON COLUMN WF_ttProcessSign.TimeoutAction     IS '逾時處理類型；SignStatus=TIMEOUT 時必填，其他事件必須為 NULL：RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT（關卡 TimeoutAction 為 NULL 不作動時不產生 TIMEOUT 事件）';
 
 -- 同一流程/關卡/簽核人的第一筆人工簽核事件由部分唯一索引保證；
 -- 不同簽核人可在 AndSign 等模式下各自寫入事件，節點完成條件仍由應用層分析。
@@ -1409,6 +1731,137 @@ CREATE UNIQUE INDEX ux_wf_ttprocesssign_first_user_action
 
 CREATE INDEX ix_wf_ttprocesssign_approveuserno ON WF_ttProcessSign (ApproveUser_No);
 CREATE INDEX ix_wf_ttprocesssign_status        ON WF_ttProcessSign (SignStatus);
+
+-- ----------------------------------------------------------------------------
+-- WF_tbUserCertBinding（帳號與憑證綁定表）
+-- 依《自然人憑證數位簽章流程》E 節：簽核人以自然人憑證簽署一次性挑戰值、憑證身分與人事資料
+-- 比對相符後建立綁定；每次簽署時比對簽章憑證的 CertIssuer + CertSerialNo 與有效綁定完全相同。
+-- 實體(CARD)與行動(MOBILE)自然人憑證各自綁定。
+-- 綁定紀錄只停用、不刪除：trigger 拒絕 DELETE、拒絕修改識別/證據欄位及 ENDED → ACTIVE；
+-- 驗章時依「簽署當時」的綁定紀錄判斷簽章者是否為簽核帳號本人。
+-- 本表不保存身分證統一編號（個資），比對以人事資料為準。
+-- ----------------------------------------------------------------------------
+CREATE TABLE WF_tbUserCertBinding (
+    Id             integer      GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    User_No        varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    CertType       varchar(10)  NOT NULL,
+    CertIssuer     varchar(500) NOT NULL,
+    CertSerialNo   varchar(64)  NOT NULL,
+    CertSubject    varchar(500) NOT NULL,
+    CertNotBefore  timestamptz  NOT NULL,
+    CertNotAfter   timestamptz  NOT NULL,
+    Certificate    bytea        NOT NULL,
+    BindMethod     varchar(20)  NOT NULL,
+    BindChallenge  bytea,
+    BindSignature  bytea,
+    BindTime       timestamptz  NOT NULL DEFAULT clock_timestamp(),
+    BindStatus     varchar(10)  NOT NULL DEFAULT 'ACTIVE',
+    EndTime        timestamptz,
+    EndReason      varchar(20),
+    EndUser_No     varchar(20)  REFERENCES SYS_tbUser (User_No),
+    EndRemark      varchar(200),
+    update_dt      timestamp,
+    update_user    varchar(20),
+    insert_dt      timestamp    NOT NULL DEFAULT now(),
+    insert_user    varchar(20),
+    CONSTRAINT ck_wf_tbusercertbinding_certtype
+        CHECK (CertType IN ('CARD', 'MOBILE')),
+    CONSTRAINT ck_wf_tbusercertbinding_validity
+        CHECK (CertNotAfter > CertNotBefore),
+    CONSTRAINT ck_wf_tbusercertbinding_bindmethod
+        CHECK (
+            (BindMethod = 'SELF_CHALLENGE' AND BindChallenge IS NOT NULL AND BindSignature IS NOT NULL)
+            OR BindMethod = 'ADMIN'
+        ),
+    CONSTRAINT ck_wf_tbusercertbinding_status
+        CHECK (
+            (BindStatus = 'ACTIVE' AND EndTime IS NULL AND EndReason IS NULL AND EndUser_No IS NULL)
+            OR (BindStatus = 'ENDED' AND EndTime IS NOT NULL
+                AND EndReason IN ('RENEWED', 'CERT_REVOKED', 'CERT_EXPIRED', 'USER_DISABLED', 'USER_UNBIND', 'ADMIN_DISABLED'))
+        ),
+    CONSTRAINT ck_wf_tbusercertbinding_endtime
+        CHECK (EndTime IS NULL OR EndTime >= BindTime)
+);
+
+COMMENT ON TABLE  WF_tbUserCertBinding               IS '帳號與憑證綁定表；簽核帳號與經身分比對的自然人憑證（實體/行動各自綁定）的對應關係，作為每次簽署判斷「簽章者是否為帳號本人」的依據；只停用、不刪除';
+COMMENT ON COLUMN WF_tbUserCertBinding.Id            IS '流水號 (PK)';
+COMMENT ON COLUMN WF_tbUserCertBinding.User_No       IS '綁定的簽核帳號 (FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertType      IS '憑證類型：CARD(實體自然人憑證)/MOBILE(行動自然人憑證)';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertIssuer    IS '憑證簽發者 DN (Issuer)';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertSerialNo  IS '憑證序號（十六進位大寫、不含分隔字元）；與 CertIssuer 合併唯一識別一張憑證，換發後序號改變';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertSubject   IS '憑證主體 DN (Subject)，綁定當下快照';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertNotBefore IS '憑證有效期間起';
+COMMENT ON COLUMN WF_tbUserCertBinding.CertNotAfter  IS '憑證有效期間迄';
+COMMENT ON COLUMN WF_tbUserCertBinding.Certificate   IS '綁定時取得的憑證本體 (DER)，供驗章時比對簽署當時綁定的憑證';
+COMMENT ON COLUMN WF_tbUserCertBinding.BindMethod    IS '綁定方式：SELF_CHALLENGE(本人以憑證簽署挑戰值)/ADMIN(管理者代為建立；是否允許待決定)';
+COMMENT ON COLUMN WF_tbUserCertBinding.BindChallenge IS '綁定時的一次性挑戰值；SELF_CHALLENGE 時必填';
+COMMENT ON COLUMN WF_tbUserCertBinding.BindSignature IS '使用者以憑證對挑戰值的簽章值（持有憑證的證據）；SELF_CHALLENGE 時必填';
+COMMENT ON COLUMN WF_tbUserCertBinding.BindTime      IS '綁定生效時間（資料庫伺服器時間）';
+COMMENT ON COLUMN WF_tbUserCertBinding.BindStatus    IS '綁定狀態：ACTIVE(有效)/ENDED(已結束)；ENDED 不可改回 ACTIVE，重新綁定須新增一筆';
+COMMENT ON COLUMN WF_tbUserCertBinding.EndTime       IS '綁定結束時間；ENDED 時必填';
+COMMENT ON COLUMN WF_tbUserCertBinding.EndReason     IS '結束原因；ENDED 時必填：RENEWED(換發/重新申請)/CERT_REVOKED(憑證廢止)/CERT_EXPIRED(憑證到期)/USER_DISABLED(帳號停用或離職)/USER_UNBIND(使用者自行解除)/ADMIN_DISABLED(管理者停用)';
+COMMENT ON COLUMN WF_tbUserCertBinding.EndUser_No    IS '執行結束的人員帳號；系統自動處理時為 NULL (FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN WF_tbUserCertBinding.EndRemark     IS '結束說明';
+COMMENT ON COLUMN WF_tbUserCertBinding.update_dt     IS '更新時間';
+COMMENT ON COLUMN WF_tbUserCertBinding.update_user   IS '更新人員';
+COMMENT ON COLUMN WF_tbUserCertBinding.insert_dt     IS '新增時間';
+COMMENT ON COLUMN WF_tbUserCertBinding.insert_user   IS '新增人員';
+
+-- 只停用、不刪除：拒絕 DELETE；UPDATE 僅允許 ACTIVE → ENDED 並填入結束資訊（及 update_dt/update_user）
+CREATE OR REPLACE FUNCTION wf_guard_usercertbinding_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'WF_tbUserCertBinding 綁定紀錄只能停用，不允許 DELETE';
+    END IF;
+
+    IF NEW.Id            IS DISTINCT FROM OLD.Id
+       OR NEW.User_No       IS DISTINCT FROM OLD.User_No
+       OR NEW.CertType      IS DISTINCT FROM OLD.CertType
+       OR NEW.CertIssuer    IS DISTINCT FROM OLD.CertIssuer
+       OR NEW.CertSerialNo  IS DISTINCT FROM OLD.CertSerialNo
+       OR NEW.CertSubject   IS DISTINCT FROM OLD.CertSubject
+       OR NEW.CertNotBefore IS DISTINCT FROM OLD.CertNotBefore
+       OR NEW.CertNotAfter  IS DISTINCT FROM OLD.CertNotAfter
+       OR NEW.Certificate   IS DISTINCT FROM OLD.Certificate
+       OR NEW.BindMethod    IS DISTINCT FROM OLD.BindMethod
+       OR NEW.BindChallenge IS DISTINCT FROM OLD.BindChallenge
+       OR NEW.BindSignature IS DISTINCT FROM OLD.BindSignature
+       OR NEW.BindTime      IS DISTINCT FROM OLD.BindTime
+       OR NEW.insert_dt     IS DISTINCT FROM OLD.insert_dt
+       OR NEW.insert_user   IS DISTINCT FROM OLD.insert_user THEN
+        RAISE EXCEPTION 'WF_tbUserCertBinding 不允許修改帳號、憑證識別或綁定證據欄位';
+    END IF;
+
+    IF OLD.BindStatus = 'ENDED' AND (
+           NEW.BindStatus IS DISTINCT FROM OLD.BindStatus
+        OR NEW.EndTime    IS DISTINCT FROM OLD.EndTime
+        OR NEW.EndReason  IS DISTINCT FROM OLD.EndReason
+        OR NEW.EndUser_No IS DISTINCT FROM OLD.EndUser_No) THEN
+        RAISE EXCEPTION 'WF_tbUserCertBinding 已結束的綁定不可恢復或變更結束資訊，請重新綁定';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_wf_tbusercertbinding_guard
+BEFORE UPDATE OR DELETE ON WF_tbUserCertBinding
+FOR EACH ROW
+EXECUTE FUNCTION wf_guard_usercertbinding_change();
+
+-- 一張憑證同一時間只能綁定一個帳號；同一帳號每種憑證類型同一時間只能有一筆有效綁定
+CREATE UNIQUE INDEX ux_wf_tbusercertbinding_active_cert
+        ON WF_tbUserCertBinding (CertIssuer, CertSerialNo)
+        WHERE BindStatus = 'ACTIVE';
+CREATE UNIQUE INDEX ux_wf_tbusercertbinding_active_user_type
+        ON WF_tbUserCertBinding (User_No, CertType)
+        WHERE BindStatus = 'ACTIVE';
+
+CREATE INDEX ix_wf_tbusercertbinding_userno ON WF_tbUserCertBinding (User_No);
+CREATE INDEX ix_wf_tbusercertbinding_cert   ON WF_tbUserCertBinding (CertIssuer, CertSerialNo);
 
 -- ----------------------------------------------------------------------------
 -- SYS_ttLog（操作日誌表）
@@ -1457,6 +1910,56 @@ COMMENT ON COLUMN SYS_ttToken.SignOut    IS '登出時間';
 
 -- 索引建議（database_schema.md「索引建議」）：以 SignOut IS NULL 查詢有效 Token 時的部分索引
 CREATE INDEX ix_sys_ttoken_active ON SYS_ttToken (TokenTime) WHERE SignOut IS NULL;
+
+-- ----------------------------------------------------------------------------
+-- SYS_ttImpersonation（管理員切換帳號紀錄表）
+-- ----------------------------------------------------------------------------
+CREATE TABLE SYS_ttImpersonation (
+    Id                     bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    AdminUser_No           varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    TargetUser_No          varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    AdminTokenTime         varchar(20)  NOT NULL,
+    AdminTokenHash         varchar(64)  NOT NULL,
+    ImpersonationTokenHash varchar(64)  NOT NULL UNIQUE,
+    Reason                 varchar(500) NOT NULL,
+    StartTime              timestamptz  NOT NULL DEFAULT now(),
+    ExpiresAt              timestamptz  NOT NULL,
+    EndTime                timestamptz,
+    EndReason              varchar(20),
+    ClientIp               inet,
+    UserAgent              text,
+    CONSTRAINT ck_sys_ttimpersonation_users CHECK (AdminUser_No <> TargetUser_No),
+    CONSTRAINT ck_sys_ttimpersonation_hashes CHECK (
+        AdminTokenHash ~ '^[0-9a-f]{64}$' AND ImpersonationTokenHash ~ '^[0-9a-f]{64}$'
+    ),
+    CONSTRAINT ck_sys_ttimpersonation_reason CHECK (Reason ~ '[^[:space:]]'),
+    CONSTRAINT ck_sys_ttimpersonation_times CHECK (
+        ExpiresAt > StartTime AND (EndTime IS NULL OR EndTime >= StartTime)
+    ),
+    CONSTRAINT ck_sys_ttimpersonation_end CHECK (
+        (EndTime IS NULL AND EndReason IS NULL) OR
+        (EndTime IS NOT NULL AND EndReason IS NOT NULL AND EndReason IN ('MANUAL', 'EXPIRED', 'REVOKED'))
+    )
+);
+
+COMMENT ON TABLE  SYS_ttImpersonation                        IS '管理員切換帳號工作階段；尚未串接應用程式';
+COMMENT ON COLUMN SYS_ttImpersonation.Id                     IS '流水號 (PK)';
+COMMENT ON COLUMN SYS_ttImpersonation.AdminUser_No           IS '實際操作的系統管理員帳號';
+COMMENT ON COLUMN SYS_ttImpersonation.TargetUser_No          IS '被切換的帳號';
+COMMENT ON COLUMN SYS_ttImpersonation.AdminTokenTime         IS '管理員原始 Token 的 session 識別碼；邏輯對應 SYS_ttToken.TokenTime';
+COMMENT ON COLUMN SYS_ttImpersonation.AdminTokenHash         IS '管理員原始 access token 的 SHA-256 指紋，小寫十六進位';
+COMMENT ON COLUMN SYS_ttImpersonation.ImpersonationTokenHash IS '專為此次切換簽發的 access token 的 SHA-256 指紋，小寫十六進位';
+COMMENT ON COLUMN SYS_ttImpersonation.Reason                 IS '切換原因';
+COMMENT ON COLUMN SYS_ttImpersonation.StartTime              IS '開始時間';
+COMMENT ON COLUMN SYS_ttImpersonation.ExpiresAt              IS '切換工作階段失效時間';
+COMMENT ON COLUMN SYS_ttImpersonation.EndTime                IS '結束時間';
+COMMENT ON COLUMN SYS_ttImpersonation.EndReason              IS '結束原因：MANUAL、EXPIRED、REVOKED';
+COMMENT ON COLUMN SYS_ttImpersonation.ClientIp               IS '發起切換的來源 IP';
+COMMENT ON COLUMN SYS_ttImpersonation.UserAgent              IS '發起切換的 User-Agent';
+
+CREATE INDEX ix_sys_ttimpersonation_admin ON SYS_ttImpersonation (AdminUser_No, StartTime);
+CREATE INDEX ix_sys_ttimpersonation_target ON SYS_ttImpersonation (TargetUser_No, StartTime);
+CREATE INDEX ix_sys_ttimpersonation_admintokenhash ON SYS_ttImpersonation (AdminTokenHash);
 
 -- ----------------------------------------------------------------------------
 -- SYS_tbSchedule（排程工作表）— 仿 Windows 工作排程器，供 BackgroundWorker 輪詢執行

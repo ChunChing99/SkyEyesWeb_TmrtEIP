@@ -83,7 +83,8 @@ try
 
         if (context.Response.StatusCode == 404 && !context.Response.HasStarted)
         {
-            context.Response.Redirect("/");
+            // 部署於 IIS 子應用程式時需帶上 PathBase，避免導回主網站根目錄
+            context.Response.Redirect($"{context.Request.PathBase}/");
         }
     });
 

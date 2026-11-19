@@ -24,7 +24,14 @@ const model = ref<MenuItem[]>([
     },
     {
         label: '電子簽核',
-        items: [demoItem('待我簽核', 'pi-pen-to-square'), demoItem('我的申請', 'pi-send'), demoItem('簽核歷程', 'pi-history'), demoItem('代理人設定', 'pi-user-edit')]
+        items: [
+            // 簽核流程清單為電子簽核樣板的入口；設計頁由清單進入，不另列選單
+            { label: '簽核流程設計', icon: 'pi pi-fw pi-sitemap', to: '/WF/FlowList' },
+            demoItem('待我簽核', 'pi-pen-to-square'),
+            demoItem('我的申請', 'pi-send'),
+            demoItem('簽核歷程', 'pi-history'),
+            demoItem('代理人設定', 'pi-user-edit')
+        ]
     },
     {
         label: '文件管理',

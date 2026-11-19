@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 33 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 42 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -188,6 +188,68 @@ Table SYS_tbDelegate {
 }
 
 // ---------------------------------------------------------------------------
+// 自訂首頁資料表
+// ---------------------------------------------------------------------------
+
+Table SYS_tbCustomHomepageLayout [headercolor: #27ae60] {
+  User_No varchar(20) [pk, ref: '> SYS_tbUser.User_No', note: '使用者帳號或 SYSTEM（系統預設版型）']
+  LayoutCode varchar(20) [pk, note: '版型代碼；使用者內唯一，系統內建版型如 343、237、84、48，對應寬度配比']
+  LayoutName varchar(100) [not null, note: '版型名稱；如「三欄（小-中-小）」、「二欄（大-小）」等']
+  LayoutStructure jsonb [not null, note: '版型結構定義；包含 columnCount、columnWidths、columnLabels、description']
+  Enabled boolean [not null, default: true, note: '是否啟用；若停用，不影響已選用該版型的使用者配置']
+  Ord integer [not null, default: 0, note: '排序序號；決定版型在管理介面選單中的顯示順序']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  update_dt timestamp [note: '更新時間']
+
+  Indexes {
+    Enabled
+    Ord
+    User_No
+  }
+
+  Note: '自訂首頁版型主檔，每個使用者擁有自己的版型配置；User_No=SYSTEM 時為系統預設版型'
+}
+
+Table SYS_tbCustomHomepageLayoutBlock [headercolor: #27ae60] {
+  User_No varchar(20) [pk, note: '使用者帳號或 SYSTEM (PK)']
+  LayoutCode varchar(20) [pk, note: '版型代碼 (PK)']
+  BlockCode varchar(50) [pk, ref: '> SYS_tbCustomHomepageBlock.BlockCode', note: '版塊代碼 (PK, FK)；系統中每個版塊在該版型內只分配一次']
+  ColumnIndex integer [not null, note: '欄位索引 (0-based)；表示版塊在版型中的欄位位置']
+  Ord integer [not null, default: 0, note: '排序序號；版塊在該欄位中的排序順序']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  update_dt timestamp [note: '更新時間']
+
+  Indexes {
+    (User_No, LayoutCode, ColumnIndex, Ord) [unique, name: 'uix_user_layout_col_ord']
+    BlockCode
+  }
+
+  Note: '使用者版型版塊對應表；定義某個使用者的版型內各版塊的位置和排序'
+}
+
+Ref: SYS_tbCustomHomepageLayoutBlock.(User_No, LayoutCode) > SYS_tbCustomHomepageLayout.(User_No, LayoutCode)
+
+Table SYS_tbCustomHomepageBlock [headercolor: #27ae60] {
+  BlockCode varchar(50) [pk, note: '版塊代碼 (PK)；對應 Vue 組件檔案；前端動態載入 components/homepage/{BlockCode}.vue']
+  BlockName varchar(100) [not null, note: '版塊名稱；如「待辦事項」、「訊息中心」、「待簽流程」、「最近文件」']
+  Description varchar(500) [note: '版塊說明']
+  RequiredPermission varchar(100) [note: '存取所需權限代碼，NULL 表示所有使用者可見']
+  DefaultWidth integer [not null, default: 12, note: '預設寬度（12 欄柵欄系統；範圍 1-12），預設 12 欄滿寬']
+  DefaultHeight integer [not null, default: 400, note: '預設高度（像素）']
+  Enabled boolean [not null, default: true, note: '是否啟用']
+  Ord integer [not null, default: 0, note: '預設排序（系統內建版塊在未自訂時的預設排序順序）']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  update_dt timestamp [note: '更新時間']
+
+  Indexes {
+    Enabled
+    Ord
+  }
+
+  Note: '自訂首頁功能版塊清單；系統級定義；BlockCode 為自然主鍵，直接對應 Vue 組件路徑'
+}
+
+// ---------------------------------------------------------------------------
 // 書表／文件管理資料表
 // ---------------------------------------------------------------------------
 
@@ -213,6 +275,19 @@ Table DOC_tbDocument [headercolor: #8e44ad] {
   Note: '書表／文件主檔；複合鍵沿用 SYS_ttIssuedSerialNumber 發號結果，DocumentId 為衍生唯一鍵'
 }
 
+Table DOC_ttDocumentTag [headercolor: #8e44ad] {
+  DocumentId varchar(40) [pk, not null, note: '所屬文件代碼 (FK: DOC_tbDocument.DocumentId)']
+  TagName varchar(50) [pk, not null, note: '文件關鍵字／標籤名稱，同一文件內不可重複且不可為空白']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+
+  Indexes {
+    TagName
+  }
+
+  Note: '文件關鍵字標籤；每份文件可有多筆標籤，不同文件可共用相同標籤名稱'
+}
+
 Table DOC_ttDocumentVersion [headercolor: #8e44ad] {
   DocumentId varchar(40) [pk, not null, note: '所屬文件代碼 (FK: DOC_tbDocument.DocumentId)']
   VersionNo integer [pk, not null, note: '文件版本號，由 1 起算']
@@ -233,6 +308,31 @@ Table DOC_ttDocumentVersion [headercolor: #8e44ad] {
   }
 
   Note: '檔案版本紀錄；已發行版本不可覆寫或刪除，檔案本體存放於外部儲存服務'
+}
+
+Table DOC_ttDocumentLog [headercolor: #8e44ad] {
+  Id bigint [pk, increment, note: '流水號']
+  DocumentId varchar(40) [note: '文件代碼；失敗且無法取得時可為 NULL，邏輯關聯']
+  VersionNo integer [note: '文件版本；未涉及或無法確認時為 NULL']
+  Action varchar(20) [not null, note: 'CREATE／UPDATE／VIEW／DOWNLOAD／DELETE／PUBLISH']
+  Result varchar(10) [not null, note: 'SUCCESS／DENIED／ERROR']
+  ActorType varchar(10) [not null, note: 'USER／ANONYMOUS／SYSTEM']
+  ActorUser_No varchar(20) [note: '實際操作者帳號；USER 必填']
+  EffectiveUser_No varchar(20) [note: '操作時使用的帳號；USER 必填']
+  ImpersonationId bigint [note: '管理員切換帳號紀錄的邏輯關聯']
+  EventTime timestamptz [not null, default: `clock_timestamp()`, note: '伺服器記錄時間']
+  RequestId varchar(100) [note: '請求追蹤識別碼']
+  ClientIp inet [note: '請求來源 IP']
+  UserAgent text [note: '請求 User-Agent']
+  Detail jsonb [note: '經過濾的操作摘要，JSON 物件']
+
+  Indexes {
+    (DocumentId, EventTime)
+    (ActorUser_No, EventTime)
+    RequestId
+  }
+
+  Note: '文件操作紀錄；append-only，CHECK 與防修改 trigger 詳見 PostgreSQL DDL；尚未串接應用程式'
 }
 
 Table DOC_ttDocumentAttachment [headercolor: #8e44ad] {
@@ -419,7 +519,7 @@ Table WF_tbDefineField [headercolor: #16a085] {
   VersionNo integer [pk, not null, note: '流程版本號 (FK: WF_tbDefineProcess.VersionNo)']
   FieldCode varchar(30) [pk, not null, note: '欄位代碼，同一流程版本下唯一；僅限英數與底線，作為表單資料 key']
   FieldLabel varchar(100) [not null, note: '欄位顯示名稱']
-  FieldType varchar(20) [not null, note: '元件類型：InputText/InputNumber/Select/Textarea/DatePicker']
+  FieldType varchar(20) [not null, note: '元件類型：InputText/InputNumber/Select/MultiSelect/Textarea/DatePicker/FileUpload']
   DateMode varchar(10) [note: '僅 DatePicker 必填：Date/DateTime/Time；其他類型為 NULL']
   ColSpan smallint [not null, default: 12, note: '桌面版寬度，12 分割中的格數 (1~12)']
   ColSpanMd smallint [note: '平板寬度 (1~12)；NULL 時沿用 ColSpan']
@@ -427,10 +527,11 @@ Table WF_tbDefineField [headercolor: #16a085] {
   MaxLength smallint [not null, default: 200, note: '資料長度上限 (1~200)']
   IsRequired boolean [not null, default: false, note: '是否必填']
   Placeholder varchar(100) [note: '提示文字']
-  DefaultValue varchar(200) [note: '預設值（字串，依 FieldType 解析）']
+  DefaultValue varchar(200) [note: '預設值（字串，依 FieldType 解析；MultiSelect 為 JSON 陣列字串）']
   MinValue numeric [note: '僅 InputNumber：最小值']
   MaxValue numeric [note: '僅 InputNumber：最大值']
-  OptionTable varchar(50) [note: '僅 Select：選項來源資料表名稱；Select 必填，非 FK，由應用層白名單驗證']
+  OptionTable varchar(50) [note: '僅 Select/MultiSelect：選項來源資料表名稱；與 OptionItems 擇一，非 FK，由應用層白名單驗證']
+  OptionItems jsonb [note: '僅 Select/MultiSelect：自訂選項 JSON 陣列 [{value, label}]；與 OptionTable 擇一']
   SortSeq integer [not null, note: '表單顯示排序，同一版本下唯一']
   update_dt timestamp [note: '更新時間']
   update_user varchar(20) [note: '更新人員']
@@ -481,7 +582,7 @@ Table WF_ttProcessFormValue [headercolor: #16a085] {
   Id varchar(40) [pk, not null, note: '所屬流程實例鍵 (FK: WF_ttProcess.Id)']
   FieldCode varchar(30) [pk, not null, note: '欄位代碼／Key，對應 WF_tbDefineField.FieldCode；由應用層驗證']
   FieldValue varchar(200) [note: '欄位值／Value；一律以字串保存']
-  FieldText varchar(200) [note: '僅 Select：送出當下的選項顯示文字']
+  FieldText varchar(200) [note: '僅 Select/MultiSelect：送出當下的選項顯示文字（MultiSelect 以「、」串接）']
   insert_dt timestamp [not null, default: `now()`, note: '新增時間']
   insert_user varchar(20) [note: '新增人員']
   update_dt timestamp [note: '更新時間（僅 DRAFT 階段可更新）']
@@ -575,10 +676,16 @@ Table WF_ttProcessSign [headercolor: #16a085] {
   NodeCode varchar(20) [pk, not null, note: '關卡代碼']
   SignSeq integer [pk, not null, note: '簽核流水號，同一關卡下由 1 起算']
   ApproveUser_No varchar(20) [note: '實際簽核人員帳號；系統產生的撤回/跳過/逾時事件可為 NULL (與 Id, NodeCode 組成 FK: WF_ttProcessNodeAssignee)']
-  SignStatus varchar(20) [not null, note: '簽核事件：APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)']
+  ActorType varchar(20) [not null, note: '事件操作者類型：USER(使用者)/SYSTEM(系統服務)']
+  ActorNameSnapshot varchar(100) [note: '事件當下操作者顯示名稱快照；系統事件可為 NULL']
+  SignStatus varchar(20) [not null, note: '簽核事件：APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/RESUBMIT(重送)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)']
   SignComment varchar(500) [note: '簽核意見/評語']
   Signature bytea [note: '自然人憑證數位簽章；關卡 IsDigitalSignature = true 時 APPROVE/REJECT 由應用層建議必填，允許空值']
-  SignTime timestamp [not null, default: `now()`, note: '簽核時間']
+  FormSnapshot jsonb [not null, note: '本事件當下不可變的表單資料快照 (JSON 物件)，每次新增事件均須提供；RESUBMIT 使用修改後內容']
+  ClientIp inet [note: '事件請求來源 IP；僅信任伺服器或已設定反向代理提供的來源資訊']
+  UserAgent text [note: '事件請求的 User-Agent；系統事件可為 NULL']
+  RequestId varchar(100) [note: '請求追蹤識別碼，用於關聯應用程式日誌']
+  SignTime timestamptz [not null, default: `clock_timestamp()`, note: '資料庫伺服器記錄事件的時間 (含時區)']
   TimeoutAction varchar(20) [note: 'SignStatus=TIMEOUT 時必填；其他事件為 NULL；RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；關卡 TimeoutAction 為 NULL(不作動)時不產生 TIMEOUT 事件']
 
   Indexes {
@@ -586,7 +693,39 @@ Table WF_ttProcessSign [headercolor: #16a085] {
     SignStatus
   }
 
-  Note: '簽核事件與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；為逐人簽核狀態的唯一歷程來源；資料庫以部分唯一索引保證同一流程/關卡/簽核人的第一筆人工 APPROVE/REJECT/TRANSFER 事件有效；應用層分析當下事件歷程後更新 WF_ttProcess.CurrentNodeCode；撤回、跳過、逾時皆寫入本表；TIMEOUT 事件須在 TimeoutAction 記錄逾時處理類型'
+  Note: '簽核事件與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；每筆事件保存當下表單 JSON 快照、操作者類型/名稱及請求來源稽核資訊；RESUBMIT 保存修改後內容；資料庫以部分唯一索引保證同一流程/關卡/簽核人的第一筆人工 APPROVE/REJECT/TRANSFER 事件有效；應用層分析當下事件歷程後更新 WF_ttProcess.CurrentNodeCode；撤回、跳過、逾時皆寫入本表；TIMEOUT 事件須在 TimeoutAction 記錄逾時處理類型'
+}
+
+Table WF_tbUserCertBinding [headercolor: #16a085] {
+  Id integer [pk, increment, note: '流水號']
+  User_No varchar(20) [not null, note: '綁定的簽核帳號 (FK: SYS_tbUser.User_No)']
+  CertType varchar(10) [not null, note: '憑證類型：CARD(實體自然人憑證)/MOBILE(行動自然人憑證)']
+  CertIssuer varchar(500) [not null, note: '憑證簽發者 DN']
+  CertSerialNo varchar(64) [not null, note: '憑證序號（十六進位大寫）；與 CertIssuer 合併唯一識別一張憑證']
+  CertSubject varchar(500) [not null, note: '憑證主體 DN，綁定當下快照']
+  CertNotBefore timestamptz [not null, note: '憑證有效期間起']
+  CertNotAfter timestamptz [not null, note: '憑證有效期間迄']
+  Certificate bytea [not null, note: '綁定時取得的憑證本體 (DER)']
+  BindMethod varchar(20) [not null, note: '綁定方式：SELF_CHALLENGE(本人簽署挑戰值)/ADMIN(管理者代為建立，待決定)']
+  BindChallenge bytea [note: '一次性挑戰值；SELF_CHALLENGE 時必填']
+  BindSignature bytea [note: '對挑戰值的簽章值；SELF_CHALLENGE 時必填']
+  BindTime timestamptz [not null, default: `clock_timestamp()`, note: '綁定生效時間']
+  BindStatus varchar(10) [not null, default: 'ACTIVE', note: '綁定狀態：ACTIVE(有效)/ENDED(已結束)；不可由 ENDED 改回 ACTIVE']
+  EndTime timestamptz [note: '綁定結束時間；ENDED 時必填']
+  EndReason varchar(20) [note: 'ENDED 時必填：RENEWED/CERT_REVOKED/CERT_EXPIRED/USER_DISABLED/USER_UNBIND/ADMIN_DISABLED']
+  EndUser_No varchar(20) [note: '執行結束的人員帳號；系統自動處理時為 NULL (FK: SYS_tbUser.User_No)']
+  EndRemark varchar(200) [note: '結束說明']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Indexes {
+    User_No
+    (CertIssuer, CertSerialNo)
+  }
+
+  Note: '帳號與憑證綁定表；簽核人以自然人憑證簽署挑戰值並經人事資料比對後建立，實體/行動各自綁定；每次簽署比對簽章憑證的 CertIssuer + CertSerialNo 須與有效綁定相同；部分唯一索引確保一張憑證只綁定一個帳號、同帳號每種 CertType 只有一筆 ACTIVE；只停用不刪除（trigger 拒絕 DELETE 與修改識別欄位）；不保存身分證統一編號'
 }
 
 // ---------------------------------------------------------------------------
@@ -613,6 +752,30 @@ Table SYS_ttToken {
   SignOut timestamp [note: '登出時間']
 
   Note: 'Token管理表；與 SYS_tbUser 無直接 FK，TokenTime 對應登入時 Token payload 的時間戳'
+}
+
+Table SYS_ttImpersonation {
+  Id bigint [pk, increment, note: '流水號']
+  AdminUser_No varchar(20) [not null, note: '實際操作的系統管理員帳號']
+  TargetUser_No varchar(20) [not null, note: '被切換的帳號']
+  AdminTokenTime varchar(20) [not null, note: '管理員原始 Token 的 session 識別碼；邏輯對應 SYS_ttToken.TokenTime']
+  AdminTokenHash varchar(64) [not null, note: '管理員原始 access token 的 SHA-256 指紋']
+  ImpersonationTokenHash varchar(64) [not null, unique, note: '專為此次切換簽發的 access token 的 SHA-256 指紋']
+  Reason varchar(500) [not null, note: '切換原因，不可空白']
+  StartTime timestamptz [not null, default: `now()`, note: '開始時間']
+  ExpiresAt timestamptz [not null, note: '切換工作階段失效時間']
+  EndTime timestamptz [note: '結束時間']
+  EndReason varchar(20) [note: 'MANUAL／EXPIRED／REVOKED；與 EndTime 同時填寫']
+  ClientIp inet [note: '發起切換的來源 IP']
+  UserAgent text [note: '發起切換的 User-Agent']
+
+  Indexes {
+    (AdminUser_No, StartTime)
+    (TargetUser_No, StartTime)
+    AdminTokenHash
+  }
+
+  Note: '管理員切換帳號工作階段；僅保存 Token 指紋，授權及操作明細關聯尚待實作；CHECK 約束詳見 PostgreSQL DDL'
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +864,9 @@ Ref: SYS_tbUser.UserGroup_id > SYS_tbGroup.Id // 使用者權限群組
 Ref: SYS_tbUser.Manager_User_No > SYS_tbUser.User_No // 使用者自我參考（直屬主管）
 Ref: SYS_tbDelegate.Delegator_User_No > SYS_tbUser.User_No // 被代理人（委任人）
 Ref: SYS_tbDelegate.Delegate_User_No > SYS_tbUser.User_No // 代理人
+Ref: SYS_ttCustomHomepage.User_No > SYS_tbUser.User_No // 使用者自訂首頁配置所屬使用者
 Ref: DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 文件編號沿用統一發號結果
+Ref: DOC_ttDocumentTag.DocumentId > DOC_tbDocument.DocumentId // 文件關鍵字標籤所屬文件
 Ref: DOC_ttDocumentVersion.DocumentId > DOC_tbDocument.DocumentId // 檔案版本所屬文件
 Ref: DOC_tbDocument.(DocumentId, LatestVersionNo) > DOC_ttDocumentVersion.(DocumentId, VersionNo) // 主檔目前發行版本
 Ref: DOC_ttDocumentAttachment.(DocumentId, VersionNo) > DOC_ttDocumentVersion.(DocumentId, VersionNo) // 附件固定指向文件版本
@@ -710,6 +875,8 @@ Ref: DOC_ttDocumentPermission.User_No > SYS_tbUser.User_No // 指定文件權限
 Ref: DOC_ttDocumentPermission.UserGroup_id > SYS_tbGroup.Id // 指定文件權限群組
 Ref: DOC_ttDocumentPermission.Org_id > SYS_tbOrg.Id // 指定文件權限組織
 Ref: SYS_ttLog.User_No > SYS_tbUser.User_No // 操作日誌帳號，邏輯關聯，未建立實體 FK
+Ref: SYS_ttImpersonation.AdminUser_No > SYS_tbUser.User_No // 實際操作的管理員
+Ref: SYS_ttImpersonation.TargetUser_No > SYS_tbUser.User_No // 被切換的帳號
 Ref: SYS_ttScheduleLog.TaskName > SYS_tbSchedule.TaskName // 排程執行紀錄所屬工作
 Ref: SYS_tbScheduleTrigger.TaskName > SYS_tbSchedule.TaskName [delete: cascade] // 觸發程序所屬工作
 Ref: SYS_ttIssuedSerialNumber.IssuedUser_No > SYS_tbUser.User_No // 開立帳號，邏輯關聯，未建立實體 FK
@@ -747,6 +914,8 @@ Ref: WF_ttProcessNodeAssignee.ApproveUser_No > SYS_tbUser.User_No // 簽核人�
 Ref: WF_ttProcessSign.Id > WF_ttProcess.Id // 簽核歷程所屬的流程實例
 Ref: WF_ttProcessSign.(Id, NodeCode) > WF_ttProcessNode.(Id, NodeCode) // 簽核歷程所屬的執行期關卡
 Ref: WF_ttProcessSign.(Id, NodeCode, ApproveUser_No) > WF_ttProcessNodeAssignee.(Id, NodeCode, ApproveUser_No) // 人工執行動作的人須為該關卡的指派簽核人之一；系統撤回/跳過/逾時事件的 ApproveUser_No 可為 NULL
+Ref: WF_tbUserCertBinding.User_No > SYS_tbUser.User_No // 綁定的簽核帳號
+Ref: WF_tbUserCertBinding.EndUser_No > SYS_tbUser.User_No // 執行結束綁定的人員；系統自動處理時為 NULL
 
 // ---------------------------------------------------------------------------
 // 分組（僅影響 dbdiagram.io 畫布上的視覺分區）
@@ -772,12 +941,21 @@ TableGroup 人事組織資料表 {
 TableGroup 文件檔案管理資料表 {
   DOC_ttDocumentAttachment
   DOC_tbDocument
+  DOC_ttDocumentTag
   DOC_ttDocumentVersion
+  DOC_ttDocumentLog
   DOC_ttDocumentPermission
 }
 
 TableGroup 代理人資料表 {
   SYS_tbDelegate
+}
+
+TableGroup 自訂首頁資料表 {
+  SYS_tbCustomHomepageLayout
+  SYS_tbCustomHomepageLayoutBlock
+  SYS_tbCustomHomepageBlock
+  SYS_ttCustomHomepage
 }
 
 TableGroup 電子簽核資料表 {
@@ -796,6 +974,7 @@ TableGroup 電子簽核資料表 {
   WF_ttProcessGatewayGroupNode
   WF_ttProcessNodeAssignee
   WF_ttProcessSign
+  WF_tbUserCertBinding
 }
 
 TableGroup 排程資料表 {
@@ -807,4 +986,5 @@ TableGroup 排程資料表 {
 TableGroup 系統交易紀錄表 {
   SYS_ttLog
   SYS_ttToken
+  SYS_ttImpersonation
 }

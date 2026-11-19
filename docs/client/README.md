@@ -18,7 +18,7 @@
     - `Menu`/`clsConfig.MenuData`/`clsConfig.PathData` 相關欄位已從舊的 `m_Id`/`m_Path`/`m_Name`/`m_Type`/`m_Icon`/`m_Auth` 改為對應 `SYS_tbMenu` 正規化後的 `Id`/`Path`/`Name`/`Type`/`Icon`/`Auth`（見 `docs/schemas/database_schema.md`）。
     - `router.ts` 的 `fetch` 呼叫已把請求 body 的 `postdata`（舊模版小寫，內容其實是空字串）正名為 `PostData`，並改用 ASP.NET Core 端的忽略大小寫綁定慣例保持一致。
     - `aliasComponentModules[mName]` 找不到對應頁面元件時，新增執行期防護（`console.warn` 並跳過該路由），而非讓舊模版原本的行為（元件為 `undefined` 直接注入路由）留到執行期才炸掉——這是新版 TypeScript（`noUncheckedIndexedAccess`）在型別檢查階段就攔到的問題，順手一併修正。
-  - `src/web/Login/Login.vue`：極簡佔位頁（`/` 路由對應元件，PrimeVue `Card`），尚無登入表單邏輯——後端 `LoginController.DoSignIn` 也還沒實作（見 `docs/server/README.md`）。
+  - `src/pages/Login/Login.vue`：極簡佔位頁（`/` 路由對應元件，PrimeVue `Card`），尚無登入表單邏輯——後端 `LoginController.DoSignIn` 也還沒實作（見 `docs/server/README.md`）。
   - `src/assets/main.css`：`@import "tailwindcss";` + 深色模式 `@custom-variant`，已移除 VS 精靈預設的示範樣式。移除了 VS 精靈預設的 `HelloWorld.vue`/`TheWelcome.vue`/`WelcomeItem.vue`/`icons/` 示範元件與 `logo.svg`。
 - **尚未建立**：`master/`/`menu/` 版型元件、除 `Login.vue` 外的業務頁面、登入表單實際邏輯。
 
@@ -58,7 +58,7 @@
 - `src/main.ts`：程式進入點，掛載 Vue Router 與 PrimeVue/Aura 主題，並提供前端共用工具類（見上方「現況」）
 - `src/App.vue`：根元件（`<router-view />`）
 - `src/router.ts`：路由設定（`createWebHashHistory` + 動態選單路由）
-- `src/web/`：業務頁面（目前僅 `Login/Login.vue` 佔位頁）
+- `src/pages/`：業務頁面（目前僅 `Login/Login.vue` 佔位頁）
 - `src/assets/`：靜態資源（`main.css` 為 Tailwind 進入點）
 - `src/components/`：可重用元件（目前為空）
 - `components.d.ts`：`unplugin-vue-components` 自動產生的元件型別宣告，**不要手動編輯**（每次 `npm run dev`/`build` 會依實際使用到的元件重新產生）

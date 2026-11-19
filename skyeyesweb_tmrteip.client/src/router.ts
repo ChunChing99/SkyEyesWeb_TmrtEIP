@@ -7,7 +7,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'login',
-    component: () => import('@/web/Login/Login.vue'),
+    component: () => import('@/pages/Login/Login.vue'),
   },
   // 首頁（DEMO，暫以靜態路由註冊、不需登入；版型見 src/layout/AppLayout.vue）。
   // 待後端選單/登入就緒後，改由 SYS_tbMenu 動態註冊並開啟 requiresAuth。
@@ -18,8 +18,46 @@ const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'home',
-        component: () => import('@/web/Home/Home.vue'),
+        component: () => import('@/pages/Home/Home.vue'),
         meta: { title: '首頁' },
+      },
+    ],
+  },
+  // 電子簽核樣板（DEMO，同上暫以靜態路由註冊）；路徑比照動態路由慣例 /WF/FlowList → pages/WF/FlowList。
+  // 簽核流程清單為入口頁 → 版本清單（?id={DefineId}）→ 設計頁（?id={DefineId}&v={VersionNo}）。
+  {
+    path: '/WF/FlowList',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_FlowList',
+        component: () => import('@/pages/WF/FlowList/FlowList.vue'),
+        meta: { title: '簽核流程設計' },
+      },
+    ],
+  },
+  {
+    path: '/WF/FlowVersions',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_FlowVersions',
+        component: () => import('@/pages/WF/FlowVersions/FlowVersions.vue'),
+        meta: { title: '簽核流程設計' },
+      },
+    ],
+  },
+  {
+    path: '/WF/FlowDesign',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_FlowDesign',
+        component: () => import('@/pages/WF/FlowDesign/FlowDesign.vue'),
+        meta: { title: '簽核流程設計' },
       },
     ],
   },
@@ -33,7 +71,7 @@ const routes: RouteRecordRaw[] = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
 
@@ -51,11 +89,11 @@ async function fetchDynamicRoutes() {
     const res = await response.json()
 
     if (res.Result) {
-      const componentModules = import.meta.glob('@/web/**/*.vue')
+      const componentModules = import.meta.glob('@/pages/**/*.vue')
       const aliasComponentModules: Record<string, () => Promise<unknown>> = {}
       for (const key in componentModules) {
         let arrKey = key.split('/')
-        //刪除陣列中有 'src' 和 'web' 的元素
+        //刪除陣列中有 'src' 和 'pages' 的元素
         arrKey.splice(0, 3)
         //刪除最後一個元素
         arrKey.pop()

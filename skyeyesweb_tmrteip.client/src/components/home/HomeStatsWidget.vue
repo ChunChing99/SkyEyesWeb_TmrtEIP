@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 比照 src/sakai/components/dashboard/StatsWidget.vue，改為資料驅動。
-import { HomeDemoService, type HomeStat } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type HomeStat } from '@/pages/Home/homeDemoService';
 import { onMounted, ref } from 'vue';
 
 const stats = ref<HomeStat[]>([]);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { HomeDemoService, type HomeUser } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type HomeUser } from '@/pages/Home/homeDemoService';
 import { computed, onMounted, ref } from 'vue';
 
 const emit = defineEmits<{ (e: 'demo', label: string): void }>();

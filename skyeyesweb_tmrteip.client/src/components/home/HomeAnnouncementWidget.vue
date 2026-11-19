@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 最新公告。DEMO 版：點擊公告開啟內容視窗並標記為已讀（僅前端狀態）。
-import { HomeDemoService, type Announcement } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type Announcement } from '@/pages/Home/homeDemoService';
 import { computed, onMounted, ref } from 'vue';
 
 const announcements = ref<Announcement[]>([]);

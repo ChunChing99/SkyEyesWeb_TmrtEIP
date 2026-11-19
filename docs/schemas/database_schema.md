@@ -117,6 +117,19 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DocType, OrgCode, PeriodKey, Seq)`，並以相同四欄參照 `SYS_ttIssuedSerialNumber`；`DocumentId` 是供版本表使用的衍生唯一鍵。`LatestVersionNo` 指向目前主要發行版本，尚無已發行版本時為 `NULL`。發布版本與更新主檔指標應在同一交易內完成；應用層須確認指標指向的版本已發行，且為該文件最新的已發行版本。
 
+### DOC_ttDocumentTag (文件關鍵字標籤表)
+
+每列記錄一份文件的一個關鍵字標籤；同一份文件可有多筆標籤。標籤名稱只在同一份文件內保持唯一，不另建共用標籤主檔。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DocumentId | varchar | 40 | NO | - | 所屬文件代碼 (PK，FK: `DOC_tbDocument.DocumentId`) |
+| TagName | varchar | 50 | NO | - | 文件關鍵字／標籤名稱 (PK)，同一文件內不可重複且不可為空白 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| insert_user | varchar | 20 | YES | - | 建立人員 |
+
+> PK 為 `(DocumentId, TagName)`，建立文件到標籤的一對多關聯；刪除文件前須先刪除其標籤列，資料庫不設定級聯刪除。`TagName` 僅在同一文件內唯一；不同文件可重複使用相同標籤。以 `TagName` 建立索引，供依關鍵字搜尋文件。
+
 ### DOC_ttDocumentVersion (檔案版本紀錄表)
 
 每列代表一個文件版本。版本發行後視為歷程資料，不覆寫已發行檔案；新版本另新增一列，再更新 `DOC_tbDocument.LatestVersionNo`。`StorageKey` 指向檔案儲存服務中的檔案，不將二進位內容存入此表。
@@ -139,6 +152,33 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DocumentId, VersionNo)`；`DocumentId` 參照 `DOC_tbDocument.DocumentId`。`VersionNo` 必須大於 0，`FileSize` 不得小於 0。草稿可編輯；已發行版本不可覆寫或刪除，修改時須新增版本。`LatestVersionNo` 與版本列間的複合 FK 保證指向同一份文件的既有版本；是否已發行及是否為最新已發行版本，由應用層在發布交易中驗證。
 
+### DOC_ttDocumentLog (文件操作紀錄表)
+
+每列記錄一次針對單一文件的操作結果，包括成功、權限拒絕及執行失敗；支援公開文件的匿名瀏覽及系統背景操作。本表為規劃，尚未串接文件功能。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| DocumentId | varchar | 40 | YES | - | 文件代碼；失敗且無法取得代碼時可為 `NULL`，不建立 FK |
+| VersionNo | integer | - | YES | - | 操作的文件版本；未涉及或無法確認版本時為 `NULL`，須大於 0 |
+| Action | varchar | 20 | NO | - | `CREATE`、`UPDATE`、`VIEW`、`DOWNLOAD`、`DELETE` 或 `PUBLISH` |
+| Result | varchar | 10 | NO | - | `SUCCESS`、`DENIED`（權限拒絕）或 `ERROR`（其他失敗） |
+| ActorType | varchar | 10 | NO | - | `USER`、`ANONYMOUS` 或 `SYSTEM` |
+| ActorUser_No | varchar | 20 | YES | - | 實際操作者帳號；`USER` 必填，其餘為 `NULL` |
+| EffectiveUser_No | varchar | 20 | YES | - | 操作時使用的帳號；`USER` 必填，一般操作與實際操作者相同 |
+| ImpersonationId | bigint | - | YES | - | 管理員切換帳號時對應 `SYS_ttImpersonation.Id`，僅邏輯關聯 |
+| EventTime | timestamptz | - | NO | clock_timestamp() | 伺服器記錄時間 |
+| RequestId | varchar | 100 | YES | - | 請求追蹤識別碼；背景操作可為 `NULL` |
+| ClientIp | inet | - | YES | - | 請求來源 IP；背景操作可為 `NULL` |
+| UserAgent | text | - | YES | - | 請求 User-Agent；背景操作可為 `NULL` |
+| Detail | jsonb | - | YES | - | 經過濾的操作摘要，必須是 JSON 物件 |
+
+> **操作範圍**：`CREATE` 建立文件或版本；`UPDATE` 修改文件資料或草稿；`VIEW` 瀏覽文件明細或預覽檔案；`DOWNLOAD` 下載檔案；`DELETE` 刪除文件或草稿版本；`PUBLISH` 發行版本。已發行版本仍不可覆寫或刪除。文件清單查詢不視為個別文件的 `VIEW`；直接存取各文件時才記錄。多文件操作應對每個目標分別記錄結果。
+>
+> **關聯與稽核**：文件、版本、帳號及切換紀錄均為邏輯關聯，不建立 FK，以保留刪除後、建立失敗或目標不存在的紀錄。成功操作必須有 `DocumentId`；填寫版本時也必須有 `DocumentId`。`USER` 一般操作的兩個帳號相同；管理員切換操作時分別記錄實際管理員、目標帳號及 `ImpersonationId`，由應用層驗證與切換紀錄一致。匿名與系統操作不得填寫帳號及切換紀錄。`Detail` 可記錄變更欄位名稱或錯誤代碼，不存文件內容、Token、密碼、完整請求資料或其他敏感資料；限制查閱權限，來源 IP 只信任伺服器及已設定的反向代理。
+>
+> **寫入原則**：本表為 append-only，資料庫 trigger 拒絕 `UPDATE`／`DELETE`；應用程式資料庫角色只授予所需 `INSERT`／`SELECT`，不得授予 `TRUNCATE`。需保存期限或清理時應另訂受控的稽核保留程序。成功的資料庫修改及其紀錄應在同一交易提交；失敗或拒絕事件須在業務交易回滾後另行持久化。檔案儲存與資料庫不在同一交易，後續實作須處理跨系統失敗與補償，避免誤記成功；瀏覽／下載成功代表伺服器完成回應，不保證使用者實際閱讀。寫入失敗不得靜默忽略，應明確記錄錯誤並依操作階段拒絕或回報失敗。
+
 ### DOC_ttDocumentAttachment (文件附件關聯表)
 
 關聯文件的特定版本與任意模組的業務資料，支援同一文件版本供多筆業務資料引用，也支援一筆業務資料附加多個文件版本。`BizTableName`／`BizDataId` 是多型關聯，因目標資料表不固定而不建立實體 FK；`BizDocNo` 僅供顯示或查詢，不作為關聯鍵。附件固定指向版本，避免文件新增版本後回溯改變既有簽核或業務資料所引用的檔案內容。
@@ -153,7 +193,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Attached_dt | timestamp | - | NO | now() | 建立附件關聯時間 |
 | Attached_user | varchar | 20 | YES | - | 建立附件關聯人員 |
 
-> PK 為 `(DocumentId, VersionNo, BizTableName, BizDataId)`，避免同一文件版本重複關聯同一筆業務資料；複合 FK `(DocumentId, VersionNo)` 參照 `DOC_ttDocumentVersion`。解除附件時刪除關聯列，不刪除文件或版本檔案；若業務需要保留解除關聯稽核歷程，應再增加解除時間／人員欄位或另建事件紀錄。
+> PK 為 `(DocumentId, VersionNo, BizTableName, BizDataId)`，避免同一文件版本重複關聯同一筆業務資料；複合 FK `(DocumentId, VersionNo)` 參照 `DOC_ttDocumentVersion`。解除附件時刪除關聯列，不刪除文件或版本檔案；`DOC_ttDocumentLog` 目前不記錄附件關聯的解除，若需稽核此操作應另行擴充。
 
 ### DOC_ttDocumentPermission (文件存取權限表)
 
@@ -258,6 +298,112 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | update_dt | timestamp | - | YES | - | 更新時間 |
 | update_user | varchar | 20 | YES | - | 更新人員 |
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
+
+## 自訂首頁資料表
+
+### SYS_tbCustomHomepageBlock (自訂首頁功能版塊清單)
+
+系統提供的功能版塊定義表，列出所有可在首頁中顯示的功能模組。版塊由系統定義，不直接由使用者建立；使用者透過 `SYS_ttCustomHomepage` 選擇要顯示的版塊及其排序。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| BlockCode | varchar | 50 | NO | - | 版塊代碼 (PK)，對應 Vue 組件檔案，如 `todo-list`、`notification-center`、`workflow-pending`；前端動態載入 `components/homepage/{BlockCode}.vue` |
+| BlockName | varchar | 100 | NO | - | 版塊名稱，如「待辦事項」、「訊息中心」、「待簽流程」、「最近文件」 |
+| Description | varchar | 500 | YES | - | 版塊說明 |
+| RequiredPermission | varchar | 100 | YES | - | 存取所需權限代碼，`NULL` 表示所有使用者可見；詳見後端權限定義 |
+| DefaultWidth | integer | - | NO | 12 | 預設寬度（12 欄柵欄系統；範圍 1-12），預設 12 欄滿寬 |
+| DefaultHeight | integer | - | NO | 400 | 預設高度（像素） |
+| Enabled | boolean | - | NO | true | 是否啟用 |
+| Ord | integer | - | NO | 0 | 預設排序（系統內建版塊在未自訂時的預設排序順序） |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+
+> `BlockCode` 是系統代碼且為自然主鍵，由應用層在系統初始化或升級時維護，前端動態載入對應的 Vue 組件（約定路徑：`components/homepage/{BlockCode}.vue`），無須在資料表中重複存儲組件路徑。`DefaultWidth`/`DefaultHeight` 提供版塊的預設尺寸，使用者於 `SYS_ttCustomHomepage` 中可覆寫。`RequiredPermission` 為可選的權限檢查；若非 `NULL`，應用層應在前端組件掛載時驗證使用者權限，拒絕無權限的版塊顯示。
+
+### SYS_tbCustomHomepageLayout (自訂首頁版型主檔 - 使用者自訂版型)
+
+每個使用者自己的首頁版型定義，包括不同的欄位組態和寬度配比。每個使用者可定義多個版型（如 `343`、`237` 等不同的欄位配置）；系統預設版型使用 User_No = 'SYSTEM' 的記錄。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| User_No | varchar | 20 | NO | - | 使用者帳號或 `SYSTEM`（系統預設版型） (FK: SYS_tbUser.User_No，允許 'SYSTEM' 特殊值) (PK part 1) |
+| LayoutCode | varchar | 20 | NO | - | 版型代碼，如 `343`（三欄小中小）、`237`（三欄小小大）、`84`（二欄大小）、`48`（二欄小大），或使用者自訂代碼 (PK part 2) |
+| LayoutName | varchar | 100 | NO | - | 版型名稱，如「我的三欄配置」、「工作版型」 |
+| LayoutStructure | jsonb | - | NO | - | 版型結構定義（JSON 物件），包含欄數、寬度配比、描述等，詳見下文結構說明 |
+| Enabled | boolean | - | NO | true | 是否啟用 |
+| Ord | integer | - | NO | 0 | 排序順序（該使用者的版型排序） |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+
+> PK：`(User_No, LayoutCode)` - 每個使用者可以有多個版型。應用層使用者登入時查詢 WHERE `User_No = '該使用者帳號'` 的版型，若無結果則回退至 WHERE `User_No = 'SYSTEM'` 查詢系統預設版型。
+> 
+> `LayoutStructure` 為 JSON 物件，包含：
+> - `columnCount`：欄數（2 或 3）
+> - `columnWidths`：各欄寬度陣列（以 12 欄柵欄系統計，例如 `[3, 4, 5]` 表示 3-4-5）
+> - `description`：版型描述
+> ```json
+> {
+>   "columnCount": 3,
+>   "columnWidths": [3, 4, 5],
+>   "columnLabels": ["col-1", "col-2", "col-3"],
+>   "description": "三欄布局：小欄（3）-中欄（4）-小欄（5）"
+> }
+> ```
+
+### SYS_tbCustomHomepageLayoutBlock (自訂首頁版型版塊對應)
+
+每個使用者版型與版塊的對應關係明細表。每筆記錄定義一個版塊在該使用者特定版型和欄位中的位置。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| User_No | varchar | 20 | NO | - | 使用者帳號或 `SYSTEM`（系統預設版型） (FK: SYS_tbCustomHomepageLayout.User_No) (PK part 1) |
+| LayoutCode | varchar | 20 | NO | - | 版型代碼 (FK: SYS_tbCustomHomepageLayout.LayoutCode) (PK part 2) |
+| BlockCode | varchar | 50 | NO | - | 版塊代碼 (FK: SYS_tbCustomHomepageBlock.BlockCode) (PK part 3) |
+| ColumnIndex | integer | - | NO | - | 欄位編號（3 欄版型：1, 2, 3；2 欄版型：1, 2） |
+| Ord | integer | - | NO | 0 | 該欄位內的排序順序 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+
+> PK：`(User_No, LayoutCode, BlockCode)` - 該使用者的該版型中，每個版塊只分配一次；UC：`(User_No, LayoutCode, ColumnIndex, Ord)` - 該版型的該欄位內不重複。應用層在分配版塊時應檢查 BlockCode 在該版型內的唯一性。
+
+### ~~SYS_ttCustomHomepage~~ (已刪除)
+
+此表已不需要。由於每個使用者有自己的版型定義（存於 `SYS_tbCustomHomepageLayout`），配置資訊已完全包含於版型定義中，無需額外的配置快照表。
+
+**查詢邏輯**：
+- 使用者登入時查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = '該使用者帳號' ORDER BY Ord`
+- 若無結果，查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = 'SYSTEM' ORDER BY Ord`
+- 然後查詢對應的版塊清單 `SELECT * FROM SYS_tbCustomHomepageLayoutBlock WHERE User_No AND LayoutCode = ? ORDER BY ColumnIndex, Ord`
+> }
+> ```
+> 
+> 此結構僅存儲與預設不同的配置（稀疏表示）。版塊的完整資訊（名稱、圖示、API 等）來自 SYS_tbCustomHomepageBlock；版型的欄位結構來自 SYS_tbCustomHomepageLayout；版塊在版型中的位置來自 SYS_tbCustomHomepageLayoutBlock。
+> - `blocks` 陣列記錄首頁上的所有版塊（無論啟用或停用），按 `order` 排序；`enabled` 表示該版塊是否在首頁上顯示。
+> - `blockId` 為版塊在此配置中的識別碼（遞增整數，非必須與 `SYS_tbCustomHomepageBlock.Id` 一致；供前端追蹤版塊位置）；`blockCode` 對應 `SYS_tbCustomHomepageBlock.BlockCode`。
+> - `width`/`height` 為使用者對該版塊的尺寸覆寫，`NULL` 或省略時採用版塊預設值。
+> - `layoutMode` 與 `theme` 為首頁全域設定（預留用途，目前簡化為 `grid` 與 `light`）；日後可擴充為更多配置選項。
+> - 修改後的配置應 deep copy 至此欄位，以保護歷史快照完整性，不回溯變動既有版塊定義。
+> - 應用層不應直接依賴 `Config` JSON 結構版本；若版本遷移或結構調整，應提供版本欄位或在應用層做向前相容的解析。
+
+**歷程與版本管理**：本表是 append-only 歷程表，不記錄單一版塊的增刪，而是記錄整個首頁配置快照。每次使用者修改首頁（新增/刪除/排序版塊、調整尺寸）應在同一筆交易內驗證使用者權限與版塊可用性，驗證成功後產生新的 `Config` 快照並新增一列。應用層查詢首頁時應取得該使用者最新一筆記錄（`ORDER BY insert_dt DESC LIMIT 1`），並以其 `Config` 組態首頁。若使用者未曾修改過首頁，系統應在首次存取時自動產生一筆預設配置（`IsDefault = true`），包含所有啟用的內建版塊及其預設排序。
+
+### SYS_ttCustomHomepageBlockChange (使用者首頁版塊操作紀錄表 - 規劃中)
+
+記錄使用者對首頁版塊的每筆操作（新增、刪除、排序、調整尺寸等），與 `SYS_ttCustomHomepage` 配置快照形成互補的詳細操作日誌。本表為規劃用途，當前透過 `SYS_ttCustomHomepage.Config` 快照已足以重建使用者配置歷程；日後若需詳細操作稽核可參考本設計。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| User_No | varchar | 20 | NO | - | 使用者帳號 (FK: SYS_tbUser.User_No) |
+| BlockCode | varchar | 50 | NO | - | 版塊代碼 (邏輯參照 SYS_tbCustomHomepageBlock.BlockCode) |
+| Action | varchar | 20 | NO | - | 操作類型：`ADD`（新增版塊）、`REMOVE`（刪除版塊）、`REORDER`（重新排序）、`RESIZE`（調整尺寸）、`TOGGLE`（啟用/停用） |
+| OldValue | jsonb | - | YES | - | 操作前的值快照（如舊尺寸、舊排序）；`ADD` 操作時為 `NULL` |
+| NewValue | jsonb | - | YES | - | 操作後的值快照（如新尺寸、新排序）；`REMOVE` 操作時為 `NULL` |
+| ActionTime | timestamp | - | NO | now() | 操作時間 |
+| RequestId | varchar | 100 | YES | - | 請求追蹤識別碼 |
+| ClientIp | inet | - | YES | - | 請求來源 IP |
+
+> 本表為規劃用途，於實現對首頁操作的詳細稽核時建立。應用層應在每筆首頁配置變更後，依據新舊 `Config` 內容差異產生相應的 `SYS_ttCustomHomepageBlockChange` 紀錄，逐筆記錄每個版塊的操作細節。
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 
 > ⚠️ `TokenModels.User`（[`clsToken.cs`](../../SkyEyesWeb_TmrtEIP.Server/Application/Common/Infrastructure/Token/clsToken.cs)）目前的 `UserGroup_id` 為 `string` 型別，與此處設計的 `integer` FK 型別不同；待後續開發登入/使用者管理功能、實際串接本資料表時，應用層程式碼需一併調整型別轉換方式，屬應用層待辦事項，非資料庫設計限制。
@@ -399,6 +545,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - `rules` 依陣列順序判斷，**第一個成立的規則**決定走向（`to`）；全部不成立時走 `default`。`to`／`default` 必須是本節點的直接下一關 `NodeCode`，且每個直接下一關都應被至少一條規則或 `default` 指到。
 > - `logic`：`AND`（`conditions` 全部成立）或 `OR`（任一成立）；`conditions` 為空陣列時該規則視為成立。
 > - `field`：同流程版本 `WF_tbDefineField.FieldCode`。`op`：`eq`、`ne`、`gt`、`gte`、`lt`、`lte`、`in`、`notIn`（`value` 為陣列）、`contains`（文字包含）、`empty`、`notEmpty`（不需 `value`）。
+> - `MultiSelect` 欄位（值為 JSON 陣列字串）僅可使用 `in`、`notIn`、`empty`、`notEmpty`：`in` 表示**已選項目包含 `value` 中任一選項**（交集不為空），`notIn` 表示已選項目與 `value` 完全沒有交集；`empty`／`notEmpty` 依是否有選取任何項目判斷。例：`{ "field": "Category", "op": "in", "value": ["HW", "SW"] }` 在選了 `["SW","OFF"]` 時成立。
 > - 比較方式：表單值以字串保存，兩側皆可轉為數值時以數值比較，否則以字串比較（`YYYY-MM-DD` 日期字串可直接比大小）；欄位為空時大小比較一律不成立（`ne` 例外視為成立）。
 > - 資料庫僅以 `CHECK` 限制「`Condition` 必須有 JSON 物件、其他節點必須為 `NULL`」；`rules`／`default` 結構、運算子、欄位存在與目標分支正確性由應用層於設計與發行前驗證，引擎執行時若無法決定走向（例如沒有 `default`）應視為流程設定錯誤。
 > - 條件分歧的各分支不經 Gateway 合流，每條分支須各自抵達 `End`；若條件分歧位於平行分流群組內，合流等待節點須排除可能被跳過的分支。
@@ -482,18 +629,19 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | VersionNo | integer | - | NO | - | 流程版本號 (PK，FK: `WF_tbDefineProcess.VersionNo`) |
 | FieldCode | varchar | 30 | NO | - | 欄位代碼 (PK)，同一流程版本下唯一；僅限英數與底線，作為表單資料 key |
 | FieldLabel | varchar | 100 | NO | - | 欄位顯示名稱 |
-| FieldType | varchar | 20 | NO | - | 元件類型：`InputText`、`InputNumber`、`Select`、`Textarea`、`DatePicker`；以 `CHECK` 限制 |
+| FieldType | varchar | 20 | NO | - | 元件類型：`InputText`、`InputNumber`、`Select`（下拉單選）、`MultiSelect`（下拉多選）、`Textarea`、`DatePicker`、`FileUpload`（檔案上傳）；以 `CHECK` 限制 |
 | DateMode | varchar | 10 | YES | - | 僅 `FieldType = 'DatePicker'` 必填：`Date`（日期）、`DateTime`（日期時間）、`Time`（時間）；其他類型必須為 `NULL` |
 | ColSpan | smallint | - | NO | 12 | 桌面版寬度，佔 12 分割中的格數，`CHECK (ColSpan BETWEEN 1 AND 12)` |
 | ColSpanMd | smallint | - | YES | - | 平板寬度（1~12）；`NULL` 時沿用 `ColSpan` |
 | ColSpanSm | smallint | - | YES | - | 手機寬度（1~12）；`NULL` 時預設 12 |
-| MaxLength | smallint | - | NO | 200 | 資料長度上限，`CHECK (MaxLength BETWEEN 1 AND 200)`；`InputText`／`Textarea` 作為字元上限，`Select`／`DatePicker` 值轉字串存放亦不得超過此長度 |
+| MaxLength | smallint | - | NO | 200 | 資料長度上限，`CHECK (MaxLength BETWEEN 1 AND 200)`；`InputText`／`Textarea` 作為字元上限，`Select`／`MultiSelect`／`DatePicker` 值轉字串存放亦不得超過此長度（`MultiSelect` 以序列化後的 JSON 陣列字串計算） |
 | IsRequired | boolean | - | NO | false | 是否必填 |
 | Placeholder | varchar | 100 | YES | - | 提示文字 |
-| DefaultValue | varchar | 200 | YES | - | 預設值（以字串保存，依 `FieldType` 解析） |
+| DefaultValue | varchar | 200 | YES | - | 預設值（以字串保存，依 `FieldType` 解析；`MultiSelect` 為 JSON 陣列字串，如 `["A","B"]`） |
 | MinValue | numeric | - | YES | - | 僅 `InputNumber`：最小值 |
 | MaxValue | numeric | - | YES | - | 僅 `InputNumber`：最大值 |
-| OptionTable | varchar | 50 | YES | - | 僅 `Select`：選項來源的資料庫資料表名稱（例如 `SYS_tbCode`）；`Select` 必填，其他類型必須為 `NULL`；非 FK，由應用層白名單驗證 |
+| OptionTable | varchar | 50 | YES | - | 僅 `Select`／`MultiSelect`：選項來源的資料庫資料表名稱（例如 `SYS_tbCode`）；與 `OptionItems` 擇一填寫，其他類型必須為 `NULL`；非 FK，由應用層白名單驗證 |
+| OptionItems | jsonb | - | YES | - | 僅 `Select`／`MultiSelect`：自訂選單選項，JSON 陣列，格式 `[{"value":"A","label":"選項A"}, ...]`，至少一筆；與 `OptionTable` 擇一填寫，其他類型必須為 `NULL`；`value` 同欄位內不得重複，由應用層驗證 |
 | SortSeq | integer | - | NO | - | 表單顯示排序（由 1 起算），同一版本下唯一；依序排列並依 `ColSpan` 累計滿 12 自動換行 |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 | update_user | varchar | 20 | YES | - | 更新人員 |
@@ -502,11 +650,11 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DefineId, VersionNo, FieldCode)`，前兩欄整組對 `WF_tbDefineProcess` 建立實體 FK（`ON DELETE CASCADE` 與否比照節點表）；因 `WF_tbDefineProcess.DefineId` 已 FK 至 `WF_tbDefine`，欄位亦間接隸屬該流程定義。另建 `UNIQUE (DefineId, VersionNo, SortSeq)`。已發行版本（`Published_dt IS NOT NULL`）的欄位不得編輯，需修改時新增下一個 `VersionNo` 並複製欄位，規則由應用層負責，與節點表一致。
 >
-> **前端對應（PrimeVue 4.5.5）**：`InputText`→`<InputText>`；`InputNumber`→`<InputNumber>`；`Select`→`<Select :options>`（選項由後端依 `OptionTable` 查詢，需限定為白名單內的資料表）；`Textarea`→`<Textarea>`；`DatePicker` 依 `DateMode`：`Date`→`<DatePicker dateFormat="yy/mm/dd">`、`DateTime`→`<DatePicker showTime hourFormat="24">`、`Time`→`<DatePicker timeOnly hourFormat="24">`。寬度以 `col-span-{ColSpan}` 搭配 `grid grid-cols-12`（Tailwind／PrimeFlex 皆可，依專案 UI 規範），`ColSpanMd`／`ColSpanSm` 對應 `md:`／`sm:` 斷點。
+> **前端對應（PrimeVue 4.5.5）**：`InputText`→`<InputText>`；`InputNumber`→`<InputNumber>`；`Select`→`<Select :options>`、`MultiSelect`→`<MultiSelect :options display="chip">`（選項來源二擇一：`OptionTable` 由後端查詢，需限定為白名單內的資料表；`OptionItems` 直接使用 JSON 內的 `value`／`label`）；`Textarea`→`<Textarea>`；`DatePicker` 依 `DateMode`：`Date`→`<DatePicker dateFormat="yy/mm/dd">`、`DateTime`→`<DatePicker showTime hourFormat="24">`、`Time`→`<DatePicker timeOnly hourFormat="24">`；`FileUpload`→`<FileUpload mode="basic" chooseLabel="選擇檔案" uploadLabel="上傳" customUpload @uploader="handleUpload">`。寬度以 `col-span-{ColSpan}` 搭配 `grid grid-cols-12`（Tailwind／PrimeFlex 皆可，依專案 UI 規範），`ColSpanMd`／`ColSpanSm` 對應 `md:`／`sm:` 斷點。
 >
-> **表單資料保存**：每個欄位值皆限 200 字元，以字串保存；日期格式 `Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`，`InputNumber` 以字串存十進位數值。流程實例的填寫值由 `WF_ttProcessFormValue` 以 key／value 保存，`Id` FK 至 `WF_ttProcess.Id`，並於送出時依本表定義驗證（必填、長度、數值範圍、Select 選項）。
+> **表單資料保存**：每個欄位值皆限 200 字元，以字串保存；日期格式 `Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`，`InputNumber` 以字串存十進位數值，`MultiSelect` 以 JSON 陣列字串存選項值（如 `["A","B"]`）；`FileUpload` 保存上傳檔案的 `DocumentId`（`DOC_tbDocument.DocumentId`）及 `VersionNo`（`DOC_ttDocumentVersion.VersionNo`），以 JSON 格式 `{"DocumentId":"DOC-...-0001","VersionNo":1}` 存放，或多檔案時為 `[{...}, {...}]`，於流程發起時由 `DOC_ttDocumentAttachment` 建立附件關聯至該流程實例（`BizTableName`=`'WF_ttProcess'`）。流程實例的填寫值由 `WF_ttProcessFormValue` 以 key／value 保存，`Id` FK 至 `WF_ttProcess.Id`，並於送出時依本表定義驗證（必填、長度、數值範圍、Select／MultiSelect 選項、`FileUpload` 文件存在性）。
 >
-> **CHECK 規則**：`DateMode` 與 `FieldType` 互斥一致；`MinValue`／`MaxValue` 僅限 `InputNumber`；`OptionTable` 僅限 `Select` 且為必填；`MinValue <= MaxValue`。
+> **CHECK 規則**：`DateMode` 與 `FieldType` 互斥一致；`MinValue`／`MaxValue` 僅限 `InputNumber`；`Select`／`MultiSelect` 必須在 `OptionTable` 與 `OptionItems` 中**恰好填寫一個**（`num_nonnulls(OptionTable, OptionItems) = 1`），其他類型兩者皆須為 `NULL`；`OptionItems` 必須為非空 JSON 陣列；`MinValue <= MaxValue`。陣列元素須含字串 `value`、`label` 且 `value` 不重複，屬結構細節，由應用層驗證。
 
 ### WF_ttProcess (流程實例表)
 
@@ -557,7 +705,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Id | varchar | 40 | NO | - | 所屬流程實例鍵 (PK，FK: `WF_ttProcess.Id`) |
 | FieldCode | varchar | 30 | NO | - | 欄位代碼／Key (PK)，對應 `WF_tbDefineField.FieldCode` |
 | FieldValue | varchar | 200 | YES | - | 欄位值／Value；一律以字串保存，長度不超過 200 |
-| FieldText | varchar | 200 | YES | - | 僅 `Select`：送出當下的選項顯示文字，避免來源資料表日後異動後無法顯示；其他類型為 `NULL` |
+| FieldText | varchar | 200 | YES | - | 僅 `Select`／`MultiSelect`：送出當下的選項顯示文字，避免來源資料表日後異動後無法顯示；`MultiSelect` 以「、」串接多個顯示文字；其他類型為 `NULL` |
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 | update_dt | timestamp | - | YES | - | 更新時間（僅 `DRAFT` 階段可更新） |
@@ -565,9 +713,9 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(Id, FieldCode)`，`Id` 對 `WF_ttProcess.Id` 建立實體 FK（`ON DELETE CASCADE`）；`FieldValue`、`FieldText` 以 `varchar(200)` 由資料庫限制長度。`FieldCode` 不另建 FK，因為 `WF_tbDefineField` 的 PK 含版本，需由應用層以 `WF_ttProcess.(DefineId, DefineVersionNo)` 對應查詢驗證。
 >
-> **寫入規則**：流程為 `DRAFT` 時可新增、修改；正式送出（進入 `IN_PROGRESS`）時，應用層必須在同一交易內依 `WF_tbDefineField` 驗證必填、長度、`InputNumber` 的 `MinValue`／`MaxValue`、`Select` 選項（`OptionTable` 白名單）與日期格式後寫入；送出後資料鎖定，不得再更新或刪除，修改須另行發起。非必填且未填寫的欄位可不建立資料列。
+> **寫入規則**：流程為 `DRAFT` 時可新增、修改；正式送出（進入 `IN_PROGRESS`）時，應用層必須在同一交易內依 `WF_tbDefineField` 驗證必填、長度、`InputNumber` 的 `MinValue`／`MaxValue`、`Select`／`MultiSelect` 選項（值須存在於 `OptionTable` 白名單資料表或 `OptionItems` 清單中）與日期格式後寫入；送出後資料鎖定，不得再更新或刪除，修改須另行發起。非必填且未填寫的欄位可不建立資料列。
 >
-> **值格式**：`Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`；`InputNumber` 以十進位數值字串保存；`Select` 的 `FieldValue` 存選項值、`FieldText` 存顯示文字。
+> **值格式**：`Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`；`InputNumber` 以十進位數值字串保存；`Select` 的 `FieldValue` 存選項值、`FieldText` 存顯示文字；`MultiSelect` 的 `FieldValue` 存選項值 JSON 陣列字串（如 `["A","B"]`，依選項順序排列）、`FieldText` 存以「、」串接的顯示文字，兩者序列化後皆不得超過 200 字元。
 
 ### WF_ttProcessNode (執行期關卡節點/狀態)
 
@@ -665,7 +813,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ### WF_ttProcessSign (簽核意見與紀錄表)
 
-當簽核人員、發起人或系統對某關卡執行**同意**、**退件**、**轉簽**、**重送**、**撤回／取消**、**跳過**或**逾時處理**時，產生一筆不可回溯變更的歷程紀錄；本表為 append-only 執行期紀錄表，只允許 `INSERT`，禁止 `UPDATE` 與 `DELETE`。資料庫以 trigger 拒絕修改或刪除，應用程式資料庫角色亦應只授予 `INSERT`／`SELECT` 權限；若需更正，必須新增更正事件，不得覆寫原紀錄。比照 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 慣例，不設 `update_dt`/`update_user`，也不另設 `insert_dt`/`insert_user`——`SignTime` 與 `ApproveUser_No` 本身即是該筆紀錄唯一的建立時間與建立人。
+當簽核人員、發起人或系統對某關卡執行**同意**、**退件**、**轉簽**、**重送**、**撤回／取消**、**跳過**或**逾時處理**時，產生一筆不可回溯變更的歷程紀錄；本表為 append-only 執行期紀錄表，只允許 `INSERT`，禁止 `UPDATE` 與 `DELETE`。資料庫以 trigger 拒絕修改或刪除，應用程式資料庫角色亦應只授予 `INSERT`／`SELECT` 權限；若需更正，必須新增更正事件，不得覆寫原紀錄。`SignTime` 是資料庫伺服器記錄事件的時間；`ApproveUser_No`、操作者快照及請求來源欄位保留該次事件的稽核資訊。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
@@ -673,13 +821,19 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | NodeCode | varchar | 20 | NO | - | 關卡代碼 (PK) |
 | SignSeq | integer | - | NO | - | 簽核流水號 (PK)，同一關卡下第幾筆簽核紀錄，由 1 起算 |
 | ApproveUser_No | varchar | 20 | YES | - | 實際簽核或執行事件的人員帳號；系統產生的 `WITHDRAW`／`SKIP`／`TIMEOUT` 事件可為 `NULL`，比照背景排程觸發時可為空的慣例 |
+| ActorType | varchar | 20 | NO | - | 事件操作者類型：`USER`(使用者)、`SYSTEM`(系統服務) |
+| ActorNameSnapshot | varchar | 100 | YES | - | 事件當下操作者顯示名稱快照；系統事件可為 `NULL` |
 | SignStatus | varchar | 20 | NO | - | 簽核事件；`APPROVE`(同意)、`REJECT`(退件)、`TRANSFER`(轉簽)、`RESUBMIT`(重送，包含發起人修改後重送)、`WITHDRAW`(撤回或取消)、`SKIP`(跳過)、`TIMEOUT`(逾時) |
 | SignComment | varchar | 500 | YES | - | 簽核意見/評語 |
 | Signature | bytea | - | YES | - | 自然人憑證數位簽章；關卡 `WF_ttProcessNode.IsDigitalSignature = true` 時，`APPROVE`/`REJECT` 事件由應用層建議必填（跨表條件，資料庫不以 CHECK 約束，允許空值） |
-| SignTime | timestamp | - | NO | now() | 簽核時間 |
+| FormSnapshot | jsonb | - | NO | - | 本事件當下不可變的表單資料快照；JSON 物件，至少保存欄位代碼、值及顯示文字，應用層每次新增事件均須提供 |
+| ClientIp | inet | - | YES | - | 事件請求來源 IP；僅信任已設定的反向代理所提供的轉送標頭，系統事件可為 `NULL` |
+| UserAgent | text | - | YES | - | 事件請求的 User-Agent；系統事件可為 `NULL` |
+| RequestId | varchar | 100 | YES | - | 請求追蹤識別碼，用於關聯同一次請求的應用程式日誌 |
+| SignTime | timestamptz | - | NO | clock_timestamp() | 資料庫伺服器記錄事件的時間（含時區）；不使用用戶端時間作為可信簽核時間 |
 | TimeoutAction | varchar | 20 | YES | - | 逾時處理類型；`SignStatus = 'TIMEOUT'` 時必填，記錄 `RETURN_TO_INITIATOR`/`FORWARD_TO_SUPERIOR`/`AUTO_APPROVE_NEXT`；其他事件為 `NULL` |
 
-> PK 為 `(Id, NodeCode, SignSeq)`；`SignSeq` 只作為同一關卡事件的歷程排序鍵，取號衝突時由資料庫唯一性處理並由寫入端重試。資料庫另以部分唯一索引保證同一 `(Id, NodeCode, ApproveUser_No)` 的人工 `APPROVE`／`REJECT`／`TRANSFER` 只有第一筆可寫入；不同簽核人及 `ApproveUser_No IS NULL` 的系統事件不受此限制。歷程列只能新增，禁止更新或刪除；任何修正、撤銷或補充都必須新增一筆事件保存原始紀錄。
+> PK 為 `(Id, NodeCode, SignSeq)`；`SignSeq` 只作為同一關卡事件的歷程排序鍵，取號衝突時由資料庫唯一性處理並由寫入端重試。資料庫另以部分唯一索引保證同一 `(Id, NodeCode, ApproveUser_No)` 的人工 `APPROVE`／`REJECT`／`TRANSFER` 只有第一筆可寫入；不同簽核人及 `ApproveUser_No IS NULL` 的系統事件不受此限制。每筆事件都必須在同一交易中寫入 `FormSnapshot`，快照應包含當時完整表單欄位值與顯示文字；若簽核判斷依賴外部業務資料，應由業務模組明確納入快照。`RESUBMIT` 必須保存修改後的新內容，不得沿用修改前快照。歷程列只能新增，禁止更新或刪除；任何修正、撤銷或補充都必須新增一筆事件保存原始紀錄。
 >
 > `WF_ttProcessSign` 是逐人簽核狀態與動作的唯一歷程來源；`WF_ttProcessNodeAssignee` 只負責保存本次關卡的指派名單，不保存目前狀態。應用層必須在同一個簽核交易中寫入本表、依 `ApproveMode` 分析節點完成條件，並更新 `WF_ttProcessNode.NodeStatus`、`WF_ttProcess.ProcessStatus` 及 `WF_ttProcess.CurrentNodeCode`。`Id` 對 `WF_ttProcess.Id` 建立實體 FK；`(Id, NodeCode)` 整組對 `WF_ttProcessNode.(Id, NodeCode)` 建立實體 FK，確保這筆簽核紀錄所屬的關卡存在（無論 `ApproveUser_No` 是否為 `NULL` 都會檢查）。人工 `APPROVE`／`REJECT`／`TRANSFER` 事件須由該關卡的指派簽核人留下；系統產生的 `WITHDRAW`／`SKIP`／`TIMEOUT` 事件可由受控服務寫入，`ApproveUser_No` 可為 `NULL`。複合 FK 在 `ApproveUser_No` 為 `NULL` 時依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過指派人檢查，因此系統事件不能只依賴 NULL 辨識來源，仍須由權限與服務流程控管。
 
@@ -687,7 +841,50 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **簽核事件 (SignStatus) 列舉**：`APPROVE`(同意)、`REJECT`(退件)、`TRANSFER`(轉簽)、`RESUBMIT`(重送，包含發起人修改後重送)、`WITHDRAW`(撤回或取消)、`SKIP`(跳過)、`TIMEOUT`(逾時)，以 `CHECK` 約束限制。發起人修改後重新送出不另設事件，統一記為 `RESUBMIT`；取消沿用既有的 `WITHDRAW`，不另設 `CANCEL`。撤回／取消、跳過與逾時都必須寫入本表；其中 `TIMEOUT` 事件須在 `TimeoutAction` 記錄實際觸發的逾時處理類型，不再把逾時動作假裝成其他簽核事件。關卡 `WF_ttProcessNode.TimeoutAction` 為 `NULL`（不動作）時，逾時不觸發任何自動處理，也不寫入 `TIMEOUT` 事件。
 >
+> `ActorType` 必須為 `USER` 或 `SYSTEM`；`USER` 事件必須有 `ApproveUser_No`，`SYSTEM` 事件的 `ApproveUser_No` 必須為 `NULL`；人工事件保存操作者當時的顯示名稱，系統事件以 `SYSTEM` 標示且名稱可為 `NULL`。`ClientIp` 僅可由伺服器端可信的連線資訊或已設定的反向代理取得，不得直接信任任意用戶端傳入的轉送標頭。快照可能含個人資料或機密業務資料，應限制讀取權限並避免收錄密碼、Token 等認證機密。
+>
 > `TimeoutAction` 與 `SignStatus` 必須一致：`SignStatus = 'TIMEOUT'` 時必須填入逾時處理類型；其他事件類型的 `TimeoutAction` 必須為 `NULL`。`RESUBMIT` 代表發起人完成修改或處理後重新送出，`WITHDRAW` 代表流程或關卡撤回，亦包含發起人選擇取消流程；`SKIP` 代表因或簽完成、流程分支判定或其他受控規則而跳過，不應使用 `TimeoutAction` 假裝成逾時。
+
+### WF_tbUserCertBinding (帳號與憑證綁定表)
+
+依《自然人憑證數位簽章流程》E 節「帳號與憑證身分比對」設計。簽章驗證只能證明「某張自然人憑證簽了這份內容」，不能證明該憑證屬於目前登入的簽核帳號本人；因此簽核人須先以自然人憑證簽署系統產生的一次性挑戰值，並經憑證身分與人事資料比對相符後，於本表建立綁定紀錄。之後每次簽署，簽章所附憑證的「簽發者＋憑證序號」須與該帳號的有效綁定紀錄完全相同才採用。實體與行動自然人憑證是不同的憑證，各自綁定。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | - | 流水號 (PK) |
+| User_No | varchar | 20 | NO | - | 綁定的簽核帳號 (FK: SYS_tbUser.User_No) |
+| CertType | varchar | 10 | NO | - | 憑證類型：`CARD`(實體自然人憑證)、`MOBILE`(行動自然人憑證) |
+| CertIssuer | varchar | 500 | NO | - | 憑證簽發者 DN（Issuer） |
+| CertSerialNo | varchar | 64 | NO | - | 憑證序號（十六進位大寫、不含分隔字元）；與 `CertIssuer` 合併唯一識別一張憑證，換發後序號會改變 |
+| CertSubject | varchar | 500 | NO | - | 憑證主體 DN（Subject），綁定當下的快照 |
+| CertNotBefore | timestamptz | - | NO | - | 憑證有效期間起 |
+| CertNotAfter | timestamptz | - | NO | - | 憑證有效期間迄 |
+| Certificate | bytea | - | NO | - | 綁定時取得的憑證本體（DER），供日後驗章時比對「簽署當時綁定的憑證」 |
+| BindMethod | varchar | 20 | NO | - | 綁定方式：`SELF_CHALLENGE`(本人登入後以憑證簽署挑戰值)、`ADMIN`(管理者代為建立；是否允許列為待決定) |
+| BindChallenge | bytea | - | YES | - | 綁定時系統產生的一次性挑戰值；`BindMethod = 'SELF_CHALLENGE'` 時必填 |
+| BindSignature | bytea | - | YES | - | 使用者以憑證對挑戰值的簽章值，作為「當下持有憑證」的證據；`BindMethod = 'SELF_CHALLENGE'` 時必填 |
+| BindTime | timestamptz | - | NO | clock_timestamp() | 綁定生效時間（資料庫伺服器時間） |
+| BindStatus | varchar | 10 | NO | 'ACTIVE' | 綁定狀態：`ACTIVE`(有效)、`ENDED`(已結束) |
+| EndTime | timestamptz | - | YES | - | 綁定結束時間；`BindStatus = 'ENDED'` 時必填 |
+| EndReason | varchar | 20 | YES | - | 結束原因；`BindStatus = 'ENDED'` 時必填：`RENEWED`(憑證換發／重新申請)、`CERT_REVOKED`(憑證被廢止)、`CERT_EXPIRED`(憑證到期)、`USER_DISABLED`(帳號停用或人員離職)、`USER_UNBIND`(使用者自行解除)、`ADMIN_DISABLED`(管理者停用) |
+| EndUser_No | varchar | 20 | YES | - | 執行結束的人員帳號；系統自動處理（廢止、到期、離職批次）時為 `NULL` (FK: SYS_tbUser.User_No) |
+| EndRemark | varchar | 200 | YES | - | 結束說明 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **只停用、不刪除**：綁定紀錄一經建立即不得刪除，資料庫以 trigger 拒絕 `DELETE`，並拒絕修改帳號、憑證類型、憑證識別及綁定證據等欄位；允許的更新只有將 `BindStatus` 由 `ACTIVE` 改為 `ENDED` 並填入結束資訊（以及 `update_dt`／`update_user`），已結束的紀錄不得再改回 `ACTIVE`，需重新綁定時新增一筆。日後驗章時依「簽署當時」的綁定紀錄判斷簽章者是否為簽核帳號本人，因此歷史紀錄必須完整保留。
+>
+> **唯一性**：同一張憑證（`CertIssuer` + `CertSerialNo`）同一時間只能有一筆 `ACTIVE` 綁定，即「一張憑證只能綁定一個帳號」；同一帳號每種 `CertType` 同一時間只能有一筆 `ACTIVE` 綁定，即同一帳號可同時綁定實體與行動各一張（是否允許兩者並存仍列為待決定，若決定只允許一種，再將唯一索引改為僅 `User_No`）。兩者皆以部分唯一索引（`WHERE BindStatus = 'ACTIVE'`）實作，已結束的歷史紀錄不受限制。
+>
+> **綁定流程（應用層）**：挑戰值為一次性隨機值並設有效時間，避免重送舊簽章完成綁定；挑戰值的暫存與過期控管不在本表，本表只保存綁定成功時的挑戰值與簽章作為證據。建立綁定前須確認：簽章正確、憑證由內政部憑證管理中心簽發且在有效期內未廢止、憑證身分與人事資料相符（以身分證統一編號為主，姓名僅輔助）、此憑證未有其他 `ACTIVE` 綁定。綁定失敗（拒絕綁定）的紀錄寫入操作日誌，不寫入本表。
+>
+> **個人資料**：身分證統一編號屬個人資料，本表**不**另存身分證統一編號欄位；比對所需的身分資料以人事資料為準。`CertSubject`／`Certificate` 可能含姓名或部分身分資訊，畫面顯示時應遮罩並限制讀取權限。自然人憑證是否含完整身分證統一編號、能否直接比對，仍待內政部憑證管理中心規格確認。
+>
+> **綁定異動**：憑證到期換發或重新申請 → 舊綁定 `ENDED`／`RENEWED`，以新憑證重新綁定；憑證被廢止 → 立即 `ENDED`／`CERT_REVOKED`；帳號停用或人員離職 → 該帳號所有 `ACTIVE` 綁定 `ENDED`／`USER_DISABLED`；使用者自行解除須登入並再次確認後 `ENDED`／`USER_UNBIND`；管理者介入停用為 `ENDED`／`ADMIN_DISABLED`。
+>
+> **每次簽署時比對（應用層）**：簽署前確認帳號有所選 `CertType` 的 `ACTIVE` 綁定（沒有則引導先完成綁定）；簽署後比對簽章所附憑證的 `CertIssuer` + `CertSerialNo` 與該綁定完全相同，不以姓名比對取代；行動自然人憑證結果回來時再確認綁定仍為 `ACTIVE`。代理人簽署時比對的是代理人自己的帳號與綁定憑證。比對所使用的綁定紀錄 `Id` 與比對時間應一併寫入簽章紀錄；目前 `WF_ttProcessSign` 僅有 `Signature` 欄位，簽章紀錄（主雜湊值、憑證、時戳、使用的綁定紀錄等）的完整欄位設計待後續補充。
 
 ## 系統交易/紀錄表
 
@@ -710,6 +907,32 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | TokenTime | varchar | 20 | NO | - | 時間戳記 (PK) |
 | Token | text | - | YES | - | token |
 | SignOut | timestamp | - | YES | - | 登出時間 |
+
+### SYS_ttImpersonation (管理員切換帳號紀錄表)
+
+每列記錄一次管理員以另一帳號身分操作的工作階段，與一般使用者間的委任 `SYS_tbDelegate` 無關。本表僅為規劃，尚未實作授權、切換或操作記錄功能。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | - | 流水號 (PK) |
+| AdminUser_No | varchar | 20 | NO | - | 實際操作的系統管理員帳號 (FK: `SYS_tbUser.User_No`) |
+| TargetUser_No | varchar | 20 | NO | - | 被切換的帳號 (FK: `SYS_tbUser.User_No`) |
+| AdminTokenTime | varchar | 20 | NO | - | 管理員原始 Token 的 session 識別碼，邏輯對應 `SYS_ttToken.TokenTime` |
+| AdminTokenHash | varchar | 64 | NO | - | 管理員原始 access token 的 SHA-256 指紋 |
+| ImpersonationTokenHash | varchar | 64 | NO | - | 專為此次切換簽發的 access token 的 SHA-256 指紋，唯一 |
+| Reason | varchar | 500 | NO | - | 切換原因，不可空白 |
+| StartTime | timestamptz | - | NO | now() | 開始時間 |
+| ExpiresAt | timestamptz | - | NO | - | 切換工作階段失效時間 |
+| EndTime | timestamptz | - | YES | - | 提前結束或記錄到期的時間 |
+| EndReason | varchar | 20 | YES | - | 結束原因：`MANUAL`、`EXPIRED`、`REVOKED`；與 `EndTime` 同時填寫 |
+| ClientIp | inet | - | YES | - | 發起切換的來源 IP |
+| UserAgent | text | - | YES | - | 發起切換的 User-Agent |
+
+> **Token**：兩個指紋均為對原始 access token 的 UTF-8 位元組計算 SHA-256，保存 64 碼小寫十六進位字串，不含 `Bearer ` 前綴，不保存明文、refresh token 或被切換者原有的登入 Token。切換 Token 必須是專門簽發的新 Token，而非取得或重用被切換者的 Token；指紋僅供辨識及稽核，不能取代 Token 驗證。`AdminTokenTime` 可用於查找原始工作階段，沒有實體 FK，避免 Token 清理影響歷史紀錄；原始工作階段不存在時必須拒絕切換請求。目前 `SYS_ttToken` 與 `SYS_ttLog` 仍可能保存明文 Token，本次設計不改變既有行為。
+>
+> **約束與生命週期**：帳號不得相同；`ExpiresAt` 必須晚於 `StartTime`，且不得晚於管理員原始 Token 與切換 Token 的到期時間；`EndTime` 不得早於 `StartTime`。是否有效須同時檢查 `EndTime IS NULL` 且目前時間早於 `ExpiresAt`；逾期即使尚未填寫 `EndTime` 也不可使用。管理員原始 Token 更新、登出或撤銷時，應結束既有切換工作階段；重新切換時建立新紀錄，不覆寫指紋。保留紀錄期間，FK 禁止刪除相關帳號。
+>
+> **後續實作要求**：切換前由伺服器驗證實際操作者的系統管理員權限與兩個帳號狀態，禁止巢狀切換；每次請求均驗證切換 Token、該紀錄及管理員原始工作階段仍有效，並以目標帳號權限進行授權，不授予額外管理員權限。操作稽核必須記錄實際管理員、目標帳號與本紀錄 `Id`，包含失敗操作；本表只記錄工作階段，現有 `SYS_ttLog` 尚未建立此關聯。限制稽核資料讀取權限，僅信任已設定的反向代理所提供的來源 IP。
 
 ## 排程資料表
 
@@ -821,6 +1044,7 @@ erDiagram
     SYS_tbUser ||--o{ SYS_tbDelegate : "delegate-of"
     %% 文件編號沿用共用發號結果，主檔保存目前發行版本
     SYS_ttIssuedSerialNumber ||--o| DOC_tbDocument : "issues"
+    DOC_tbDocument ||--o{ DOC_ttDocumentTag : "has-tags"
     DOC_tbDocument ||--o{ DOC_ttDocumentVersion : "has-versions"
     DOC_ttDocumentVersion ||--o| DOC_tbDocument : "current-version-of"
     DOC_ttDocumentVersion ||--o{ DOC_ttDocumentAttachment : "attached-version"
@@ -867,6 +1091,8 @@ erDiagram
     WF_ttProcessNode ||--o{ WF_ttProcessSign : "signed-at"
     %% 執行動作的人須本來就是該關卡的指派簽核人之一
     WF_ttProcessNodeAssignee ||--o{ WF_ttProcessSign : "acts-as"
+    %% 一個帳號可有多筆憑證綁定紀錄（實體／行動各自綁定，換發後新增，歷史保留）
+    SYS_tbUser ||--o{ WF_tbUserCertBinding : "binds-cert"
 
     SYS_tbMenu {
         integer Id PK
@@ -974,6 +1200,13 @@ erDiagram
         boolean Enabled
     }
 
+    DOC_ttDocumentTag {
+        varchar DocumentId PK FK
+        varchar TagName PK
+        timestamp insert_dt
+        varchar insert_user
+    }
+
     DOC_ttDocumentVersion {
         varchar DocumentId PK FK
         integer VersionNo PK
@@ -984,6 +1217,20 @@ erDiagram
         varchar Sha256
         timestamp Published_dt
         varchar Published_user
+    }
+
+    DOC_ttDocumentLog {
+        bigint Id PK
+        varchar DocumentId
+        integer VersionNo
+        varchar Action
+        varchar Result
+        varchar ActorType
+        varchar ActorUser_No
+        varchar EffectiveUser_No
+        bigint ImpersonationId
+        timestamptz EventTime
+        varchar RequestId
     }
 
     DOC_ttDocumentAttachment {
@@ -1134,11 +1381,35 @@ erDiagram
         varchar NodeCode PK FK
         integer SignSeq PK
         varchar ApproveUser_No FK
+        varchar ActorType
+        varchar ActorNameSnapshot
         varchar SignStatus
         varchar SignComment
         bytea Signature
-        timestamp SignTime
+        jsonb FormSnapshot
+        inet ClientIp
+        text UserAgent
+        varchar RequestId
+        timestamptz SignTime
         varchar TimeoutAction
+    }
+
+    WF_tbUserCertBinding {
+        integer Id PK
+        varchar User_No FK
+        varchar CertType
+        varchar CertIssuer
+        varchar CertSerialNo
+        varchar CertSubject
+        timestamptz CertNotBefore
+        timestamptz CertNotAfter
+        bytea Certificate
+        varchar BindMethod
+        timestamptz BindTime
+        varchar BindStatus
+        timestamptz EndTime
+        varchar EndReason
+        varchar EndUser_No FK
     }
 
     SYS_ttLog {
@@ -1154,6 +1425,21 @@ erDiagram
         varchar TokenTime PK
         varchar Token
         timestamp SignOut
+    }
+
+    SYS_tbUser ||--o{ SYS_ttImpersonation : "administrator"
+    SYS_tbUser ||--o{ SYS_ttImpersonation : "target"
+    SYS_ttImpersonation {
+        bigint Id PK
+        varchar AdminUser_No FK
+        varchar TargetUser_No FK
+        varchar AdminTokenTime
+        varchar AdminTokenHash
+        varchar ImpersonationTokenHash
+        timestamptz StartTime
+        timestamptz ExpiresAt
+        timestamptz EndTime
+        varchar EndReason
     }
 
     %% 排程
@@ -1215,7 +1501,10 @@ erDiagram
 - `SYS_tbOrg.Manager_User_No` 參照 `SYS_tbUser.User_No`（組織主管）。這兩張表互相參照形成循環相依，實作上先建立兩張表（`SYS_tbOrg.Manager_User_No` 先不加約束），最後再以 `ALTER TABLE` 補上 `SYS_tbOrg` 對 `SYS_tbUser` 的 FK（詳見 SQL 檔）；因兩欄位皆可為 `NULL`，不影響資料建置順序。
 - `SYS_ttLog.User_No` 概念上對應 `SYS_tbUser.User_No`，但依現行程式碼（`clsApiBase.DoAppRecLog`），未登入的請求會寫入空字串 `''` 而非 `NULL`，若建立強制 FK 會導致匿名操作的寫入失敗，因此維持邏輯關聯、不建立強制 FK 約束。
 - `SYS_ttToken` 沒有直接的 FK 欄位；`TokenTime` 與登入時產生的使用者 Token payload（`User.datetime`）對應，屬性上是一組使用者 session 的識別鍵，而非結構化外鍵。
+- `SYS_ttImpersonation.AdminUser_No`／`TargetUser_No` 均參照 `SYS_tbUser.User_No`；Token 指紋不建立 FK，操作明細的關聯待後續實作。
 - `DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'DOC'`）；`DocumentId` 為該複合鍵衍生的 `UNIQUE` 欄位。`DOC_ttDocumentVersion.DocumentId` 參照主檔；主檔的 `(DocumentId, LatestVersionNo)` 參照版本表 `(DocumentId, VersionNo)`，確保目前版本屬於該文件。發布狀態及最新版判斷由應用層在同一交易內驗證。
+- `DOC_ttDocumentTag.DocumentId` 參照 `DOC_tbDocument.DocumentId`；每列只屬於一份文件，PK `(DocumentId, TagName)` 確保同一文件不重複記錄相同標籤，不同文件可共用標籤名稱。
+- `DOC_ttDocumentLog` 的文件、版本、帳號與切換紀錄為邏輯關聯，不建立實體 FK，以保留失敗操作與刪除後的歷程。
 - `DOC_ttDocumentAttachment.(DocumentId, VersionNo)` 整組參照 `DOC_ttDocumentVersion`，固定記錄業務資料附加的檔案版本；`(BizTableName, BizDataId)` 是多型關聯，因目標資料表依模組而異，不建立實體 FK，由應用層解析及驗證。`BizDocNo` 僅為顯示用快照，不作關聯鍵。
 - `DOC_ttDocumentPermission.DocumentId` 參照 `DOC_tbDocument.DocumentId`；`User_No`、`UserGroup_id`、`Org_id` 分別參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`。`TargetType` 限制唯一目標欄位；`PUBLIC` 允許所有人（含未登入者）讀取，`USER`／`GROUP`／`ORG` 可設定部分公開。多筆規則採 OR，零筆規則預設拒絕；任何 `EDIT` 規則隱含 `READ`，公開規則不可授予編輯。應用層須於伺服器端執行授權檢查。
 - `WF_tbDefine` 以 `(DocType, OrgCode, PeriodKey, Seq)` 複合鍵識別流程定義，`DefineId` 為該複合鍵串接而成的 `UNIQUE` 衍生欄位，供後續流程版本明細或流程實例使用單欄 FK 參照。
@@ -1228,7 +1517,8 @@ erDiagram
 - `WF_ttProcessNode.Id` 對 `WF_ttProcess.Id` 建立一般強制 FK，確保關卡節點必屬於指定的流程實例；`PrevNodeCode`／`RejectNodeCode` 皆以 `(Id, NodeCode)` 對本表建立複合自我 FK，比照 `WF_tbDefineNode` 的父子關係慣例。本表不對 `WF_tbDefineNode` 建立實體 FK（複製快照，避免樣板異動回溯影響已執行/已完成的流程實例）。
 - `WF_ttProcessGatewayGroup.Id` 參照 `WF_ttProcess.Id`；群組的分流／合流節點及 `WF_ttProcessGatewayGroupNode` 的等待節點皆以 `(Id, NodeCode)` 參照同一流程實例的 `WF_ttProcessNode`。群組與等待端點均為設計資料的執行期快照，不直接參照定義表；發起時須與執行期節點在同一交易複製，動態新增群組分支時也須同步維護等待端點清單。
 - `WF_ttProcessNodeAssignee.(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，表示該筆簽核人設定所屬的執行期關卡；`ApproveUser_No` 參照 `SYS_tbUser.User_No`。本表沒有目前狀態欄位，也不作為逐人狀態投影；與樣板端 `WF_tbDefineNodeApprover` 不同，本表無角色欄位、也無需 `ApproverSeq` 序號——每一列都是引擎解析完成的確定帳號。
-- `WF_ttProcessSign.Id` 參照 `WF_ttProcess.Id`；`(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，確保簽核紀錄所屬的關卡存在。`(Id, NodeCode, ApproveUser_No)` 另整組參照 `WF_ttProcessNodeAssignee` 的同名複合鍵，確保執行動作的人本來就是該關卡的指派簽核人之一；逐人簽核狀態以本表歷程為準，應用層分析後更新 `WF_ttProcess.CurrentNodeCode`。`ApproveUser_No` 為 `NULL`（系統事件）時，此複合 FK 依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過檢查。
+- `WF_ttProcessSign.Id` 參照 `WF_ttProcess.Id`；`(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，確保簽核紀錄所屬的關卡存在。`(Id, NodeCode, ApproveUser_No)` 另整組參照 `WF_ttProcessNodeAssignee` 的同名複合鍵，確保人工執行動作的人本來就是該關卡的指派簽核人之一；`ActorType` 區分使用者與系統事件，並須與 `ApproveUser_No` 是否為 NULL 一致。每筆事件的 `FormSnapshot` 保存當下表單內容，`ClientIp`、`UserAgent`、`RequestId` 提供請求稽核線索；逐人簽核狀態以本表歷程為準，應用層分析後更新 `WF_ttProcess.CurrentNodeCode`。`ApproveUser_No` 為 `NULL`（系統事件）時，此複合 FK 依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過檢查。
+- `WF_tbUserCertBinding.User_No` 為一般強制 FK 參照 `SYS_tbUser.User_No`（綁定對象必為實際使用者）；`EndUser_No` 為可為空 FK 參照 `SYS_tbUser.User_No`，系統自動結束綁定時為 `NULL`。憑證以 `(CertIssuer, CertSerialNo)` 識別，屬外部憑證資料，不對應任何資料表。
 
 ## 索引建議
 PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分（PK 預設建立一般的 unique B-tree 索引，資料實體排序與索引無關），以下皆為一般 `CREATE INDEX`（B-tree）建議：
@@ -1242,8 +1532,12 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `SYS_tbPosition`：在 `Rank_id`、`Enabled` 上建立索引
 - `SYS_tbGroup`：在 `Enabled` 上建立索引
 - `SYS_tbUser`：在 `Org_id`、`Position_id`、`UserGroup_id`、`Manager_User_No`、`IsActive` 上建立索引
-- `DOC_tbDocument`：四欄複合 PK、`DocumentId` `UNIQUE` 約束及 `(DocumentId, LatestVersionNo)` 複合 FK；另在 `Enabled` 上建立索引
+- `SYS_tbCustomHomepageLayout`：PK `(User_No, LayoutCode)` 自動具備唯一複合索引；另在 `Enabled`、`Ord` 上建立索引，供查詢該使用者啟用的版型；在 `User_No` 上建立索引加速使用者登入時查詢其版型清單（先查該使用者，無結果再查 'SYSTEM'）
+- `SYS_tbCustomHomepageLayoutBlock`：PK `(User_No, LayoutCode, BlockCode)` 自動具備唯一三欄複合索引；另在 `(User_No, LayoutCode, ColumnIndex, Ord)` 上建立唯一索引，確保欄位內的版塊排序不重複
+- `SYS_tbCustomHomepageBlock`：在 `Enabled`、`Ord` 上建立索引，供查詢啟用的版塊
+- `DOC_ttDocumentTag`：`(DocumentId, TagName)` 已是 PK；另在 `TagName` 上建立索引，供依關鍵字搜尋文件
 - `DOC_ttDocumentVersion`：`(DocumentId, VersionNo)` 已是 PK；另在 `Published_dt` 上建立索引，供查詢草稿與已發行版本
+- `DOC_ttDocumentLog`：在 `(DocumentId, EventTime)`、`(ActorUser_No, EventTime)` 與 `RequestId` 上建立索引，供查詢文件歷程、操作者與請求。
 - `DOC_ttDocumentAttachment`：`(DocumentId, VersionNo, BizTableName, BizDataId)` 已是 PK；另在 `(BizTableName, BizDataId)` 上建立索引，供查詢業務資料的附件
 - `DOC_ttDocumentPermission`：以部分唯一索引防止同一文件重複授予相同 `PUBLIC`／`USER`／`GROUP`／`ORG` 對象及權限層級；另在 `DocumentId` 上建立索引，供查詢文件存取規則
 - `WF_tbDefine`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK，`DefineId` 已是 `UNIQUE` 約束（自動具備索引）；另在 `VersionNo` 上建立索引，供查詢目前正式使用的版本使用
@@ -1259,11 +1553,17 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `WF_ttProcessGatewayGroupNode`：`(Id, GatewayGroupCode, NodeCode)` 已是 PK，另以群組及 `WaitNodeSeq` 建立唯一索引；在 `(Id, NodeCode)` 建立索引，讓節點完成時快速定位需重新檢查的合流群組
 - `WF_ttProcessNodeAssignee`：`(Id, NodeCode, ApproveUser_No)` 已是 PK；另在 `ApproveUser_No` 上建立索引，供查詢「某人目前有哪些待簽關卡」使用
 - `WF_ttProcessSign`：`(Id, NodeCode, SignSeq)` 已是 PK；另以部分唯一索引限制同一 `(Id, NodeCode, ApproveUser_No)` 僅能有一筆人工 `APPROVE`／`REJECT`／`TRANSFER` 事件，並在 `ApproveUser_No`、`SignStatus` 上建立索引，供查詢「某人簽過哪些單」／依狀態統計使用
+- `WF_tbUserCertBinding`：以部分唯一索引 `(CertIssuer, CertSerialNo) WHERE BindStatus = 'ACTIVE'` 確保一張憑證只綁定一個帳號、`(User_No, CertType) WHERE BindStatus = 'ACTIVE'` 確保同一帳號每種憑證類型只有一筆有效綁定；另在 `User_No`、`(CertIssuer, CertSerialNo)` 上建立一般索引，供查詢帳號綁定歷程及驗章時依憑證反查綁定紀錄
 - `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引
 - `SYS_ttToken`：`TokenTime` 已是 PK（自動具備 unique 索引），若常以 `SignOut IS NULL` 查詢有效 Token，可另建立部分索引（partial index，`WHERE SignOut IS NULL`）
+- `SYS_ttImpersonation`：`ImpersonationTokenHash` 為唯一索引；另以 `(AdminUser_No, StartTime)`、`(TargetUser_No, StartTime)` 查詢切換歷程，`AdminTokenHash` 查詢原始工作階段的切換紀錄。
 - `SYS_tbSchedule`：`TaskName` 已是 PK
 - `SYS_tbScheduleTrigger`：`(TaskName, TriggerSeq)` 已是 PK；另建立部分索引 `(NextRunTime) WHERE Enabled = 'Y'`，供 Worker 輪詢到期觸發程序
 - `SYS_ttScheduleLog`：在 `(TaskName, StartTime)`、`StartTime` 上建立索引，供查詢單一排程歷程與清理舊資料
+- `SYS_tbCustomHomepageLayout`：在 `Enabled` 上建立索引，供查詢啟用的版型；在 `Ord` 上建立索引，供依預設排序列出版型
+- `SYS_tbCustomHomepageLayoutBlock`：PK `(LayoutCode, BlockCode)` 自動具備唯一複合索引；另在 `(LayoutCode, ColumnIndex, Ord)` 上建立唯一索引，確保欄位內的版塊排序不重複；在 `BlockCode` 上建立索引，供驗證版塊全局唯一性
+- `SYS_tbCustomHomepageBlock`：在 `Enabled` 上建立索引，供查詢啟用的版塊；在 `Ord` 上建立索引，供依預設排序列出版塊
+- `SYS_ttCustomHomepage`：`(User_No, insert_dt DESC)` 建立複合索引，供查詢使用者最新配置紀錄；另建立部分索引 `(User_No, insert_dt DESC) WHERE User_No = 'SYSTEM'`，供快速查詢系統預設配置
 
 ## 命名規則
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`）
@@ -1277,7 +1577,10 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 ## 備註
 - 本文件涵蓋目前資料庫 schema 設計的所有資料表，依應用程式串接狀況分兩類：
   - 已有應用程式碼（Controller/Service）實際查詢使用：`SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_ttLog`、`SYS_ttToken`；其中 `SYS_tbMenu`/`SYS_ttLog`/`SYS_ttToken` 是由舊模版的 `Web_Menu`/`Web_Log`/`Web_Token` 正規化重新命名而來（詳見遷移對話紀錄）。
-    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`DOC_tbDocument`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／節點簽核人員／簽核意見與紀錄表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+  - `SYS_ttImpersonation` 為新設計、尚未串接應用程式碼。
+  - `DOC_ttDocumentLog` 為新設計、尚未串接應用程式碼。
+  - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock` 為新增設計，與既有的 `SYS_tbCustomHomepageBlock` 組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；預計資料表數量由 40 張新增至 42 張
+    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_ttCustomHomepage`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。

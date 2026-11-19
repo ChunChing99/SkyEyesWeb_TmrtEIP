@@ -164,9 +164,9 @@ Date.prototype.format = function (format: string): string {
     format = format.replace(RegExp.$1, (this.getFullYear() + "").slice(4 - RegExp.$1.length));
   }
 
-  for (let k in o) {
+  for (const [k, v] of Object.entries(o)) {
     if (new RegExp(`(${k})`).test(format)) {
-      format = format.replace(RegExp.$1, RegExp.$1.length === 1 ? o[k].toString() : ("00" + o[k]).slice(("" + o[k]).length));
+      format = format.replace(RegExp.$1, RegExp.$1.length === 1 ? v.toString() : ("00" + v).slice(("" + v).length));
     }
   }
 
@@ -535,8 +535,8 @@ export class clsSweetMsg {
 
       if (this.oAlert.length > 0) {
 
-        if (!this.isSwalOpen()) {
-          let d = this.oAlert[0];
+        const d = this.oAlert[0];
+        if (d && !this.isSwalOpen()) {
           // 檢查 d.icon 是否為合法的圖示類型
           const validIcons: Array<'success' | 'error' | 'warning' | 'info' | 'question'> = ['success', 'error', 'warning', 'info', 'question'];
           if (validIcons.includes(d.icon as any)) {
@@ -716,7 +716,7 @@ export class clsConfig {
   public static BasePath: string = import.meta.env.BASE_URL || '/';
 
   /** API 路徑 */
-  public static ApiPath: string = '/api/login';
+  public static ApiPath: string = `${import.meta.env.BASE_URL}api/login`;
 
   /** 目前路徑 */
   public static RouterPath: string = '';

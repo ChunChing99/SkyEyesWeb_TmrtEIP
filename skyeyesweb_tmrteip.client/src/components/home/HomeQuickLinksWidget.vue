@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { HomeDemoService, type QuickLink } from '@/web/Home/homeDemoService';
+import { HomeDemoService, type QuickLink } from '@/pages/Home/homeDemoService';
 import { onMounted, ref } from 'vue';
 
 const emit = defineEmits<{ (e: 'demo', label: string): void }>();
