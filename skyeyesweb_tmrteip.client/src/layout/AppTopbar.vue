@@ -1,16 +1,20 @@
 <script setup lang="ts">
 // 比照 src/sakai/layout/AppTopbar.vue：左側選單收合鈕 + Logo，右側深色模式、通知、使用者選單。
 // DEMO 版：通知與使用者資訊為假資料，登出只回到登入頁（/），不清除 token。
+// 帳號選單的「自訂首頁」只在首頁（route name = 'home'）且尚未進入自訂模式時出現。
+import { useHomeCustomize } from '@/pages/Home/useHomeCustomize';
 import { useLayout } from '@/sakai/layout/composables/layout';
 import type Menu from 'primevue/menu';
 import type { MenuItem } from 'primevue/menuitem';
 import type Popover from 'primevue/popover';
 import { useToast } from 'primevue/usetoast';
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 const { toggleMenu, toggleDarkMode, isDarkTheme } = useLayout();
 const router = useRouter();
+const route = useRoute();
+const homeCustomize = useHomeCustomize();
 const toast = useToast();
 
 const notifyPanel = ref<InstanceType<typeof Popover> | null>(null);
@@ -22,14 +26,20 @@ const notifications = ref([
     { icon: 'pi pi-megaphone', color: 'text-cyan-500', text: '總務處發布新公告：年度消防演練', time: '今天 08:30' }
 ]);
 
-const userMenuItems: MenuItem[] = [
+const userMenuItems = computed<MenuItem[]>(() => [
     { label: '王小明', items: [
         { label: '個人資料', icon: 'pi pi-user', command: () => showDemo('個人資料') },
         { label: '變更密碼', icon: 'pi pi-key', command: () => showDemo('變更密碼') },
+        {
+            label: '自訂首頁',
+            icon: 'pi pi-objects-column',
+            visible: route.name === 'home' && !homeCustomize.editing.value,
+            command: () => homeCustomize.requestEnter()
+        },
         { separator: true },
         { label: '登出', icon: 'pi pi-sign-out', command: () => router.push('/') }
     ] }
-];
+]);
 
 function showDemo(label: string) {
     toast.add({ severity: 'info', summary: label, detail: 'DEMO 版：此功能尚在開發中', life: 2500 });

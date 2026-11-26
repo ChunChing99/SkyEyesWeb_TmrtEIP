@@ -199,6 +199,10 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 每列代表一份文件對一種授權對象及權限層級的允許規則。`PUBLIC` 表示對所有人公開讀取（包含未登入者），僅可讀取已發行版本；`USER`／`GROUP`／`ORG` 則可將文件部份公開給指定使用者、群組或組織；多筆授權採 **OR** 判斷，沒有規則時預設拒絕。`EDIT` 權限隱含 `READ`；公開對象僅允許 `READ`。組織授權包含指定組織及其下層組織，群組授權依使用者目前群組比對。此表控制文件內容的讀取／編輯，不授予修改權限規則的能力，也不代表可覆寫已發行版本；已發行檔案仍須新增版本。
 
+**權限設定規則：**
+1. 由文件主檔新建檔案時，預設加入權限的帳號為新增人員（`insert_user`）。
+2. 由電子簽核流程附檔加入的檔案，不加上權限規則，但檔案也不公開不發行，仍可在電子簽核中瀏覽。
+
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | Id | integer | - | NO | identity | 流水號 (PK) |
@@ -303,7 +307,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ### SYS_tbCustomHomepageBlock (自訂首頁功能版塊清單)
 
-系統提供的功能版塊定義表，列出所有可在首頁中顯示的功能模組。版塊由系統定義，不直接由使用者建立；使用者透過 `SYS_ttCustomHomepage` 選擇要顯示的版塊及其排序。
+系統提供的功能版塊定義表，列出所有可在首頁中顯示的功能模組。版塊由系統定義，不直接由使用者建立；使用者透過 `SYS_tbCustomHomepageLayoutBlock` 選擇要顯示的版塊及其所在欄位與排序。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
@@ -318,16 +322,18 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 
-> `BlockCode` 是系統代碼且為自然主鍵，由應用層在系統初始化或升級時維護，前端動態載入對應的 Vue 組件（約定路徑：`components/homepage/{BlockCode}.vue`），無須在資料表中重複存儲組件路徑。`DefaultWidth`/`DefaultHeight` 提供版塊的預設尺寸，使用者於 `SYS_ttCustomHomepage` 中可覆寫。`RequiredPermission` 為可選的權限檢查；若非 `NULL`，應用層應在前端組件掛載時驗證使用者權限，拒絕無權限的版塊顯示。
+> `BlockCode` 是系統代碼且為自然主鍵，由應用層在系統初始化或升級時維護，前端動態載入對應的 Vue 組件（約定路徑：`components/homepage/{BlockCode}.vue`），無須在資料表中重複存儲組件路徑。`DefaultWidth`/`DefaultHeight` 提供版塊的建議尺寸；實際寬度由版塊所在位置決定：放在頂部滿版區時為 12，放在下方欄位時為該欄寬度（`SYS_tbCustomHomepageLayout.LayoutStructure.columnWidths`），高度由版塊內容決定，目前不提供使用者覆寫。`RequiredPermission` 為可選的權限檢查；若非 `NULL`，應用層應在前端組件掛載時驗證使用者權限，拒絕無權限的版塊顯示。
 
 ### SYS_tbCustomHomepageLayout (自訂首頁版型主檔 - 使用者自訂版型)
 
-每個使用者自己的首頁版型定義，包括不同的欄位組態和寬度配比。每個使用者可定義多個版型（如 `343`、`237` 等不同的欄位配置）；系統預設版型使用 User_No = 'SYSTEM' 的記錄。
+每個使用者自己的首頁版型定義，包括不同的欄位組態和寬度配比。每個使用者可定義多個版型（如 `363`、`237` 等不同的欄位配置）；系統預設版型使用 User_No = 'SYSTEM' 的記錄。
+
+所有版型的最上方固定有一個寬 12 的「頂部滿版區」（`SYS_tbCustomHomepageLayoutBlock.ColumnIndex = 0`），不列入 `columnCount`／`columnWidths`；`LayoutCode` 只決定頂部滿版區下方的欄位分割。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | User_No | varchar | 20 | NO | - | 使用者帳號或 `SYSTEM`（系統預設版型） (FK: SYS_tbUser.User_No，允許 'SYSTEM' 特殊值) (PK part 1) |
-| LayoutCode | varchar | 20 | NO | - | 版型代碼，如 `343`（三欄小中小）、`237`（三欄小小大）、`84`（二欄大小）、`48`（二欄小大），或使用者自訂代碼 (PK part 2) |
+| LayoutCode | varchar | 20 | NO | - | 版型代碼，表示頂部滿版區下方的欄位分割，如 `363`（三欄小大小）、`237`（三欄小小大）、`84`（二欄大小）、`48`（二欄小大），或使用者自訂代碼 (PK part 2) |
 | LayoutName | varchar | 100 | NO | - | 版型名稱，如「我的三欄配置」、「工作版型」 |
 | LayoutStructure | jsonb | - | NO | - | 版型結構定義（JSON 物件），包含欄數、寬度配比、描述等，詳見下文結構說明 |
 | Enabled | boolean | - | NO | true | 是否啟用 |
@@ -338,15 +344,15 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > PK：`(User_No, LayoutCode)` - 每個使用者可以有多個版型。應用層使用者登入時查詢 WHERE `User_No = '該使用者帳號'` 的版型，若無結果則回退至 WHERE `User_No = 'SYSTEM'` 查詢系統預設版型。
 > 
 > `LayoutStructure` 為 JSON 物件，包含：
-> - `columnCount`：欄數（2 或 3）
-> - `columnWidths`：各欄寬度陣列（以 12 欄柵欄系統計，例如 `[3, 4, 5]` 表示 3-4-5）
+> - `columnCount`：頂部滿版區下方的欄數（2 或 3），不含頂部滿版區
+> - `columnWidths`：各欄寬度陣列（以 12 欄柵欄系統計，總和為 12，例如 `[3, 6, 3]` 表示 3-6-3），不含頂部滿版區（固定寬 12）
 > - `description`：版型描述
 > ```json
 > {
 >   "columnCount": 3,
->   "columnWidths": [3, 4, 5],
+>   "columnWidths": [3, 6, 3],
 >   "columnLabels": ["col-1", "col-2", "col-3"],
->   "description": "三欄布局：小欄（3）-中欄（4）-小欄（5）"
+>   "description": "三欄布局：小欄（3）-大欄（6）-小欄（3）"
 > }
 > ```
 
@@ -359,34 +365,23 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | User_No | varchar | 20 | NO | - | 使用者帳號或 `SYSTEM`（系統預設版型） (FK: SYS_tbCustomHomepageLayout.User_No) (PK part 1) |
 | LayoutCode | varchar | 20 | NO | - | 版型代碼 (FK: SYS_tbCustomHomepageLayout.LayoutCode) (PK part 2) |
 | BlockCode | varchar | 50 | NO | - | 版塊代碼 (FK: SYS_tbCustomHomepageBlock.BlockCode) (PK part 3) |
-| ColumnIndex | integer | - | NO | - | 欄位編號（3 欄版型：1, 2, 3；2 欄版型：1, 2） |
+| ColumnIndex | integer | - | NO | - | 欄位編號：`0` 為頂部滿版區（寬 12）；`1`～`columnCount` 為下方欄位（3 欄版型：1, 2, 3；2 欄版型：1, 2）。CHECK `ColumnIndex >= 0` |
 | Ord | integer | - | NO | 0 | 該欄位內的排序順序 |
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 
 > PK：`(User_No, LayoutCode, BlockCode)` - 該使用者的該版型中，每個版塊只分配一次；UC：`(User_No, LayoutCode, ColumnIndex, Ord)` - 該版型的該欄位內不重複。應用層在分配版塊時應檢查 BlockCode 在該版型內的唯一性。
-
-### ~~SYS_ttCustomHomepage~~ (已刪除)
-
-此表已不需要。由於每個使用者有自己的版型定義（存於 `SYS_tbCustomHomepageLayout`），配置資訊已完全包含於版型定義中，無需額外的配置快照表。
+>
+> 頂部滿版區（`ColumnIndex = 0`）每個版型都有，可放置零到多個版塊，由上而下依 `Ord` 排列；未放置版塊時不顯示。`ColumnIndex` 上限（`columnCount`）存於 JSON，無法以資料庫約束檢查，應由應用層在寫入時驗證；切換為欄數較少的版型時，超出範圍的版塊應移至最後一欄。
 
 **查詢邏輯**：
-- 使用者登入時查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = '該使用者帳號' ORDER BY Ord`
-- 若無結果，查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = 'SYSTEM' ORDER BY Ord`
-- 然後查詢對應的版塊清單 `SELECT * FROM SYS_tbCustomHomepageLayoutBlock WHERE User_No AND LayoutCode = ? ORDER BY ColumnIndex, Ord`
-> }
-> ```
-> 
-> 此結構僅存儲與預設不同的配置（稀疏表示）。版塊的完整資訊（名稱、圖示、API 等）來自 SYS_tbCustomHomepageBlock；版型的欄位結構來自 SYS_tbCustomHomepageLayout；版塊在版型中的位置來自 SYS_tbCustomHomepageLayoutBlock。
-> - `blocks` 陣列記錄首頁上的所有版塊（無論啟用或停用），按 `order` 排序；`enabled` 表示該版塊是否在首頁上顯示。
-> - `blockId` 為版塊在此配置中的識別碼（遞增整數，非必須與 `SYS_tbCustomHomepageBlock.Id` 一致；供前端追蹤版塊位置）；`blockCode` 對應 `SYS_tbCustomHomepageBlock.BlockCode`。
-> - `width`/`height` 為使用者對該版塊的尺寸覆寫，`NULL` 或省略時採用版塊預設值。
-> - `layoutMode` 與 `theme` 為首頁全域設定（預留用途，目前簡化為 `grid` 與 `light`）；日後可擴充為更多配置選項。
-> - 修改後的配置應 deep copy 至此欄位，以保護歷史快照完整性，不回溯變動既有版塊定義。
-> - 應用層不應直接依賴 `Config` JSON 結構版本；若版本遷移或結構調整，應提供版本欄位或在應用層做向前相容的解析。
+- 使用者登入時查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = '該使用者帳號' AND Enabled = true ORDER BY Ord`
+- 若無結果，查詢 `SELECT * FROM SYS_tbCustomHomepageLayout WHERE User_No = 'SYSTEM' AND Enabled = true ORDER BY Ord`
+- 然後查詢對應的版塊清單 `SELECT * FROM SYS_tbCustomHomepageLayoutBlock WHERE User_No = ? AND LayoutCode = ? ORDER BY ColumnIndex, Ord`，並排除 `SYS_tbCustomHomepageBlock.Enabled = false` 或使用者不具 `RequiredPermission` 的版塊
 
-**歷程與版本管理**：本表是 append-only 歷程表，不記錄單一版塊的增刪，而是記錄整個首頁配置快照。每次使用者修改首頁（新增/刪除/排序版塊、調整尺寸）應在同一筆交易內驗證使用者權限與版塊可用性，驗證成功後產生新的 `Config` 快照並新增一列。應用層查詢首頁時應取得該使用者最新一筆記錄（`ORDER BY insert_dt DESC LIMIT 1`），並以其 `Config` 組態首頁。若使用者未曾修改過首頁，系統應在首次存取時自動產生一筆預設配置（`IsDefault = true`），包含所有啟用的內建版塊及其預設排序。
+**儲存邏輯**：使用者首次儲存自訂首頁時，以自己的帳號建立 `SYS_tbCustomHomepageLayout` 與 `SYS_tbCustomHomepageLayoutBlock` 資料列（不修改 `SYSTEM` 的記錄）；之後的修改直接覆寫該使用者的資料列。應在同一筆交易內驗證使用者權限與版塊可用性後寫入。「還原預設」即刪除該使用者的資料列，回退至 `SYSTEM` 版型。本設計不保留首頁配置歷程。
 
+## 代理人資料表
 
 員工請假/出差期間，可設定代理人代為處理待辦事項與簽核；供電子簽核模組等判斷「目前這筆待辦該轉給誰」使用。
 
@@ -407,6 +402,216 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 
 > 「目前是否代理中」＝ `Enabled = true AND now() BETWEEN StartDate AND EndDate`。約束：`Delegate_User_No <> Delegator_User_No`（不能代理自己）、`EndDate >= StartDate`。同一被代理人可能同時對不同 `ModuleCode` 設定不同代理人（例如工作代理給 A、簽核代理給 B），因此不用複合唯一鍵限制同期間只能有一筆，重疊時段的合理性由應用層判斷。多層代理鏈（A 代理 B、B 又代理 C 時待辦該轉給誰）也是應用層解析範圍，不在資料庫用遞迴表示。
+
+## 行事曆資料表
+
+行事曆模組（模組代碼 `CAL`）。目前僅建立行事曆主檔 `CAL_tbCalendar`；事件、與會者、分享權限、重複事件例外與提醒等資料表待後續需求確認後再補上。事件附件規劃沿用 `DOC_ttDocumentAttachment`（`BizTableName='CAL_tbEvent'`），代理人沿用 `SYS_tbDelegate`（`ModuleCode='CAL'`），提醒寄送沿用排程資料表，不另建表。
+
+### CAL_tbCalendar (行事曆主檔)
+
+每筆代表一本行事曆，依 `CalendarType` 區分個人、部門（組織）、群組、全公司與資源行事曆；事件將掛在行事曆底下，存取權限也以行事曆為單位設定，不逐筆事件設定。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Name | varchar | 50 | NO | - | 行事曆名稱，如「我的行事曆」、「資訊處行事曆」、「全公司行事曆」 |
+| Description | varchar | 200 | YES | - | 行事曆說明 |
+| CalendarType | varchar | 10 | NO | - | 行事曆類型：`PERSONAL`（個人）／`ORG`（組織）／`GROUP`（群組）／`PUBLIC`（全公司）／`RESOURCE`（資源，顯示資源被借用的時段） |
+| User_No | varchar | 20 | YES | - | `CalendarType=PERSONAL` 時的擁有者帳號 (FK: `SYS_tbUser.User_No`) |
+| Org_id | integer | - | YES | - | `CalendarType=ORG` 時的所屬組織 id (FK: `SYS_tbOrg.Id`) |
+| UserGroup_id | integer | - | YES | - | `CalendarType=GROUP` 時的所屬群組 id (FK: `SYS_tbGroup.Id`) |
+| Resource_id | integer | - | YES | - | `CalendarType=RESOURCE` 時對應的資源 id (FK: `RES_tbResource.Id`)；每項資源最多一本行事曆 |
+| Color | varchar | 7 | YES | - | 顯示顏色，格式 `#RRGGBB`；`NULL` 時由前端依類型給預設色 |
+| IsDefault | boolean | - | NO | false | 是否為該使用者的預設個人行事曆（新增事件時預設寫入的行事曆）；僅 `PERSONAL` 可為 `true` |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用；停用代替刪除，保留已掛載的事件 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **歸屬約束**（`CHECK`）：比照 `DOC_ttDocumentPermission.TargetType` 的寫法，`CalendarType` 決定且限制唯一可填的歸屬欄位——`PERSONAL` 只填 `User_No`、`ORG` 只填 `Org_id`、`GROUP` 只填 `UserGroup_id`、`RESOURCE` 只填 `Resource_id`、`PUBLIC` 四者皆為 `NULL`。`IsDefault = true` 僅允許 `PERSONAL`，並以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設行事曆；`Color` 以 `CHECK` 限制為 `#` 加 6 碼十六進位。`RESOURCE` 行事曆以部分唯一索引 `(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本。
+>
+> **存取規則**（應用層，分享權限表建立前的暫行規則）：`PERSONAL` 僅擁有者可讀寫；`ORG` 由該組織及其下層組織成員讀取；`GROUP` 由該群組成員讀取（依使用者目前群組比對）；`PUBLIC` 由所有已登入使用者讀取（不含未登入者，與文件的 `PUBLIC` 不同）。共用行事曆（`ORG`／`GROUP`／`PUBLIC`）的編輯權限暫由應用層依角色判斷，後續規劃以 `CAL_tbCalendarPermission`（`USER`／`GROUP`／`ORG` 對象、`READ`／`EDIT` 層級）補足個人行事曆分享與共用行事曆的編輯授權。`RESOURCE` 由所有已登入使用者讀取，供申請前查看資源占用時段；事件內容唯讀，不開放使用者直接編輯（詳見下方「資源行事曆」）。
+>
+> **生命週期**：使用者首次進入行事曆時，由應用層自動建立一本 `IsDefault = true` 的個人行事曆；行事曆不實體刪除，改以 `Enabled = false` 停用。組織或群組停用、使用者離職時不連動處理，由應用層決定是否停用對應行事曆。
+>
+> **資源行事曆（`RESOURCE`）**：資源被借用時需顯示在行事曆上，因此每項 `UsageMode = 'BOOKING'` 的資源（會議室、場地、公務車、設備）各對應一本 `RESOURCE` 行事曆：
+> - **建立**：總務新增預約類資源時，由應用層同時建立對應的行事曆（`Name` 預設為資源名稱）；`REQUISITION` 類資源（辦公用品）沒有占用時段，不建立行事曆。「`Resource_id` 須指向 `BOOKING` 類資源」為跨表條件，由應用層驗證。
+> - **事件來源**：行事曆上的事件由資源管理模組依預約申請紀錄與暫停借用設定（`RES_tbResourceUnavailable`，如車輛保養）自動寫入、異動與取消，使用者不可在行事曆上直接新增或修改；暫停借用期間同樣鎖定時段。
+> - **審核中即鎖定時段**：預約申請一送出（尚在主管審核或總務辦理中）就寫入資源行事曆並鎖定該時段，其他人不可再申請與之重疊的時段；行事曆上以狀態區分「審核中」與「已核准」（例如不同顏色）。申請被退回、駁回或取消時，由資源管理模組刪除或取消對應事件並釋放時段。重疊檢查以「審核中＋已核准」的預約為準，由 `RES_ttResourceRequest` 的 PostgreSQL `EXCLUDE` 約束（同一資源、時間區間重疊、狀態為審核中或已核准）在資料庫層防止重複占用，避免並發送出時兩筆同時通過應用層檢查。
+> - **停用**：資源停用時，由應用層一併停用對應的資源行事曆；已有的借用事件保留。
+
+## 資源管理資料表
+
+資源管理模組（模組代碼 `RES`），管理可供預約或領用的公務資源，如會議室、場地、公務車、設備與辦公用品。目前建立資源主檔 `RES_tbResource`、資源暫停借用時段表 `RES_tbResourceUnavailable`，以及資源借用申請表 `RES_ttResourceRequest`（預約與領用共用的申請單）、領用明細表 `RES_ttResourceRequestItem`（一張領用單可申請多個品項）與審核紀錄表 `RES_ttResourceRequestReview`。
+
+資源依使用方式分為兩類，由 `UsageMode` 區分：
+- **`BOOKING`（時段預約）**：同一時段只能由一筆預約占用（審核中的申請即占用並鎖定時段），如會議室、場地、公務車、投影機等設備；由總務預先建檔維護，並各自對應一本 `RESOURCE` 類型的行事曆（`CAL_tbCalendar.Resource_id`），借用時段會顯示在行事曆上。
+- **`REQUISITION`（領用）**：依數量申請領取，如文具、紙張、碳粉等辦公用品；品項來自客戶 API，不主動建檔，庫存由客戶系統管理（詳見下方「辦公用品」說明）。
+
+**辦理流程（預設）**：資源的預約與領用申請皆依下列流程辦理：
+
+1. **申請人提出申請**：預約類填寫資源與使用時段，領用類填寫品項與數量。
+2. **申請人部門主管審核**：審核人為申請人所屬組織（`SYS_tbUser.Org_id`）的主管（`SYS_tbOrg.Manager_User_No`）；主管不同意即退回／結案。
+3. **總務辦理**：主管同意後轉總務承辦，安排場地、派車或發放物品，辦理完成後結案。
+
+此流程**不走電子簽核**（不使用 `WF_*` 資料表與流程定義），而是資源管理模組自己的獨立流程：關卡固定為「主管審核 → 總務辦理」，由應用層依申請單狀態推進。申請的目前狀態與指派的審核主管記錄在 `RES_ttResourceRequest`，每次審核／辦理的執行人、時間與意見記錄在 `RES_ttResourceRequestReview`，不存於資源主檔；因此主檔不設管理單位、管理人或「是否需審核」等欄位。總務承辦人員的範圍如何認定（例如指定權限群組或組織）待後續需求確認。
+
+### RES_tbResource (資源主檔)
+
+每筆代表一項可預約或可領用的資源。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| ResourceCode | varchar | 30 | NO | - | 資源編號，如會議室代碼、財產編號、車牌號碼；`SUPPLY` 為客戶系統料號。與 `ResourceType` 組成 `UNIQUE` |
+| Name | varchar | 100 | NO | - | 資源名稱，如「12F 大會議室」、「公務車 ABC-1234」、「A4 影印紙」 |
+| ResourceType | varchar | 20 | NO | - | 資源類別：`ROOM`（會議室）／`VENUE`（場地）／`VEHICLE`（公務車）／`EQUIPMENT`（設備）／`SUPPLY`（辦公用品）；類別清單由程式碼定義，非資料庫 FK |
+| UsageMode | varchar | 15 | NO | - | 使用方式：`BOOKING`（時段預約）／`REQUISITION`（領用） |
+| Description | varchar | 500 | YES | - | 資源說明 |
+| Location | varchar | 100 | YES | - | 所在位置，如樓層、停車位 |
+| Capacity | integer | - | YES | - | 容納人數或座位數（會議室、場地、公務車使用）；有值時須大於 0 |
+| Unit | varchar | 10 | YES | - | 計量單位（如：包、盒、支）；`UsageMode=REQUISITION` 時必填 |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用；停用後不可再預約／領用，已有紀錄保留，停用代替刪除 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員；`SUPPLY` 品項為首次申請該品項的申請人 |
+
+> **約束**：`(ResourceType, ResourceCode)` 為 `UNIQUE`——辦公用品使用客戶系統料號，可能與內部建立的會議室、設備代碼相同，故唯一性以類別區分。另設 `UNIQUE (Id, ResourceType, UsageMode)`，供 `RES_ttResourceRequest`（預約）與 `RES_ttResourceRequestItem`（領用明細）以複合 FK 確保申請的資源類別、使用方式與資源一致；因此已被申請過的資源不可再變更 `ResourceType`／`UsageMode`。`CHECK`：`UsageMode` 限 `BOOKING`／`REQUISITION`；`Capacity` 有值時須大於 0；`UsageMode = 'REQUISITION'` 時 `Unit` 必填。`ResourceType` 與 `UsageMode` 的對應（`SUPPLY` 為 `REQUISITION`、其餘為 `BOOKING`）由應用層驗證，不在資料庫寫死。
+>
+> **類別清單由程式碼定義**：比照 `SYS_tbDelegate.ModuleCode` 的作法，`ResourceType` 不另建代碼表——新增類別通常伴隨不同的預約／領用畫面與欄位（如公務車需記錄里程），本來就要改程式碼；若日後需由管理者在後台自行維護類別，再拆出 `RES_tcResourceType` 代碼表。
+>
+> **辦公用品（`SUPPLY`）不主動建檔**：消耗品品項以介接客戶 API 為主，系統不預先建立辦公用品資料。使用者提出領用申請時，由客戶 API 查詢品項；若本表尚無該料號，才新增一筆（`ResourceType='SUPPLY'`、`UsageMode='REQUISITION'`，`ResourceCode` 為客戶料號，`Name`／`Unit` 取自 API），供申請紀錄關聯；已存在則直接沿用，並可依 API 回傳值更新 `Name`／`Unit`。庫存數量以客戶系統為準，本系統不保存庫存，也不建立庫存異動紀錄；品名、單位日後於客戶端異動時，申請紀錄應自行保存申請當下的快照。
+
+### RES_tbResourceUnavailable (資源暫停借用時段表)
+
+每筆代表一項預約類資源在某段期間暫時不可借用，如公務車定期保養、維修、驗車，會議室裝修、內部保留等。此期間會顯示在該資源的行事曆上並鎖定時段，使用者不可申請預約。資源若是長期或永久不可使用（報廢、移撥），應將 `RES_tbResource.Enabled` 設為 `false`，不使用本表。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Resource_id | integer | - | NO | - | 資源 id (FK: `RES_tbResource.Id`)；限 `UsageMode = 'BOOKING'` 的資源 |
+| ReasonType | varchar | 20 | NO | - | 原因類別：`MAINTENANCE`（保養）／`REPAIR`（維修）／`INSPECTION`（檢驗，如驗車）／`RESERVED`（保留，如內部活動、裝修）／`OTHER`（其他）；類別清單由程式碼定義，非資料庫 FK |
+| Reason | varchar | 200 | YES | - | 原因說明，如「5 萬公里定期保養」；顯示於資源行事曆 |
+| StartTime | timestamp | - | NO | - | 暫停借用開始時間 |
+| EndTime | timestamp | - | NO | - | 暫停借用結束時間；提前結束或延長時直接更新此欄位，比照 `SYS_tbDelegate.EndDate` 不另設狀態機 |
+| Enabled | boolean | - | NO | true | 是否有效；取消此暫停設定時設為 `false`，立即釋放時段，紀錄保留 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員（總務） |
+
+> 「資源目前是否暫停借用」＝ `Enabled = true AND now() >= StartTime AND now() < EndTime`。約束：`EndTime > StartTime`。同一資源可有多筆暫停設定（例如保養與驗車），允許彼此重疊，不以資料庫約束限制。`Resource_id` 須指向 `BOOKING` 類資源為跨表條件，由應用層驗證。
+>
+> **行事曆顯示與時段鎖定**：暫停設定新增、異動或取消時，由資源管理模組同步寫入、更新或移除該資源 `RESOURCE` 行事曆上的事件，以「暫停借用」狀態標示（與「審核中」「已核准」的預約區分）；使用者不可在行事曆上直接修改。申請預約時，重疊檢查須同時涵蓋「審核中＋已核准的預約」與「有效的暫停設定」；`RES_ttResourceRequest` 的 `EXCLUDE` 約束只能防止預約彼此重疊，與本表之間的檢查屬跨表條件，由應用層在同一交易內先鎖定該資源（如 `SELECT ... FROM RES_tbResource WHERE Id = @Id FOR UPDATE`）再檢查與寫入，避免並發時漏判。
+>
+> **與既有預約衝突**：總務新增或延長暫停設定時，若與該資源「審核中」或「已核准」的預約重疊，應用層須列出衝突的預約，由總務聯繫申請人並取消或改期後才能儲存；系統不自動取消既有預約。
+
+### RES_ttResourceRequest (資源借用申請表)
+
+每筆代表一張資源預約或領用申請單，送出時才建立（不保存草稿），之後依「申請人部門主管審核 → 總務辦理」推進 `Status`；每次狀態異動都在同一交易內寫入一筆 `RES_ttResourceRequestReview` 審核紀錄。本流程為資源管理模組自己的審核流程，**不走電子簽核**（不使用 `WF_*` 資料表）。
+
+- **預約單（`BOOKING`）**：一張單對應一項資源，資源與使用時段直接記在本表。
+- **領用單（`REQUISITION`）**：一張單可申請多個品項，品項與數量記在明細表 `RES_ttResourceRequestItem`，本表的資源與時段欄位皆為 `NULL`。
+- **一張單僅限一種資源類別**：`ResourceType` 記在本表，預約的資源與領用明細的每個品項都必須屬於該類別（由複合 FK 保證）；不同類別請分開申請。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK)；申請單號 |
+| ResourceType | varchar | 20 | NO | - | 申請的資源類別（同 `RES_tbResource.ResourceType`：`ROOM`／`VENUE`／`VEHICLE`／`EQUIPMENT`／`SUPPLY`）；一張單僅限一種類別，清單由程式碼定義 |
+| UsageMode | varchar | 15 | NO | - | 使用方式：`BOOKING`（時段預約）／`REQUISITION`（領用）；與 `Id`、`ResourceType` 組成 `UNIQUE`，供領用明細以複合 FK 確保只掛在同類別的領用單 |
+| Resource_id | integer | - | YES | - | 預約的資源 id；與 `ResourceType`、`UsageMode` 組成複合 FK 參照 `RES_tbResource.(Id, ResourceType, UsageMode)`；`BOOKING` 必填，`REQUISITION` 為 `NULL`（品項記於明細） |
+| ResourceName | varchar | 100 | YES | - | 預約資源名稱快照；`BOOKING` 必填，`REQUISITION` 為 `NULL` |
+| Applicant_User_No | varchar | 20 | NO | - | 申請人帳號 (FK: `SYS_tbUser.User_No`) |
+| Applicant_Org_id | integer | - | NO | - | 申請當下申請人所屬組織 id (FK: `SYS_tbOrg.Id`)，快照保存 |
+| Reviewer_User_No | varchar | 20 | NO | - | 指派的審核主管帳號 (FK: `SYS_tbUser.User_No`)；送出時依申請人組織主管帶入並固定保存 |
+| Purpose | varchar | 200 | NO | - | 申請事由／用途 |
+| StartTime | timestamp | - | YES | - | 預約開始時間；`BOOKING` 必填，`REQUISITION` 為 `NULL` |
+| EndTime | timestamp | - | YES | - | 預約結束時間；`BOOKING` 必填且須大於 `StartTime`，`REQUISITION` 為 `NULL` |
+| Headcount | integer | - | YES | - | 使用人數（會議室、場地、公務車）；有值時須大於 0，僅 `BOOKING` 可填 |
+| Status | varchar | 15 | NO | 'MGR_REVIEW' | 申請狀態：`MGR_REVIEW`（主管審核中）／`GA_PROCESS`（總務辦理中）／`APPROVED`（已核准，限 `BOOKING`）／`ISSUED`（已領取，限 `REQUISITION`）／`REJECTED`（不同意）／`CANCELLED`（已取消） |
+| Remark | varchar | 500 | YES | - | 申請備註 |
+| update_dt | timestamp | - | YES | - | 更新時間（最後一次狀態異動時間） |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間（即送出時間） |
+| insert_user | varchar | 20 | YES | - | 新增人員（申請人） |
+
+> **狀態流轉**（應用層推進，每次異動同時寫入審核紀錄）：
+> - 送出 → `MGR_REVIEW`
+> - `MGR_REVIEW` —主管同意→ `GA_PROCESS`；—主管不同意→ `REJECTED`（結案）
+> - `GA_PROCESS` —總務同意（預約）→ `APPROVED`；—總務完成發放（領用）→ `ISSUED`；—總務不同意→ `REJECTED`（結案）
+> - `MGR_REVIEW`／`GA_PROCESS`／`APPROVED` —申請人或總務取消→ `CANCELLED`（結案）；`APPROVED` 的取消是否限於使用開始前由應用層判斷
+> - `REJECTED`／`ISSUED`／`CANCELLED` 為終止狀態；被駁回後不退回修改，申請人須重新送出新申請
+>
+> 審核與狀態以整張單為單位：領用單的多個品項一起審核、一起結案，不逐品項簽核；總務實際發放數量記在各明細的 `IssuedQuantity`。
+>
+> **審核人**：送出時由應用層依申請人所屬組織（`SYS_tbUser.Org_id`）的主管 `SYS_tbOrg.Manager_User_No` 帶入 `Reviewer_User_No`，並快照 `Applicant_Org_id`；之後組織或主管異動不影響已送出的申請。若申請人本身就是該組織主管，或組織未設主管，改取上層組織（`ParentId`）的主管，由應用層處理。主管不在時由 `SYS_tbDelegate`（`ModuleCode = 'RES'` 或全模組）的代理人代為審核，實際執行人與原應審核人記錄在審核紀錄。總務辦理階段不指派個人，由具總務承辦權限者任一人處理（承辦範圍如何認定待需求確認），處理人同樣記錄於審核紀錄。
+>
+> **約束**：`(Resource_id, ResourceType, UsageMode)` 複合 FK 參照 `RES_tbResource.(Id, ResourceType, UsageMode)`（`Resource_id` 為 `NULL` 時不檢查），確保預約的資源屬於本單的類別且為 `BOOKING` 類；`UNIQUE (Id, ResourceType, UsageMode)` 供明細表參照。`ResourceType` 與 `UsageMode` 的對應（`SUPPLY` 為 `REQUISITION`、其餘為 `BOOKING`）比照資源主檔由應用層驗證；預約單因透過複合 FK 指向實際資源，對應關係自然一致。`CHECK`：`Status`、`UsageMode` 限上列值；`BOOKING` 須有 `Resource_id`、`ResourceName`、`StartTime`、`EndTime` 且 `EndTime > StartTime`；`REQUISITION` 的 `Resource_id`／`ResourceName`／`StartTime`／`EndTime`／`Headcount` 皆為 `NULL`；`APPROVED` 限 `BOOKING`、`ISSUED` 限 `REQUISITION`；`Headcount` 有值時須大於 0。資源須為啟用、`Headcount` 不超過資源 `Capacity`、領用單至少一筆明細等跨表條件由應用層驗證。
+>
+> **時段占用（`BOOKING`）**：以 PostgreSQL `EXCLUDE USING gist (Resource_id WITH =, tsrange(StartTime, EndTime, '[)') WITH &&) WHERE (UsageMode = 'BOOKING' AND Status IN ('MGR_REVIEW', 'GA_PROCESS', 'APPROVED'))` 在資料庫層防止同一資源的「審核中＋已核准」預約時段重疊（需 `btree_gist` 擴充套件）；區間採左閉右開，前一筆 10:00 結束、下一筆 10:00 開始不算重疊。進入 `REJECTED`／`CANCELLED` 即自動不再占用時段。與 `RES_tbResourceUnavailable` 暫停借用時段的衝突為跨表條件，由應用層在同一交易內先鎖定資源列（`SELECT ... FROM RES_tbResource WHERE Id = @Id FOR UPDATE`）再檢查與寫入。預約單維持一張單一項資源，正是為了讓時段與狀態同在一列，`EXCLUDE` 才能直接作用。
+>
+> **行事曆連動**：`BOOKING` 申請送出時寫入該資源 `RESOURCE` 行事曆事件（標示「審核中」），`APPROVED` 時改為「已核准」，`REJECTED`／`CANCELLED` 時移除；行事曆事件表尚未建立，申請與事件的關聯欄位待 `CAL` 事件表確定後補上。
+
+### RES_ttResourceRequestItem (資源領用明細表)
+
+每筆代表領用單中的一個品項（辦公用品）。明細於送出時與申請表在同一交易內建立；送出後品項與申請數量不可修改，需變更時取消後重新申請。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Request_id | integer | - | NO | - | 領用單 id；與 `ResourceType`、`UsageMode` 組成複合 FK 參照 `RES_ttResourceRequest.(Id, ResourceType, UsageMode)` |
+| ResourceType | varchar | 20 | NO | - | 資源類別，須與所屬領用單相同；用於兩組複合 FK，確保同一張單的品項皆為同一類別 |
+| UsageMode | varchar | 15 | NO | 'REQUISITION' | 固定為 `REQUISITION`（`CHECK`）；用於兩組複合 FK，確保明細只掛在領用單、品項為領用類資源 |
+| Resource_id | integer | - | NO | - | 品項 id；與 `ResourceType`、`UsageMode` 組成複合 FK 參照 `RES_tbResource.(Id, ResourceType, UsageMode)`；同一張單不可重複 |
+| ResourceName | varchar | 100 | NO | - | 申請當下的品名快照（`RES_tbResource.Name` 或客戶 API 回傳值） |
+| Unit | varchar | 10 | NO | - | 申請當下的計量單位快照 |
+| Quantity | integer | - | NO | - | 申請數量；須大於 0 |
+| IssuedQuantity | integer | - | YES | - | 實發數量；總務完成發放時填寫，介於 0 與 `Quantity` 之間；`NULL` 表示尚未發放 |
+| Ord | integer | - | NO | 0 | 單內顯示排序 |
+
+> **約束**：`UNIQUE (Request_id, Resource_id)`，同一品項在同一張單只出現一次（要多領就加數量）。`CHECK`：`UsageMode = 'REQUISITION'`、`Quantity > 0`、`IssuedQuantity` 為 `NULL` 或介於 `0` 與 `Quantity` 之間。兩組複合 FK 讓「明細只能掛在領用單」「品項須為領用類資源」「品項類別與領用單相同」由資料庫保證。
+>
+> **發放**：總務 `COMPLETE` 時於同一交易填入每筆明細的 `IssuedQuantity`，並將申請改為 `ISSUED`；申請為 `ISSUED` 時所有明細的 `IssuedQuantity` 皆須有值，屬跨表條件，由應用層驗證。缺貨時可少發或填 0，原因寫在審核紀錄的 `Comment`；整張單都無法發放時應改用 `REJECT`。本系統不保存庫存，發放後是否需回寫客戶系統扣庫存待需求確認。
+>
+> 本表不設異動欄位（`insert_*`／`update_*`）：建立時間與人員同申請表的送出紀錄，`IssuedQuantity` 的填寫人與時間記在審核紀錄的 `COMPLETE` 動作。
+
+### RES_ttResourceRequestReview (資源借用審核紀錄表)
+
+每筆記錄一次申請單的狀態異動：送出、主管同意／不同意、總務同意或完成發放／不同意、取消。依 `Action_dt` 排序即為該申請的完整審核歷程；申請表的 `Status` 為目前狀態，本表為歷程，兩者在同一交易內寫入。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| Request_id | integer | - | NO | - | 申請 id (FK: `RES_ttResourceRequest.Id`) |
+| Stage | varchar | 10 | NO | - | 執行階段：`APPLICANT`（申請人）／`MANAGER`（部門主管審核）／`GA`（總務辦理） |
+| Action | varchar | 10 | NO | - | 動作：`SUBMIT`（送出）／`APPROVE`（主管同意）／`REJECT`（不同意）／`COMPLETE`（總務同意預約或完成發放）／`CANCEL`（取消） |
+| FromStatus | varchar | 15 | YES | - | 動作前的申請狀態；`SUBMIT` 為 `NULL` |
+| ToStatus | varchar | 15 | NO | - | 動作後的申請狀態 |
+| Actor_User_No | varchar | 20 | NO | - | 實際執行人帳號 (FK: `SYS_tbUser.User_No`) |
+| OnBehalfOf_User_No | varchar | 20 | YES | - | 代理審核時的原應審核人帳號 (FK: `SYS_tbUser.User_No`)；一般情況為 `NULL`，不可與 `Actor_User_No` 相同 |
+| Comment | varchar | 500 | YES | - | 審核／辦理意見；`REJECT` 必填 |
+| Action_dt | timestamp | - | NO | now() | 執行時間 |
+
+> **動作與狀態組合**（`CHECK`）：
+>
+> | Action | Stage | FromStatus | ToStatus |
+> |--------|-------|-----------|----------|
+> | `SUBMIT` | `APPLICANT` | `NULL` | `MGR_REVIEW` |
+> | `APPROVE` | `MANAGER` | `MGR_REVIEW` | `GA_PROCESS` |
+> | `REJECT` | `MANAGER` | `MGR_REVIEW` | `REJECTED` |
+> | `REJECT` | `GA` | `GA_PROCESS` | `REJECTED` |
+> | `COMPLETE` | `GA` | `GA_PROCESS` | `APPROVED`（`BOOKING`）／`ISSUED`（`REQUISITION`） |
+> | `CANCEL` | `APPLICANT`／`GA` | `MGR_REVIEW`／`GA_PROCESS`／`APPROVED` | `CANCELLED` |
+>
+> `COMPLETE` 的 `ToStatus` 須符合申請的 `UsageMode`、`FromStatus` 須等於申請當時的 `Status`，屬跨表條件，由應用層在同一交易內鎖定申請列（`FOR UPDATE`）後驗證並寫入，避免兩位總務同時處理同一申請。
+>
+> **執行人驗證**（應用層）：`MANAGER` 階段的 `Actor_User_No` 須為申請的 `Reviewer_User_No`，或其目前有效代理人（此時 `OnBehalfOf_User_No` 填 `Reviewer_User_No`）；`APPLICANT` 階段須為申請人本人；`GA` 階段須具總務承辦權限。
+>
+> **寫入原則**：本表為 append-only，應用層只 `INSERT`，不提供修改或刪除；需更正時以新的動作紀錄表示。
 
 ## 電子簽核資料表
 
@@ -653,7 +858,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Subject | varchar | 200 | NO | - | 簽核主旨 |
 | Content | text | - | YES | - | 簽核內容／申請正文；保存主旨以外的詳細說明 |
 | InitiatorUser_No | varchar | 20 | NO | - | 發起人帳號 (FK: `SYS_tbUser.User_No`) |
-| CurrentNodeCode | varchar | 20 | YES | - | 目前停留的執行期關卡代碼；草稿狀態為 `NULL`（與 `Id` 組成 FK: `WF_ttProcessNode.(Id, NodeCode)`） |
+| CurrentNodeCode | varchar | 20 | YES | - | 目前停留的執行期關卡代碼；草稿狀態為 `NULL`；分流期間指向合流 Gateway，各分支進度以 `WF_ttProcessNode.NodeStatus` 表示（與 `Id` 組成 FK: `WF_ttProcessNode.(Id, NodeCode)`） |
 | ProcessStatus | varchar | 20 | NO | 'DRAFT' | 流程總狀態：`DRAFT`、`IN_PROGRESS`、`APPROVED`、`WITHDRAWN` |
 | StartTime | timestamp | - | YES | - | `IN_PROGRESS` 時由應用層寫入；`DRAFT` 時必須為 `NULL` |
 | EndTime | timestamp | - | YES | - | `APPROVED` 或 `WITHDRAWN` 時由應用層寫入；未進入終態時為 `NULL` |
@@ -668,7 +873,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > `CurrentNodeCode` 與 `Id` 組成複合 FK，參照 `WF_ttProcessNode.(Id, NodeCode)`，確保目前停留的關卡必屬於本流程實例底下的執行期節點。`ProcessStatus` 以 `CHECK` 約束限制合法列舉；狀態轉換規則由應用層負責。簽核人員的逐人狀態不儲存在 `WF_ttProcessNodeAssignee`，而以 append-only 的 `WF_ttProcessSign` 事件歷程為判斷依據；應用層依該歷程及節點的 `ApproveMode` 分析關卡是否完成、下一個可處理關卡為何，再更新 `WF_ttProcess.CurrentNodeCode`。`BizTableName`、`BizDataId`、`BizDocNo` 的不可變規則亦由應用層在送出後鎖定。
 
-> **流程狀態欄位規則**：以下狀態轉換、時間欄位與目前關卡的一致性皆由系統應用層在同一交易中處理，不以本表 `CHECK` 約束取代：`DRAFT` 時 `StartTime` 與 `CurrentNodeCode` 必須為 `NULL`；正式送出進入 `IN_PROGRESS` 時寫入 `StartTime` 並設定 `CurrentNodeCode`；平行分支等待合流時，`CurrentNodeCode` 可指向合流 Gateway 作為代表性位置，但不得用它推導待辦分支，待辦應依執行期節點狀態及簽核人資料查詢；合流引擎依 `WF_ttProcessGatewayGroup` 與其等待節點快照判斷是否放行；進入 `APPROVED` 時寫入 `EndTime`；進入 `WITHDRAWN` 時寫入 `EndTime`，並將受撤回影響的執行期節點 `NodeStatus` 更新為 `REJECTED`。
+> **流程狀態欄位規則**：以下狀態轉換、時間欄位與目前關卡的一致性皆由系統應用層在同一交易中處理，不以本表 `CHECK` 約束取代：`DRAFT` 時 `StartTime` 與 `CurrentNodeCode` 必須為 `NULL`；正式送出進入 `IN_PROGRESS` 時寫入 `StartTime` 並設定 `CurrentNodeCode`；平行分支等待合流時，`CurrentNodeCode` 指向合流 Gateway 作為代表性位置，但不得用它推導待辦分支，各分支進度依 `WF_ttProcessNode.NodeStatus` 表示（詳見 `WF_ttProcessNode` 的「分流時的關卡進度表示」）；合流引擎依 `WF_ttProcessGatewayGroup` 與其等待節點快照判斷是否放行；進入 `APPROVED` 時寫入 `EndTime`；進入 `WITHDRAWN` 時寫入 `EndTime`，並將 `PENDING`／`WAITING` 的執行期節點 `NodeStatus` 更新為 `WITHDRAWN`（已 `APPROVED`／`SKIPPED` 的節點保留原狀）。
 
 > **同時簽核處理**：同一關卡可能有多位人員同時送出簽核。資料庫以部分唯一索引保證同一流程／關卡／簽核人的第一筆人工 `APPROVE`／`REJECT`／`TRANSFER` 事件成功寫入，後續同一簽核人的人工事件因唯一性衝突而失敗；不同簽核人仍可在 `AndSign` 等模式下各自寫入有效事件。應用層只需分析當下 `WF_ttProcessSign` 的簽核事件歷程，依 `ApproveMode` 判斷節點完成條件並更新流程狀態與 `CurrentNodeCode`。
 
@@ -714,9 +919,9 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | IsDigitalSignature | boolean | - | NO | false | 是否數位簽章（複製自樣板，或加簽/會辦動作指定）；`true` 時 `APPROVE`/`REJECT` 事件須寫入 `WF_ttProcessSign.Signature`；僅 `Approve`/`PRE_ADD`/`POST_ADD`/`COORDINATE` 可為 `true` |
 | ConditionJson | jsonb | - | YES | - | 條件分歧規則，複製自樣板；僅 `Condition` 必填，其他節點為 `NULL`；引擎依表單值判斷走向，未選取分支的節點設為 `SKIPPED` |
 | IsDynamicNode | boolean | - | NO | false | 是否為執行期臨時動態插入的節點（`true`＝簽核發起後因前加簽/後加簽/會辦新增，非樣板原有關卡） |
-| NodeStatus | varchar | 20 | NO | 'PENDING' | 節點簽核狀態；`PENDING`(待處理)、`APPROVED`(已核准)、`REJECTED`(已退回)、`SKIPPED`(已跳過，如逾時自動同意)、`WITHDRAWN`(隨主流程撤回而終止) 五種 |
+| NodeStatus | varchar | 20 | NO | 'WAITING' | 節點簽核狀態；`WAITING`(尚未抵達；退件重走時亦改回此狀態)、`PENDING`(待處理)、`APPROVED`(已核准)、`SKIPPED`(已跳過，如條件分歧未選取、逾時自動同意)、`WITHDRAWN`(隨主流程撤回或取消而終止) 五種；正式送出整批複製時預設為 `WAITING`，流程抵達時才改為 `PENDING`；退件不另設節點狀態，以 `WF_ttProcessSign` 歷程為準 |
 | GeneratedTime | timestamp | - | NO | now() | 生成時間（簽核發起時整批複製，或加簽/會辦時單筆產生的時間） |
-| CompleteTime | timestamp | - | YES | - | 完成時間（進入 `APPROVED`/`REJECTED`/`SKIPPED`/`WITHDRAWN` 等終態的時間） |
+| CompleteTime | timestamp | - | YES | - | 完成時間（進入 `APPROVED`/`SKIPPED`/`WITHDRAWN` 等終態的時間）；`WAITING`/`PENDING` 時為 `NULL`，退件重走改回 `WAITING` 時一併清空 |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 | update_user | varchar | 20 | YES | - | 更新人員 |
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
@@ -737,6 +942,41 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > **後加簽**：原流程若為 `A-B`，應變更為 `A-(加簽)-B`，在原 `A` 節點下游插入一個加簽節點。
 >
 > **並行加簽**：不插入新關卡，改在 `WF_ttProcessNodeAssignee`（節點簽核人員表）為既有關卡加入新的簽核人員，並將該關卡的 `ApproveMode` 修正為會簽（`AndSign`）。
+>
+> **節點狀態 (NodeStatus) 轉換**：正式送出時所有關卡整批複製，一律為 `WAITING`（尚未抵達），用以區分「已複製但流程尚未走到」與「已輪到、等待處理」的關卡。流程抵達某節點時，應用層在同一交易中將其由 `WAITING` 改為 `PENDING`；節點完成後進入 `APPROVED` 或 `SKIPPED` 並寫入 `CompleteTime`。條件分歧未選取的分支直接由 `WAITING` 設為 `SKIPPED`。
+>
+> **退件**：節點狀態不設「已退回」。退件時在同一交易中，將退回目標節點改為 `PENDING`，並將沿 `PrevNodeCode` 位於退回目標下游、狀態不是 `WAITING` 的節點（含退件關卡本身）一律改回 `WAITING` 並清空 `CompleteTime`。退回目標位於分支內時，只影響該分支；退回目標位於分流 Gateway 之前時，所有分支與合流 Gateway 都會改回 `WAITING`，`CurrentNodeCode` 改為退回目標。退件的來源關卡、簽核人、意見及退回目標，以及各次簽核結果，一律以 `WF_ttProcessSign` 的歷程為準。流程總狀態沒有「退件結案」，退件後一定是重走，或由發起人取消（撤回）。
+>
+> **撤回／取消**：流程進入 `WITHDRAWN` 時，同一交易中將所有 `PENDING`／`WAITING` 節點改為 `WITHDRAWN` 並寫入 `CompleteTime`；已 `APPROVED`／`SKIPPED` 的節點保留原狀，作為已完成紀錄。如此待辦查詢只需 `NodeStatus = 'PENDING'`，不會撈到已撤回流程的關卡。
+>
+> **其他**：執行期動態插入的關卡（前加簽／後加簽／會辦）若插入後立即輪到處理則寫入 `PENDING`，否則寫入 `WAITING`。合流判斷只把 `APPROVED`（及經歷程證明為核准的 `SKIPPED`）視為成功，`WAITING`／`PENDING` 一律視為未完成。
+>
+> **分流時的關卡進度表示**：`WF_ttProcess.CurrentNodeCode` 只能存一個值，分流期間僅作為代表性位置；各分支的實際進度一律以本表 `NodeStatus` 表示，兩者分工如下：
+>
+> | 資訊 | 判斷方式 |
+> |------|---------|
+> | 流程目前所在的分流區段 | `WF_ttProcess.CurrentNodeCode` 指向該區段的合流 Gateway Y，再由 `WF_ttProcessGatewayGroup.GatewayNodeCode = Y` 找到分流 Gateway X |
+> | 目前需要處理的關卡（可能多筆） | 本流程實例中 `NodeStatus = 'PENDING'` 的節點；排除不配置簽核人的 `Gateway`／`Condition` 後，再以 `WF_ttProcessNodeAssignee` 取得各關卡的簽核人 |
+> | 尚未輪到的關卡 | `NodeStatus = 'WAITING'` |
+> | 已完成的關卡 | `NodeStatus` 為 `APPROVED`／`SKIPPED`（`WITHDRAWN` 僅出現在已撤回的流程） |
+> | 是否可合流 | 依 `WF_ttProcessGatewayGroupNode` 等待節點快照，全部成功完成才放行 |
+>
+> 以 `P → X`、`X → {A, B, C, Y}`、`A → A2`、`C → C2`、`Y → Next` 為例：
+>
+> | 時點 | `CurrentNodeCode` | `PENDING` | `WAITING` | 已完成 |
+> |------|------------------|-----------|-----------|--------|
+> | P 簽核中 | `P` | P | X、A、A2、B、C、C2、Y、Next… | Start… |
+> | X 通過、展開分支 | `Y` | A、B、C、Y | A2、C2、Next… | …、P、X |
+> | A、B 完成 | `Y` | A2、C、Y | C2、Next… | …、A、B |
+> | A2、C 完成 | `Y` | C2、Y | Next… | …、A2、C |
+> | C2 完成，合流放行 | `Next` | Next | … | …、C2、Y |
+>
+> 規則：
+> - 分流 Gateway X 放行的同一交易中，將 X 設為 `APPROVED`、各分支第一個節點與合流 Gateway Y 設為 `PENDING`，並將 `CurrentNodeCode` 設為 Y。Y 在等待合流期間維持 `PENDING`；因 Gateway 不配置簽核人，不會出現在任何人的待辦中。
+> - 分支內的節點完成、推進到同分支的下一節點時，只更新 `NodeStatus`，**不更新** `CurrentNodeCode`。`CurrentNodeCode` 只在分流放行與合流放行的交易中變更，避免不同分支同時完成時互相覆寫。
+> - 合流放行的同一交易中，將 Y 設為 `APPROVED`、Y 的下一節點設為 `PENDING`，並將 `CurrentNodeCode` 設為該節點。
+> - 巢狀分流時，`CurrentNodeCode` 指向最外層尚未合流的 Gateway；內層群組的進度同樣由 `NodeStatus` 表示，內層合流 Gateway 在等待期間亦為 `PENDING`。
+> - 不在分流區段時，`CurrentNodeCode` 即為唯一 `PENDING` 的關卡。
 
 ### WF_ttProcessGatewayGroup (流程實例 Gateway 群組快照表)
 
@@ -767,9 +1007,9 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | insert_user | varchar | 20 | YES | - | 建立人員 |
 
-> PK 為 `(Id, GatewayGroupCode, NodeCode)`，並以 `(Id, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。此表不對設計層建立 FK，是流程定義的執行期快照；節點 FK 僅確保等待節點屬於同一流程實例。若允許執行中新增平行會辦，應在同一交易新增執行期節點與等待列，且與合流放行互斥；Gateway 已放行後不得再修改該群組等待清單。正常合流要求所有等待節點 `APPROVED`；`SKIPPED` 僅在簽核歷程可證明是政策允許的自動核准時才可視為成功，`REJECTED`／`WITHDRAWN` 須走明確定義的退件或撤回處理，不得直接當作成功合流。
+> PK 為 `(Id, GatewayGroupCode, NodeCode)`，並以 `(Id, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。此表不對設計層建立 FK，是流程定義的執行期快照；節點 FK 僅確保等待節點屬於同一流程實例。若允許執行中新增平行會辦，應在同一交易新增執行期節點與等待列，且與合流放行互斥；Gateway 已放行後不得再修改該群組等待清單。正常合流要求所有等待節點 `APPROVED`；`SKIPPED` 僅在簽核歷程可證明是政策允許的自動核准時才可視為成功；`WAITING`／`PENDING` 為未完成，`WITHDRAWN` 表示流程已撤回，皆不得當作成功合流。分支內退件時，相關節點會改回 `WAITING`，合流自然繼續等待。
 
-> **Gateway 群組執行規則**：以 `P → X`、`X → {A, B, C, Y}`、`A → A2`、`C → C2`、`Y → Next` 為例，設計群組的 `SplitNodeCode=X`、`GatewayNodeCode=Y`，等待節點列為 A2、B、C2。X 通過後啟動分支，但 Y 不得因此立即通過；每個等待節點完成時，引擎在交易中重新檢查快照清單，全部成功才將 Y 設為 `APPROVED` 並推進至 Next。巢狀分流需先完成內層群組，並可將其合流 Gateway 列為外層等待節點。執行中新增分支須先同步更新執行期節點及等待清單，與合流判定互斥；合流成功後清單封存。待辦查詢依執行期節點狀態及簽核人資料，不依賴只有單值的 `CurrentNodeCode`。
+> **Gateway 群組執行規則**：以 `P → X`、`X → {A, B, C, Y}`、`A → A2`、`C → C2`、`Y → Next` 為例，設計群組的 `SplitNodeCode=X`、`GatewayNodeCode=Y`，等待節點列為 A2、B、C2。X 通過後啟動分支，但 Y 不得因此立即通過；每個等待節點完成時，引擎在交易中重新檢查快照清單，全部成功才將 Y 設為 `APPROVED` 並推進至 Next。巢狀分流需先完成內層群組，並可將其合流 Gateway 列為外層等待節點。執行中新增分支須先同步更新執行期節點及等待清單，與合流判定互斥；合流成功後清單封存。待辦查詢依執行期節點狀態（`NodeStatus = 'PENDING'`）及簽核人資料，不依賴只有單值的 `CurrentNodeCode`；各時點的狀態變化見 `WF_ttProcessNode` 的「分流時的關卡進度表示」。
 
 ### WF_ttProcessNodeAssignee (節點簽核人員表)
 
@@ -863,6 +1103,253 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > **綁定異動**：憑證到期換發或重新申請 → 舊綁定 `ENDED`／`RENEWED`，以新憑證重新綁定；憑證被廢止 → 立即 `ENDED`／`CERT_REVOKED`；帳號停用或人員離職 → 該帳號所有 `ACTIVE` 綁定 `ENDED`／`USER_DISABLED`；使用者自行解除須登入並再次確認後 `ENDED`／`USER_UNBIND`；管理者介入停用為 `ENDED`／`ADMIN_DISABLED`。
 >
 > **每次簽署時比對（應用層）**：簽署前確認帳號有所選 `CertType` 的 `ACTIVE` 綁定（沒有則引導先完成綁定）；簽署後比對簽章所附憑證的 `CertIssuer` + `CertSerialNo` 與該綁定完全相同，不以姓名比對取代；行動自然人憑證結果回來時再確認綁定仍為 `ACTIVE`。代理人簽署時比對的是代理人自己的帳號與綁定憑證。比對所使用的綁定紀錄 `Id` 與比對時間應一併寫入簽章紀錄；目前 `WF_ttProcessSign` 僅有 `Signature` 欄位，簽章紀錄（主雜湊值、憑證、時戳、使用的綁定紀錄等）的完整欄位設計待後續補充。
+
+## 知識管理資料表
+
+知識管理模組（模組代碼 `KM`），提供知識的分類、版本控管、簽核發行與查詢。目前建立：
+
+- `KM_tbCategory`：知識分類（樹狀、多層級）
+- `KM_tbKnowledge`：知識主檔，編號沿用 `SYS_ttIssuedSerialNumber`（`DocType='KM'`）
+- `KM_ttKnowledgeVersion`：知識版本，保存主題、主題描述、分類、中捷公司專案編碼等資料；知識內容以附檔提供（依書表／文件架構）
+- `KM_ttKnowledgeVersionTag`：版本標籤
+- `KM_ttKnowledgeVersionPermission`：版本權限設定
+- `KM_ttKnowledgeLog`：知識管理操作紀錄（含附檔瀏覽、下載），不另寫入 `DOC_ttDocumentLog`
+
+分類（`KM_tbCategory`）不做權限管控，知識的存取權限一律由 `KM_ttKnowledgeVersionPermission` 決定。收藏／評分等互動資料表待後續需求確認後補上。
+
+**版本控管原則**：主檔只保存「身分」（編號、目前上架版本、是否停用），**主題、主題描述、分類、專案編碼、附檔關聯、標籤、權限設定全部掛在版本底下**，任何異動都必須開新版本、送電子簽核，簽核通過才發行上架。已送審或已發行的版本內容由資料庫 trigger 鎖定，不可修改。
+
+**版本狀態（`VersionStatus`）**：
+
+| 狀態 | 說明 | 內容可編輯 |
+|------|------|-----------|
+| `DRAFT` | 草稿；新建或簽核被撤回後退回此狀態 | 是 |
+| `REVIEWING` | 已送電子簽核，等待簽核結果 | 否 |
+| `PUBLISHED` | 簽核通過、已發行上架；每筆知識同時最多一個 | 否 |
+| `ARCHIVED` | 曾發行，已被較新的發行版本取代 | 否 |
+| `CANCELLED` | 曾送審但放棄的草稿；終態 | 否 |
+
+允許的狀態轉換（由 trigger 檢查）：`DRAFT → REVIEWING`（送審）、`REVIEWING → DRAFT`（簽核撤回／退回，可修改後重新送審）、`REVIEWING → PUBLISHED`（簽核通過）、`PUBLISHED → ARCHIVED`（被新版取代）、`DRAFT → CANCELLED`（放棄曾送審的草稿）。從未送審的草稿可直接刪除。
+
+**與電子簽核的串接**：送審時建立一筆 `WF_ttProcess`，`BizTableName = 'KM_ttKnowledgeVersion'`、`BizDataId = KnowledgeId || '#' || VersionNo`（如 `KM-RD-20261125-0001#3`），並將流程編號寫入版本的 `Process_Id`。Trigger 檢查：
+- 進入 `REVIEWING` 時，`Process_Id` 指向的流程必須綁定本版本（`BizTableName`／`BizDataId` 相符）。
+- 進入 `PUBLISHED` 時，該流程的 `ProcessStatus` 必須為 `APPROVED`——**資料庫層保證未經簽核通過的版本無法發行**。
+
+簽核結果回寫由應用層在電子簽核狀態變更的同一交易內完成：
+- **通過**：本版本 `REVIEWING → PUBLISHED` 並寫入 `Published_dt`；原上架版本 `PUBLISHED → ARCHIVED` 並寫入 `Archived_dt`；`KM_tbKnowledge.PublishedVersionNo` 改指向本版本。三者須在同一交易內完成（先將舊版改為 `ARCHIVED`，再發行新版，以免違反「最多一個 `PUBLISHED`」的唯一索引）。
+- **撤回**（`WF_ttProcess` 進入 `WITHDRAWN`）：本版本 `REVIEWING → DRAFT`，`Process_Id` 保留最後一次送審的流程供追溯；修改後重新送審會建立新的流程。歷次送審流程可依 `(BizTableName, BizDataId)` 從 `WF_ttProcess` 查得。
+
+使用哪一個流程定義（`WF_tbDefine`）送審，待需求確認（全模組共用一個流程，或依分類指定）。
+
+**知識內容（附檔）**：知識版本不存內文，知識內容一律以附檔提供，附檔依「書表／文件檔案管理」（`DOC_*`）架構管理，KM 不另建檔案或附件資料表：
+
+1. 每個附檔是一份 `DOC_tbDocument`（編號 `DocType='DOC'`，如 `DOC-20261125-0001`），檔案本體與各版本存於 `DOC_ttDocumentVersion`（`StorageKey`、`Sha256` 等），文件本身的版本歷程即保存在此。
+2. **附檔文件不做版本控制**：KM 使用的附檔，在 `DOC_tbDocument` 中都只會有一個版本（`DOC_ttDocumentVersion.VersionNo = 1`），文件本身不改版；版本控制一律由知識版本（`KM_ttKnowledgeVersion`）負責。知識改版需要更換內容時，**新增一份文件（新的 `DocumentId`）**，不覆寫原文件，因此舊知識版本仍指向當時的文件。
+3. 知識版本以 `DOC_ttDocumentAttachment` 關聯附檔：`BizTableName = 'KM_ttKnowledgeVersion'`、`BizDataId = KnowledgeId || '#' || VersionNo`（`VersionNo` 欄位即該文件唯一的版本）。
+4. **主要文件**：知識版本以 `DocumentId` 直接記錄主要文件編號（送審後必填，FK 參照 `DOC_tbDocument.DocumentId`），與附件關聯相互對應：
+   - 從知識版本可直接取得主要文件編號；文件版本、檔名、儲存位置等資料經 `DOC_tbDocument`／`DOC_ttDocumentVersion` 關聯取得，不在本表重複保存。
+   - 從 `DOC_ttDocumentAttachment` 的 `(BizTableName, BizDataId)` 或本表 `DocumentId` 索引，可反查引用該文件的知識版本。
+   - 版本紀錄：知識版本歷程（`KM_ttKnowledgeVersion`）記錄各版知識對應的文件編號，即可追溯每一版的內容檔。
+   - 主要文件也須登記於 `DOC_ttDocumentAttachment`（同上 `BizTableName`／`BizDataId`），由應用層在同一交易內寫入；其他補充附檔只以 `DOC_ttDocumentAttachment` 關聯。
+5. 知識改版時，應用層複製上架版本的 `DocumentId` 與附件關聯（以新版本的 `BizDataId`）到新草稿；要更換內容時，上傳為新文件，再讓草稿的 `DocumentId` 與附件關聯改指向新文件。附檔文件於知識版本送審時應已發行（`DOC_ttDocumentVersion.Published_dt` 非 `NULL`），避免簽核後內容被修改，由應用層檢查。
+6. 附檔的讀取權限：讀者對知識版本有讀取權時，即可讀取該版本關聯的附檔，由應用層判斷；不必另在 `DOC_ttDocumentPermission` 為每位讀者授權（比照 `DOC_ttDocumentPermission` 規則 2：附件經業務資料存取）。
+7. `DOC_ttDocumentAttachment` 不在 KM trigger 的保護範圍內，「非草稿知識版本不可增刪附檔關聯」及「主要文件須登記為附件」由應用層檢查；`DocumentId` 本身屬版控內容，送審後由 trigger 鎖定。
+
+**中捷公司專案編碼**：`KM_ttKnowledgeVersion.TmrtProjectCode` 記錄知識所屬的公司專案編碼（如 `TMRT-HRD-GEN-0-2045`），與系統知識編號 `KnowledgeId` 是兩回事：`KnowledgeId` 由 `SYS_ttIssuedSerialNumber` 發號、不可變；專案編碼由使用者自行管理，屬於版本內容（在版控之下），變更時須開新版本並經電子簽核審核通過才生效；送審後由 trigger 鎖定不可修改。
+
+**專案編碼不得重複使用**：以 PostgreSQL `EXCLUDE USING gist (TmrtProjectCode WITH =, KnowledgeId WITH <>)` 在資料庫層保證「同一個專案編碼只能屬於一則知識」（需 `btree_gist`），並發送出時也不會有兩則知識同時取得相同編碼：
+- 同一則知識的各版本可沿用相同編碼（改版不受影響）。
+- 約束涵蓋所有狀態的版本（含 `ARCHIVED`、`CANCELLED`），因此**編碼一經使用即不再釋出**：知識 A 把編碼由 X 改為 Y 後，X 仍保留給 A（A 日後可改回 X），其他知識不可使用；知識停用（下架）後其編碼同樣保留。
+- 草稿填入編碼即佔用；從未送審的草稿被刪除時才釋出。
+- 為避免以大小寫或空白差異繞過唯一性，`CHECK` 限定編碼存為大寫、不含前後空白、不可為空字串；應用層寫入前先 `upper(trim())` 正規化。
+- 未填（`NULL`）不受唯一限制。
+
+各段代表的意義、格式規則、是否必填，待需求確認；目前由應用層驗證格式。
+
+### KM_tbCategory (知識分類表)
+
+樹狀、多層級的知識分類，每筆代表一個分類節點；知識版本以 `KM_ttKnowledgeVersion.Category_id` 參照本表（分類屬於版本內容，變更分類也須經簽核）。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Code | varchar | 30 | YES | - | 分類代碼，供匯入、介接或網址使用；有值時全表 `UNIQUE` |
+| Name | varchar | 50 | NO | - | 分類名稱；同一父分類下不可重複（`UNIQUE (ParentId, Name)`） |
+| ParentId | integer | - | NO | 0 | 父分類id (邏輯上參照 KM_tbCategory.Id；0 代表頂層分類，比照 SYS_tbOrg.ParentId 慣例，不建立強制 FK) |
+| Description | varchar | 500 | YES | - | 分類說明 |
+| Ord | integer | - | NO | 0 | 同層排序 |
+| Enabled | boolean | - | NO | true | 是否啟用；停用代替刪除 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **樹狀結構**：以 `ParentId` 自我參考組成多層級樹（鄰接串列），`ParentId=0` 為頂層，慣例與 `SYS_tbMenu`／`SYS_tbOrg` 相同；不另存 `Path`／`Level` 等衍生欄位，查詢子樹或麵包屑路徑以 PostgreSQL `WITH RECURSIVE` 取得，避免搬移節點時需連帶更新整棵子樹。層級深度不在資料庫限制，若需求要求上限（例如最多 3 層）由應用層驗證。
+>
+> **約束**：`CHECK (ParentId <> Id)` 防止節點以自己為父；多層循環（A→B→A）屬跨列條件，由應用層在新增／搬移節點時以遞迴查詢驗證新父節點不是自己的子孫。`UNIQUE (ParentId, Name)` 確保同層名稱不重複，不同層可同名。`ParentId` 非 0 時須指向存在的分類，由應用層驗證（因 0 哨兵值不建立實體 FK）。
+>
+> **停用與刪除**：分類不實體刪除，以 `Enabled=false` 停用。停用後不可再於該分類下新增文章或子分類，既有文章保留；上層停用時，其下所有子分類在前台一併視為不可見（由應用層以遞迴判斷，不回寫子節點的 `Enabled`），以便上層重新啟用時子分類恢復原狀態。
+>
+> **權限**：分類**不做權限管控**，不建立分類權限表，本表也不設管理單位、管理人等欄位。所有登入使用者皆可看到分類樹，任何人都可將知識歸到任一啟用中的分類；分類下實際能看到哪些知識，完全由各知識上架版本的 `KM_ttKnowledgeVersionPermission` 決定（例如分類下沒有可讀知識時，該分類在前台顯示為空）。分類的新增、修改、停用屬後台維護功能，由選單／功能權限控管，不在本表記錄。
+
+### KM_tbKnowledge (知識主檔)
+
+每筆代表一則知識，只保存不隨版本變動的身分資料；內容全部在 `KM_ttKnowledgeVersion`。知識編號沿用 `SYS_ttIssuedSerialNumber`，`DocType` 固定為 `'KM'`；`KnowledgeId` 為四欄複合 PK 串接而成的衍生唯一鍵。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DocType | varchar | 4 | NO | 'KM' | 知識類型碼 (PK)，固定為 `'KM'` |
+| OrgCode | varchar | 10 | NO | '' | 歸屬組織／部門代碼 (PK)，建立時依建立人所屬組織帶入；不分部門時為空字串 |
+| PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
+| Seq | integer | - | NO | - | 動態流水號 (PK) |
+| KnowledgeId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `KM-RD-20261125-0001`；Seq 補零 4 碼、空 OrgCode 省略該段），並建立 `UNIQUE` 約束 |
+| PublishedVersionNo | integer | - | YES | - | 目前上架版本號 (與 `KnowledgeId` 組成 FK: `KM_ttKnowledgeVersion.(KnowledgeId, VersionNo)`)；尚未發行時為 `NULL` |
+| Enabled | boolean | - | NO | true | 是否啟用；停用即下架（前台不可見），已發行版本保留 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| insert_user | varchar | 20 | YES | - | 建立人員 |
+| update_dt | timestamp | - | YES | - | 最後更新時間 |
+| update_user | varchar | 20 | YES | - | 最後更新人員 |
+
+> PK 為 `(DocType, OrgCode, PeriodKey, Seq)`，並以相同四欄參照 `SYS_ttIssuedSerialNumber`。`PublishedVersionNo` 的複合 FK 設為 `DEFERRABLE INITIALLY DEFERRED`，讓發行交易可以先更新主檔指標、再調整版本狀態；應用層須確保指向的版本狀態為 `PUBLISHED`，且與該知識唯一的 `PUBLISHED` 版本一致。主檔不實體刪除，以 `Enabled=false` 停用。下架（停用）是否也須經電子簽核，待需求確認；目前視為管理功能直接修改。
+
+### KM_ttKnowledgeVersion (知識版本表)
+
+每列代表一則知識的一個版本，保存該版本的主題、描述等資料；**本表不存知識內文，知識內容一律以附檔提供**（見下方「知識內容（附檔）」）。標籤與權限設定另存於子表，同樣以 `(KnowledgeId, VersionNo)` 歸屬版本。修改已發行知識時，由應用層複製目前 `PUBLISHED` 版本（含標籤、權限、附件關聯）為新的 `DRAFT` 版本（`VersionNo` 取該知識最大版本號 + 1）再編輯。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| KnowledgeId | varchar | 40 | NO | - | 所屬知識代碼 (PK，FK: `KM_tbKnowledge.KnowledgeId`) |
+| VersionNo | integer | - | NO | - | 版本號 (PK)，由 1 起算 |
+| Category_id | integer | - | NO | - | 所屬分類 (FK: `KM_tbCategory.Id`)；送審時應用層須確認分類為啟用 |
+| TmrtProjectCode | varchar | 30 | YES | - | 中捷公司專案編碼，如 `TMRT-HRD-GEN-0-2045`；由使用者自行管理（非系統發號），屬版控內容，變更須開新版本並經電子簽核；**不得重複使用**（同一編碼只能屬於一則知識）；存大寫、不含前後空白；格式由應用層驗證 |
+| Subject | varchar | 200 | NO | - | 主題 |
+| Summary | varchar | 1000 | YES | - | 主題描述／摘要，供列表與搜尋結果顯示 |
+| VersionNote | varchar | 500 | YES | - | 改版說明，供簽核人與讀者了解本版差異 |
+| EndDate | date | - | YES | - | 結束日期（含當日仍有效，隔日起前台不顯示）；`NULL` 表示不限期。屬版控內容，變更須開新版本並經電子簽核；送審時應用層須確認不早於當日 |
+| DocumentId | varchar | 40 | YES | - | 主要文件編號 (FK: `DOC_tbDocument.DocumentId`，如 `DOC-20261125-0001`)；附檔文件只有一個版本，不另存文件版本號；`REVIEWING`／`PUBLISHED`／`ARCHIVED` 必填 |
+| VersionStatus | varchar | 15 | NO | 'DRAFT' | 版本狀態：`DRAFT`／`REVIEWING`／`PUBLISHED`／`ARCHIVED`／`CANCELLED` |
+| Process_Id | varchar | 40 | YES | - | 最後一次送審的電子簽核流程 (FK: `WF_ttProcess.Id`)；`REVIEWING`／`PUBLISHED`／`ARCHIVED` 必填 |
+| Submitted_dt | timestamp | - | YES | - | 最後一次送審時間 |
+| Submitted_user | varchar | 20 | YES | - | 最後一次送審人員 |
+| Published_dt | timestamp | - | YES | - | 發行上架時間（簽核通過時寫入）；`PUBLISHED`／`ARCHIVED` 必填，其他狀態必須為 `NULL` |
+| Archived_dt | timestamp | - | YES | - | 被新版取代時間；僅 `ARCHIVED` 有值 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| insert_user | varchar | 20 | YES | - | 建立人員（版本作者） |
+| update_dt | timestamp | - | YES | - | 最後修改時間 |
+| update_user | varchar | 20 | YES | - | 最後修改人員 |
+
+> **約束**：PK 為 `(KnowledgeId, VersionNo)`，`VersionNo > 0`。`CHECK` 確保各狀態的必填欄位一致（如 `REVIEWING` 必有 `Process_Id`、`PUBLISHED` 必有 `Published_dt`）。部分唯一索引確保：同一知識同時最多一個「進行中」版本（`DRAFT` 或 `REVIEWING`），避免平行改版互相覆蓋；同一知識同時最多一個 `PUBLISHED` 版本；一個簽核流程只綁定一個版本（`Process_Id` 唯一）。
+>
+> **Trigger 鎖定**（`km_guard_knowledgeversion`）：
+> - 新增的版本只能是未送審的 `DRAFT`（`Process_Id` 為 `NULL`），無法繞過簽核直接寫入已發行版本。
+> - 不可修改 `KnowledgeId`／`VersionNo`。
+> - 非 `DRAFT` 版本不可修改內容欄位（`Category_id`、`TmrtProjectCode`、`Subject`、`Summary`、`VersionNote`、`EndDate`、`DocumentId`）。
+>
+> **結束日期**：`EndDate` 過後，該版本仍維持 `PUBLISHED`，不由排程改寫狀態；前台查詢時以 `EndDate IS NULL OR EndDate >= CURRENT_DATE` 篩選。要延長或取消結束日期，須開新版本修改並經電子簽核。
+> - 狀態只能依上方「允許的狀態轉換」變更；`REVIEWING` 之後不可更換 `Process_Id`。
+> - 進入 `REVIEWING` 時，`Process_Id` 指向的 `WF_ttProcess` 須綁定本版本；進入 `PUBLISHED` 時，該流程須為 `APPROVED`；由 `REVIEWING` 退回 `DRAFT` 時，該流程須為 `WITHDRAWN`（簽核進行中不可解鎖內容）。
+> - 只有從未送審（`Process_Id` 為 `NULL`）的 `DRAFT` 可以刪除；刪除前須先刪除其標籤與權限列。
+
+### KM_ttKnowledgeVersionTag (知識版本標籤表)
+
+每列記錄一個版本的一個標籤；標籤屬於版本內容，改標籤須開新版本並經簽核。標籤名稱只在同一版本內唯一，不另建共用標籤主檔（比照 `DOC_ttDocumentTag`）；若日後需要標籤統一管理或同義詞，再拆出 `KM_tbTag`。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| KnowledgeId | varchar | 40 | NO | - | 所屬知識代碼 (PK) |
+| VersionNo | integer | - | NO | - | 所屬版本號 (PK；與 `KnowledgeId` 組成 FK: `KM_ttKnowledgeVersion.(KnowledgeId, VersionNo)`) |
+| TagName | varchar | 50 | NO | - | 標籤名稱 (PK)；同一版本內不可重複且不可為空白 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| insert_user | varchar | 20 | YES | - | 建立人員 |
+
+> 依標籤搜尋已上架知識時，以 `TagName` 索引查詢，再關聯 `KM_ttKnowledgeVersion` 篩選 `VersionStatus = 'PUBLISHED'`。所屬版本非 `DRAFT` 時，trigger（`km_guard_knowledgeversion_child`）拒絕新增、修改、刪除。
+
+### KM_ttKnowledgeVersionPermission (知識版本權限設定表)
+
+每列代表某版本對一種授權對象及權限層級的允許規則；權限設定屬於版本內容，變更權限須開新版本並經簽核。多筆規則採 **OR** 判斷，沒有符合的規則時預設拒絕。權限分三級 `READ` < `DOWNLOAD` < `EDIT`，高階隱含低階。
+
+| 權限層級 | 線上瀏覽（受限，見下方） | 下載原始檔 | 建立新版本／編輯草稿 |
+|---------|:---:|:---:|:---:|
+| `READ` | ✓ | ✗ | ✗ |
+| `DOWNLOAD` | ✓ | ✓ | ✗ |
+| `EDIT` | ✓ | ✓ | ✓ |
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| KnowledgeId | varchar | 40 | NO | - | 所屬知識代碼 |
+| VersionNo | integer | - | NO | - | 所屬版本號 (與 `KnowledgeId` 組成 FK: `KM_ttKnowledgeVersion.(KnowledgeId, VersionNo)`) |
+| TargetType | varchar | 10 | NO | - | 授權對象類型：`ALL`（所有登入使用者）／`USER`／`GROUP`／`ORG` |
+| User_No | varchar | 20 | YES | - | `TargetType=USER` 時的使用者帳號 (FK: `SYS_tbUser.User_No`) |
+| UserGroup_id | integer | - | YES | - | `TargetType=GROUP` 時的群組 id (FK: `SYS_tbGroup.Id`) |
+| Org_id | integer | - | YES | - | `TargetType=ORG` 時的組織 id (FK: `SYS_tbOrg.Id`)，授權包含下層組織 |
+| PermissionLevel | varchar | 10 | NO | - | 權限層級（高階隱含低階）：`READ`（僅線上瀏覽上架版本）／`DOWNLOAD`（`READ`＋下載原始檔）／`EDIT`（`DOWNLOAD`＋建立新版本並編輯草稿）；`ALL` 只可 `READ`。線上瀏覽不論層級一律受限，見下方「線上瀏覽限制」 |
+| insert_dt | timestamp | - | NO | now() | 建立時間 |
+| insert_user | varchar | 20 | YES | - | 建立人員 |
+| update_dt | timestamp | - | YES | - | 最後更新時間 |
+| update_user | varchar | 20 | YES | - | 最後更新人員 |
+
+> **生效規則**：只有 `PUBLISHED` 版本的權限列生效；`DRAFT`／`REVIEWING` 版本的權限列是「待生效設定」，隨版本一起簽核，發行後才取代舊權限。知識無上架版本時，僅版本作者與知識管理員可見。草稿與送審中版本的可見範圍：版本作者、目前上架版本的 `EDIT` 權限者、知識管理員；簽核人透過電子簽核畫面檢視。知識為 KM 內部使用，不提供未登入的匿名存取（與 `DOC_ttDocumentPermission.PUBLIC` 不同）。
+>
+> **線上瀏覽限制（防止下載）**：只要是在瀏覽器線上瀏覽附檔，**不論權限層級（`READ`／`DOWNLOAD`／`EDIT`）一律適用下列限制**；線上瀏覽畫面本身不提供下載或取得原始檔：
+> - **支援格式**：線上瀏覽僅支援圖檔與 PDF。其他格式的附檔無法線上瀏覽，只有 `DOWNLOAD`／`EDIT` 權限者能以下載方式取得；是否在上傳時限制格式或轉檔為 PDF，待需求確認。
+> - **圖檔**：由伺服器經權限檢查後直接輸出圖檔內容。
+> - **PDF**：由伺服器將 PDF 一頁一頁轉成圖檔輸出，前端依頁碼逐頁請求，不傳送 PDF 原檔。
+> - **前端渲染**：前端以 `<canvas>` 繪製圖檔，不使用 `<img>` 直接連結或瀏覽器內建 PDF 檢視器，並在 Canvas 上疊加浮水印。
+> - **浮水印內容**：閱讀者相關資料，如帳號、姓名、所屬單位、瀏覽時間，以半透明斜向重複鋪滿頁面，外流時可追查來源。
+> - **輸出端點**：每次請求都在伺服器端檢查讀取權限，不暴露 `DOC_ttDocumentVersion.StorageKey` 或檔案的直接連結。回應加上 `Cache-Control: no-store`，並使用短效存取權杖，避免網址被轉貼或從快取取得。
+> - **稽核**：每次瀏覽寫入 `KM_ttKnowledgeLog`（`Action = 'VIEW'`），不另寫入 `DOC_ttDocumentLog`。
+> - **限制**：前端浮水印與禁止右鍵、拖曳等措施只能提高下載門檻，無法完全防止螢幕截圖或拍照，也可能被技術手段移除 Canvas 上的浮水印。若需更強保護，可改由伺服器輸出圖檔時即壓上浮水印。
+>
+> **下載原始檔**：僅 `DOWNLOAD`／`EDIT` 權限者可下載，與線上瀏覽是不同的入口；由伺服器檢查權限後輸出原始檔（不經 Canvas 渲染、不加浮水印），每次下載寫入 `KM_ttKnowledgeLog`（`Action = 'DOWNLOAD'`），不另寫入 `DOC_ttDocumentLog`。下載的原始檔是否也要加上閱讀者浮水印（例如 PDF 壓印），待需求確認。
+>
+> **預設值**：建立第一個版本時，應用層預設加入一筆建立人 `USER`／`EDIT` 規則（比照 `DOC_ttDocumentPermission` 規則 1）。分類不做權限管控，知識的存取只依本表判斷，不與分類合併計算。
+>
+> **約束**：`TargetType` 與唯一對應目標欄位由 `CHECK` 確保一致；同一版本、對象及權限層級不得重複（部分唯一索引）。所屬版本非 `DRAFT` 時，trigger（`km_guard_knowledgeversion_child`）拒絕新增、修改、刪除。應用層須在每個讀取／編輯入口執行伺服器端檢查。
+
+### KM_ttKnowledgeLog (知識管理操作紀錄表)
+
+每列記錄一次針對單一知識的操作結果，包括成功、權限拒絕及執行失敗。**知識管理模組的所有操作（含附檔的線上瀏覽、下載、上傳）都只記錄在本表，不另寫入 `DOC_ttDocumentLog`**；`DOC_ttDocumentLog` 只記錄透過文件檔案管理功能直接進行的操作。結構與寫入原則比照 `DOC_ttDocumentLog`。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| KnowledgeId | varchar | 40 | YES | - | 知識代碼；失敗且無法取得時可為 `NULL`，邏輯關聯，不建立 FK |
+| VersionNo | integer | - | YES | - | 操作的知識版本；未涉及或無法確認時為 `NULL`，須大於 0 |
+| DocumentId | varchar | 40 | YES | - | 操作的附檔文件編號；`VIEW`／`DOWNLOAD`／`ATTACH`／`DETACH` 成功時必填，邏輯關聯，不建立 FK |
+| Action | varchar | 20 | NO | - | 操作類型，見下方「操作類型」 |
+| Result | varchar | 10 | NO | - | `SUCCESS`、`DENIED`（權限拒絕）或 `ERROR`（其他失敗） |
+| ActorType | varchar | 10 | NO | - | `USER` 或 `SYSTEM`；知識管理不提供匿名存取，無 `ANONYMOUS` |
+| ActorUser_No | varchar | 20 | YES | - | 實際操作者帳號；`USER` 必填，`SYSTEM` 為 `NULL` |
+| EffectiveUser_No | varchar | 20 | YES | - | 操作時使用的帳號；`USER` 必填，一般操作與實際操作者相同 |
+| ImpersonationId | bigint | - | YES | - | 管理員切換帳號時對應 `SYS_ttImpersonation.Id`，僅邏輯關聯 |
+| EventTime | timestamptz | - | NO | clock_timestamp() | 伺服器記錄時間 |
+| RequestId | varchar | 100 | YES | - | 請求追蹤識別碼；系統操作可為 `NULL` |
+| ClientIp | inet | - | YES | - | 請求來源 IP；系統操作可為 `NULL` |
+| UserAgent | text | - | YES | - | 請求 User-Agent；系統操作可為 `NULL` |
+| Detail | jsonb | - | YES | - | 經過濾的操作摘要，必須是 JSON 物件（如變更欄位名稱、簽核流程編號、錯誤代碼） |
+
+> **操作類型（`Action`）**：
+>
+> | Action | 說明 | ActorType |
+> |--------|------|-----------|
+> | `CREATE` | 建立知識或新版本（草稿） | USER |
+> | `UPDATE` | 修改草稿內容、標籤、權限設定 | USER |
+> | `DELETE` | 刪除從未送審的草稿 | USER |
+> | `ATTACH`／`DETACH` | 草稿加入／移除附檔（含上傳新文件），`DocumentId` 必填 | USER |
+> | `SUBMIT` | 送電子簽核（`DRAFT → REVIEWING`），`Detail` 記錄流程編號 | USER |
+> | `WITHDRAW` | 簽核撤回，版本退回草稿（`REVIEWING → DRAFT`） | USER／SYSTEM |
+> | `CANCEL` | 放棄曾送審的草稿（`DRAFT → CANCELLED`） | USER |
+> | `PUBLISH` | 簽核通過、版本發行（`REVIEWING → PUBLISHED`；舊版同時 `ARCHIVED`，不另記一筆） | SYSTEM |
+> | `ENABLE`／`DISABLE` | 知識啟用／停用（下架） | USER |
+> | `VIEW` | 線上瀏覽附檔（Canvas 渲染）；`DocumentId` 必填；PDF 每次開啟只記一筆 | USER |
+> | `DOWNLOAD` | 下載附檔原始檔（`DOWNLOAD`／`EDIT` 權限）；`DocumentId` 必填 | USER |
+>
+> 知識清單、搜尋結果不視為個別知識的 `VIEW`；開啟附檔瀏覽時才記錄。PDF 雖逐頁轉圖輸出，**同一次開啟只記錄一筆 `VIEW`**（於開啟附檔時寫入），後續逐頁請求不另記錄。
+>
+> **關聯與稽核**：知識、版本、文件、帳號及切換紀錄均為邏輯關聯，不建立 FK，以保留刪除後、建立失敗或目標不存在的紀錄。成功操作必須有 `KnowledgeId`；填寫 `VersionNo` 時也必須有 `KnowledgeId`；`VIEW`／`DOWNLOAD`／`ATTACH`／`DETACH` 成功時必須有 `DocumentId`。`USER` 操作必填兩個帳號，管理員切換帳號時分別記錄實際管理員、目標帳號及 `ImpersonationId`；`SYSTEM` 操作不得填寫帳號及切換紀錄。`Detail` 不存文件內容、Token、密碼或其他敏感資料。
+>
+> **寫入原則**：本表為 append-only，資料庫 trigger 拒絕 `UPDATE`／`DELETE`；應用程式資料庫角色只授予 `INSERT`／`SELECT`。成功的資料庫修改及其紀錄應在同一交易提交（如 `PUBLISH` 與版本狀態更新同交易）；失敗或拒絕事件須在業務交易回滾後另行寫入。寫入失敗不得靜默忽略。
 
 ## 系統交易/紀錄表
 
@@ -1020,6 +1507,22 @@ erDiagram
     %% 代理人設定：一位使用者可能是多筆代理設定的被代理人，也可能是多筆設定的代理人
     SYS_tbUser ||--o{ SYS_tbDelegate : "delegator-of"
     SYS_tbUser ||--o{ SYS_tbDelegate : "delegate-of"
+    %% 行事曆歸屬：依 CalendarType 擇一參照使用者／組織／群組（PUBLIC 皆不參照）
+    SYS_tbUser ||--o{ CAL_tbCalendar : "personal-calendar"
+    SYS_tbOrg ||--o{ CAL_tbCalendar : "org-calendar"
+    SYS_tbGroup ||--o{ CAL_tbCalendar : "group-calendar"
+    %% 預約類資源各對應一本資源行事曆，顯示借用時段
+    RES_tbResource ||--o| CAL_tbCalendar : "resource-calendar"
+    %% 資源暫停借用時段（保養、維修等）
+    RES_tbResource ||--o{ RES_tbResourceUnavailable : "unavailable-periods"
+    %% 資源借用申請（預約／領用）與審核紀錄；審核流程不走電子簽核
+    RES_tbResource ||--o{ RES_ttResourceRequest : "booked"
+    RES_ttResourceRequest ||--o{ RES_ttResourceRequestItem : "requisition-items"
+    RES_tbResource ||--o{ RES_ttResourceRequestItem : "requisitioned"
+    SYS_tbUser ||--o{ RES_ttResourceRequest : "applicant-or-reviewer"
+    SYS_tbOrg ||--o{ RES_ttResourceRequest : "applicant-org"
+    RES_ttResourceRequest ||--o{ RES_ttResourceRequestReview : "review-log"
+    SYS_tbUser ||--o{ RES_ttResourceRequestReview : "acts"
     %% 文件編號沿用共用發號結果，主檔保存目前發行版本
     SYS_ttIssuedSerialNumber ||--o| DOC_tbDocument : "issues"
     DOC_tbDocument ||--o{ DOC_ttDocumentTag : "has-tags"
@@ -1071,6 +1574,23 @@ erDiagram
     WF_ttProcessNodeAssignee ||--o{ WF_ttProcessSign : "acts-as"
     %% 一個帳號可有多筆憑證綁定紀錄（實體／行動各自綁定，換發後新增，歷史保留）
     SYS_tbUser ||--o{ WF_tbUserCertBinding : "binds-cert"
+    %% 知識分類自我參考（樹狀、多層級）
+    KM_tbCategory ||--o{ KM_tbCategory : "parent-child"
+    %% 知識編號沿用共用發號結果；主檔指向目前上架版本
+    SYS_ttIssuedSerialNumber ||--o| KM_tbKnowledge : "numbers"
+    KM_tbKnowledge ||--o{ KM_ttKnowledgeVersion : "has-versions"
+    KM_ttKnowledgeVersion |o--o| KM_tbKnowledge : "published-as"
+    KM_tbCategory ||--o{ KM_ttKnowledgeVersion : "classifies"
+    %% 標籤與權限設定隨版本控管
+    KM_ttKnowledgeVersion ||--o{ KM_ttKnowledgeVersionTag : "tagged"
+    KM_ttKnowledgeVersion ||--o{ KM_ttKnowledgeVersionPermission : "grants"
+    SYS_tbUser ||--o{ KM_ttKnowledgeVersionPermission : "user-target"
+    SYS_tbGroup ||--o{ KM_ttKnowledgeVersionPermission : "group-target"
+    SYS_tbOrg ||--o{ KM_ttKnowledgeVersionPermission : "org-target"
+    %% 版本送電子簽核，簽核通過方可發行
+    WF_ttProcess |o--o| KM_ttKnowledgeVersion : "approves"
+    %% 知識內容以文件提供（附檔文件只有一個版本）：知識版本記錄主要文件編號
+    DOC_tbDocument |o--o{ KM_ttKnowledgeVersion : "main-document"
 
     SYS_tbMenu {
         integer Id PK
@@ -1165,6 +1685,75 @@ erDiagram
         timestamp StartDate
         timestamp EndDate
         boolean Enabled
+    }
+
+    CAL_tbCalendar {
+        integer Id PK
+        varchar Name
+        varchar CalendarType
+        varchar User_No FK
+        integer Org_id FK
+        integer UserGroup_id FK
+        integer Resource_id FK
+        boolean IsDefault
+        boolean Enabled
+    }
+
+    RES_tbResource {
+        integer Id PK
+        varchar ResourceCode
+        varchar Name
+        varchar ResourceType
+        varchar UsageMode
+        integer Capacity
+        varchar Unit
+        boolean Enabled
+    }
+
+    RES_tbResourceUnavailable {
+        integer Id PK
+        integer Resource_id FK
+        varchar ReasonType
+        timestamp StartTime
+        timestamp EndTime
+        boolean Enabled
+    }
+
+    RES_ttResourceRequest {
+        integer Id PK
+        varchar ResourceType
+        varchar UsageMode
+        integer Resource_id FK
+        varchar Applicant_User_No FK
+        integer Applicant_Org_id FK
+        varchar Reviewer_User_No FK
+        timestamp StartTime
+        timestamp EndTime
+        varchar Status
+    }
+
+    RES_ttResourceRequestItem {
+        integer Id PK
+        integer Request_id FK
+        varchar ResourceType FK
+        varchar UsageMode FK
+        integer Resource_id FK
+        varchar ResourceName
+        varchar Unit
+        integer Quantity
+        integer IssuedQuantity
+    }
+
+    RES_ttResourceRequestReview {
+        bigint Id PK
+        integer Request_id FK
+        varchar Stage
+        varchar Action
+        varchar FromStatus
+        varchar ToStatus
+        varchar Actor_User_No FK
+        varchar OnBehalfOf_User_No FK
+        timestamp Action_dt
     }
 
     DOC_tbDocument {
@@ -1390,6 +1979,78 @@ erDiagram
         varchar EndUser_No FK
     }
 
+    KM_tbCategory {
+        integer Id PK
+        varchar Code
+        varchar Name
+        integer ParentId FK
+        varchar Description
+        integer Ord
+        boolean Enabled
+    }
+
+    KM_tbKnowledge {
+        varchar DocType PK
+        varchar OrgCode PK
+        varchar PeriodKey PK
+        integer Seq PK
+        varchar KnowledgeId UK
+        integer PublishedVersionNo FK
+        boolean Enabled
+    }
+
+    KM_ttKnowledgeVersion {
+        varchar KnowledgeId PK
+        integer VersionNo PK
+        integer Category_id FK
+        varchar Subject
+        varchar TmrtProjectCode
+        varchar Summary
+        varchar VersionNote
+        date EndDate
+        varchar DocumentId FK
+        varchar VersionStatus
+        varchar Process_Id FK
+        timestamp Submitted_dt
+        timestamp Published_dt
+        timestamp Archived_dt
+    }
+
+    KM_ttKnowledgeVersionTag {
+        varchar KnowledgeId PK
+        integer VersionNo PK
+        varchar TagName PK
+    }
+
+    KM_ttKnowledgeLog {
+        bigint Id PK
+        varchar KnowledgeId
+        integer VersionNo
+        varchar DocumentId
+        varchar Action
+        varchar Result
+        varchar ActorType
+        varchar ActorUser_No
+        varchar EffectiveUser_No
+        bigint ImpersonationId
+        timestamptz EventTime
+        varchar RequestId
+        inet ClientIp
+        text UserAgent
+        jsonb Detail
+    }
+
+    KM_ttKnowledgeVersionPermission {
+        integer Id PK
+        varchar KnowledgeId FK
+        integer VersionNo FK
+        varchar TargetType
+        varchar User_No FK
+        integer UserGroup_id FK
+        integer Org_id FK
+        varchar PermissionLevel
+    }
+
     SYS_ttLog {
         bigint Id PK
         varchar User_No FK
@@ -1472,6 +2133,12 @@ erDiagram
 - `SYS_tbMenu` 透過 `ParentId` 自我參考，組成選單樹狀結構（`ParentId=0` 代表頂層節點）。
 - `SYS_ttIssuedSerialNumber` 以 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵識別每一次發行，`IssuedUser_No` 邏輯參照 `SYS_tbUser.User_No`（比照 `SYS_ttLog.User_No` 的處理方式，背景排程觸發時可為空，不建立強制 FK）。
 - `SYS_tbDelegate.Delegator_User_No`／`Delegate_User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（不像 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 有匿名/系統觸發的情況，代理雙方必為實際使用者，故直接建立約束）。
+- `CAL_tbCalendar.User_No`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位，`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（比照 `SYS_tbOrg.Manager_User_No` 的處理方式）。
+- `RES_tbResource` 不參照其他資料表（預約類資源的行事曆由 `CAL_tbCalendar.Resource_id`、暫停借用時段由 `RES_tbResourceUnavailable.Resource_id` 反向參照本表）：`ResourceType` 由程式碼定義；辦理流程為本模組獨立流程（不走電子簽核），審核人（申請人部門主管）與總務承辦人記錄於後續的申請紀錄，不存於主檔；`SUPPLY` 品項的 `ResourceCode` 對應客戶系統料號，屬外部資料。預約申請 `RES_ttResourceRequest` 與領用明細 `RES_ttResourceRequestItem` 皆以 `(Id, ResourceType, UsageMode)` 複合 FK 參照本表。
+- `RES_tbResourceUnavailable.Resource_id` 為一般強制 FK 參照 `RES_tbResource.Id`；「須為 `BOOKING` 類資源」及「不得與既有預約重疊」皆為跨表條件，由應用層驗證。
+- `RES_ttResourceRequest.(Resource_id, ResourceType, UsageMode)` 整組參照 `RES_tbResource.(Id, ResourceType, UsageMode)`（僅預約單有值）；`Applicant_User_No`／`Reviewer_User_No` 參照 `SYS_tbUser.User_No`，`Applicant_Org_id` 參照 `SYS_tbOrg.Id`，皆為送出當下的快照，之後人事異動不回寫。審核流程為本模組獨立流程，不參照任何 `WF_*` 資料表。
+- `RES_ttResourceRequestItem.(Request_id, ResourceType, UsageMode)` 整組參照 `RES_ttResourceRequest.(Id, ResourceType, UsageMode)`、`(Resource_id, ResourceType, UsageMode)` 整組參照 `RES_tbResource.(Id, ResourceType, UsageMode)`；`UsageMode` 固定為 `REQUISITION`，因此明細只能掛在領用單、品項只能是領用類資源，且品項類別必與領用單相同。
+- `RES_ttResourceRequestReview.Request_id` 參照 `RES_ttResourceRequest.Id`；`Actor_User_No`／`OnBehalfOf_User_No` 參照 `SYS_tbUser.User_No`（審核紀錄一律由實際使用者產生，故建立強制 FK）。代理關係以 `SYS_tbDelegate` 判斷，本表只記錄結果，不參照代理設定列。
 - `SYS_tbOrg` 透過 `ParentId` 自我參考，組成組織樹狀結構，慣例與 `SYS_tbMenu.ParentId` 相同（`ParentId=0` 代表頂層組織，不建立強制 FK）。
 - `SYS_tbUser.Org_id`／`Position_id`／`UserGroup_id` 分別參照 `SYS_tbOrg`／`SYS_tbPosition`／`SYS_tbGroup`，皆為可為空的一般 FK（尚未分派組織/職稱/群組時為 `NULL`）。
 - `SYS_tbPosition.Rank_id` 參照 `SYS_tcRank`（職等代碼表），一個職等可對應多個職稱（1 對多）；職等的名稱與比較用數值統一維護在 `SYS_tcRank`，職稱本身不直接帶數值層級，符合職稱與職等分屬不同維度的慣例。
@@ -1497,6 +2164,11 @@ erDiagram
 - `WF_ttProcessNodeAssignee.(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，表示該筆簽核人設定所屬的執行期關卡；`ApproveUser_No` 參照 `SYS_tbUser.User_No`。本表沒有目前狀態欄位，也不作為逐人狀態投影；與樣板端 `WF_tbDefineNodeApprover` 不同，本表無角色欄位、也無需 `ApproverSeq` 序號——每一列都是引擎解析完成的確定帳號。
 - `WF_ttProcessSign.Id` 參照 `WF_ttProcess.Id`；`(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，確保簽核紀錄所屬的關卡存在。`(Id, NodeCode, ApproveUser_No)` 另整組參照 `WF_ttProcessNodeAssignee` 的同名複合鍵，確保人工執行動作的人本來就是該關卡的指派簽核人之一；`ActorType` 區分使用者與系統事件，並須與 `ApproveUser_No` 是否為 NULL 一致。每筆事件的 `FormSnapshot` 保存當下表單內容，`ClientIp`、`UserAgent`、`RequestId` 提供請求稽核線索；逐人簽核狀態以本表歷程為準，應用層分析後更新 `WF_ttProcess.CurrentNodeCode`。`ApproveUser_No` 為 `NULL`（系統事件）時，此複合 FK 依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過檢查。
 - `WF_tbUserCertBinding.User_No` 為一般強制 FK 參照 `SYS_tbUser.User_No`（綁定對象必為實際使用者）；`EndUser_No` 為可為空 FK 參照 `SYS_tbUser.User_No`，系統自動結束綁定時為 `NULL`。憑證以 `(CertIssuer, CertSerialNo)` 識別，屬外部憑證資料，不對應任何資料表。
+- `KM_tbCategory` 透過 `ParentId` 自我參考，組成知識分類樹狀結構，慣例與 `SYS_tbOrg.ParentId` 相同（`ParentId=0` 代表頂層分類，不建立強制 FK）；父節點存在與不可形成循環由應用層驗證。`KM_ttKnowledgeVersion.Category_id` 以一般強制 FK 參照本表。
+- `KM_tbKnowledge.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'KM'`）；`KnowledgeId` 為該複合鍵衍生的 `UNIQUE` 欄位。`KM_ttKnowledgeVersion.KnowledgeId` 參照主檔；主檔的 `(KnowledgeId, PublishedVersionNo)` 參照版本表 `(KnowledgeId, VersionNo)`（`DEFERRABLE INITIALLY DEFERRED`），確保上架版本屬於該知識。
+- `KM_ttKnowledgeVersionTag`、`KM_ttKnowledgeVersionPermission` 皆以 `(KnowledgeId, VersionNo)` 複合 FK 參照 `KM_ttKnowledgeVersion`，使標籤與權限設定隨版本控管；權限表的 `User_No`、`UserGroup_id`、`Org_id` 分別參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`。
+- `KM_ttKnowledgeLog` 的知識、版本、文件、帳號與切換紀錄皆為邏輯關聯，不建立實體 FK（比照 `DOC_ttDocumentLog`），以保留失敗操作與刪除後的歷程；知識管理的操作不寫入 `DOC_ttDocumentLog`。
+- `KM_ttKnowledgeVersion.Process_Id` 參照 `WF_ttProcess.Id`（一個流程只綁定一個版本）；反向由 `WF_ttProcess.(BizTableName, BizDataId) = ('KM_ttKnowledgeVersion', KnowledgeId || '#' || VersionNo)` 綁定，屬多型邏輯關聯，由 trigger 於狀態轉換時比對。知識內容以附檔提供，沿用 `DOC_ttDocumentAttachment`，同樣以 `BizTableName`／`BizDataId` 多型關聯至知識版本；KM 附檔文件只有一個版本，不做文件版本控制。主要文件另以 `KM_ttKnowledgeVersion.DocumentId` 一般 FK 參照 `DOC_tbDocument.DocumentId`。
 
 ## 索引建議
 PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分（PK 預設建立一般的 unique B-tree 索引，資料實體排序與索引無關），以下皆為一般 `CREATE INDEX`（B-tree）建議：
@@ -1505,13 +2177,19 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `SYS_tbPasswordValidationRules`：在 `IsActive` 上建立索引（查詢啟用中規則）
 - `SYS_ttIssuedSerialNumber`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK；另在 `IssuedCode`（唯一索引）、`IssuedUser_No`、`PeriodKey` 上建立索引
 - `SYS_tbDelegate`：在 `Delegator_User_No`、`Delegate_User_No` 上建立索引；`(Delegate_User_No, Enabled, StartDate, EndDate)` 建立複合索引，供「查目前正在代理我的人」這類高頻查詢使用
+- `CAL_tbCalendar`：在 `User_No`、`Org_id`、`UserGroup_id` 上建立索引，供依擁有者／組織／群組查詢可見行事曆；另以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設個人行事曆、`(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本資源行事曆（亦供依資源查找行事曆）
+- `RES_tbResource`：`(ResourceType, ResourceCode)` 為 `UNIQUE` 約束（自動具備索引，亦供 `SUPPLY` 申請時以客戶料號比對是否已建檔）；另在 `(ResourceType, Enabled)` 上建立索引，供依類別列出可用資源
+- `RES_tbResourceUnavailable`：在 `(Resource_id, StartTime, EndTime)` 上建立索引，供申請預約時檢查時段是否落在暫停借用期間、及依資源列出暫停設定
+- `RES_ttResourceRequest`：`EXCLUDE` 約束自動建立 `(Resource_id, tsrange(StartTime, EndTime))` 的 GiST 索引，兼供依資源查詢占用時段；另在 `(Applicant_User_No, insert_dt)`（我的申請）、`(Reviewer_User_No, Status)`（主管待審）、`(Status, UsageMode)`（總務待辦）上建立索引
+- `RES_ttResourceRequestItem`：`(Request_id, Resource_id)` 為 `UNIQUE` 約束（自動具備索引，供依申請單列出明細）；另在 `Resource_id` 上建立索引，供依品項統計領用量
+- `RES_ttResourceRequestReview`：在 `(Request_id, Action_dt)` 上建立索引，供查詢單筆申請的審核歷程；在 `(Actor_User_No, Action_dt)` 上建立索引，供查詢「我審核過的申請」
 - `SYS_tbOrg`：在 `ParentId`、`Enabled`、`Manager_User_No` 上建立索引
 - `SYS_tcRank`：在 `Enabled` 上建立索引
 - `SYS_tbPosition`：在 `Rank_id`、`Enabled` 上建立索引
 - `SYS_tbGroup`：在 `Enabled` 上建立索引
 - `SYS_tbUser`：在 `Org_id`、`Position_id`、`UserGroup_id`、`Manager_User_No`、`IsActive` 上建立索引
 - `SYS_tbCustomHomepageLayout`：PK `(User_No, LayoutCode)` 自動具備唯一複合索引；另在 `Enabled`、`Ord` 上建立索引，供查詢該使用者啟用的版型；在 `User_No` 上建立索引加速使用者登入時查詢其版型清單（先查該使用者，無結果再查 'SYSTEM'）
-- `SYS_tbCustomHomepageLayoutBlock`：PK `(User_No, LayoutCode, BlockCode)` 自動具備唯一三欄複合索引；另在 `(User_No, LayoutCode, ColumnIndex, Ord)` 上建立唯一索引，確保欄位內的版塊排序不重複
+- `SYS_tbCustomHomepageLayoutBlock`：PK `(User_No, LayoutCode, BlockCode)` 自動具備唯一三欄複合索引；另在 `(User_No, LayoutCode, ColumnIndex, Ord)` 上建立唯一索引，確保欄位內的版塊排序不重複；在 `BlockCode` 上建立索引，供查詢某版塊被哪些版型使用（如版塊停用或刪除前的影響評估）
 - `SYS_tbCustomHomepageBlock`：在 `Enabled`、`Ord` 上建立索引，供查詢啟用的版塊
 - `DOC_ttDocumentTag`：`(DocumentId, TagName)` 已是 PK；另在 `TagName` 上建立索引，供依關鍵字搜尋文件
 - `DOC_ttDocumentVersion`：`(DocumentId, VersionNo)` 已是 PK；另在 `Published_dt` 上建立索引，供查詢草稿與已發行版本
@@ -1532,22 +2210,24 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `WF_ttProcessNodeAssignee`：`(Id, NodeCode, ApproveUser_No)` 已是 PK；另在 `ApproveUser_No` 上建立索引，供查詢「某人目前有哪些待簽關卡」使用
 - `WF_ttProcessSign`：`(Id, NodeCode, SignSeq)` 已是 PK；另以部分唯一索引限制同一 `(Id, NodeCode, ApproveUser_No)` 僅能有一筆人工 `APPROVE`／`REJECT`／`TRANSFER` 事件，並在 `ApproveUser_No`、`SignStatus` 上建立索引，供查詢「某人簽過哪些單」／依狀態統計使用
 - `WF_tbUserCertBinding`：以部分唯一索引 `(CertIssuer, CertSerialNo) WHERE BindStatus = 'ACTIVE'` 確保一張憑證只綁定一個帳號、`(User_No, CertType) WHERE BindStatus = 'ACTIVE'` 確保同一帳號每種憑證類型只有一筆有效綁定；另在 `User_No`、`(CertIssuer, CertSerialNo)` 上建立一般索引，供查詢帳號綁定歷程及驗章時依憑證反查綁定紀錄
+- `KM_tbCategory`：`Code` 為 `UNIQUE` 約束、`(ParentId, Name)` 為 `UNIQUE` 約束（皆自動具備索引）；另在 `(ParentId, Ord)` 上建立索引，供依父節點依序列出子分類及遞迴查詢子樹
+- `KM_tbKnowledge`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK，`KnowledgeId` 已是 `UNIQUE` 約束；另在 `Enabled` 上建立索引
+- `KM_ttKnowledgeVersion`：`(KnowledgeId, VersionNo)` 已是 PK；部分唯一索引 `(KnowledgeId) WHERE VersionStatus IN ('DRAFT','REVIEWING')`（每則知識最多一個進行中版本）、`(KnowledgeId) WHERE VersionStatus = 'PUBLISHED'`（每則知識最多一個上架版本）、`(Process_Id) WHERE Process_Id IS NOT NULL`（一個流程只綁定一個版本）；另以部分索引 `(Category_id) WHERE VersionStatus = 'PUBLISHED'` 供依分類列出上架知識，`(insert_user, VersionStatus)` 供查詢「我的草稿／送審中」；`EXCLUDE` 約束自動建立 `(TmrtProjectCode, KnowledgeId)` 的 GiST 索引，兼供依中捷專案編碼查詢；另在 `DocumentId` 上建立索引，供依文件反查引用的知識版本
+- `KM_ttKnowledgeVersionTag`：`(KnowledgeId, VersionNo, TagName)` 已是 PK；另在 `TagName` 上建立索引，供依標籤搜尋
+- `KM_ttKnowledgeVersionPermission`：以部分唯一索引防止同一版本重複授予相同 `ALL`／`USER`／`GROUP`／`ORG` 對象及權限層級；另在 `(KnowledgeId, VersionNo)` 上建立索引，供查詢版本權限規則
+- `KM_ttKnowledgeLog`：在 `(KnowledgeId, EventTime)`、`(DocumentId, EventTime)`、`(ActorUser_No, EventTime)` 與 `RequestId` 上建立索引，供查詢知識歷程、附檔存取紀錄、操作者與請求
 - `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引
 - `SYS_ttToken`：`TokenTime` 已是 PK（自動具備 unique 索引），若常以 `SignOut IS NULL` 查詢有效 Token，可另建立部分索引（partial index，`WHERE SignOut IS NULL`）
 - `SYS_ttImpersonation`：`ImpersonationTokenHash` 為唯一索引；另以 `(AdminUser_No, StartTime)`、`(TargetUser_No, StartTime)` 查詢切換歷程，`AdminTokenHash` 查詢原始工作階段的切換紀錄。
 - `SYS_tbSchedule`：`TaskName` 已是 PK
 - `SYS_tbScheduleTrigger`：`(TaskName, TriggerSeq)` 已是 PK；另建立部分索引 `(NextRunTime) WHERE Enabled = 'Y'`，供 Worker 輪詢到期觸發程序
 - `SYS_ttScheduleLog`：在 `(TaskName, StartTime)`、`StartTime` 上建立索引，供查詢單一排程歷程與清理舊資料
-- `SYS_tbCustomHomepageLayout`：在 `Enabled` 上建立索引，供查詢啟用的版型；在 `Ord` 上建立索引，供依預設排序列出版型
-- `SYS_tbCustomHomepageLayoutBlock`：PK `(LayoutCode, BlockCode)` 自動具備唯一複合索引；另在 `(LayoutCode, ColumnIndex, Ord)` 上建立唯一索引，確保欄位內的版塊排序不重複；在 `BlockCode` 上建立索引，供驗證版塊全局唯一性
-- `SYS_tbCustomHomepageBlock`：在 `Enabled` 上建立索引，供查詢啟用的版塊；在 `Ord` 上建立索引，供依預設排序列出版塊
-- `SYS_ttCustomHomepage`：`(User_No, insert_dt DESC)` 建立複合索引，供查詢使用者最新配置紀錄；另建立部分索引 `(User_No, insert_dt DESC) WHERE User_No = 'SYSTEM'`，供快速查詢系統預設配置
 
 ## 命名規則
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`）
 - **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttToken`、`SYS_ttScheduleLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`；規劃中的 `SYS_ttLoginLog` 亦同）
 - **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`）
-- **模組資料表**：以模組代碼取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
+- **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
 - 欄位命名不加資料表實體前綴（例如 `SYS_tbMenu` 用 `Name`/`Path` 而非 `Menu_Name`/`Menu_Path`），僅在下列情況加前綴：
   - 欲強調欄位所屬實體以避免歧義時（例如 FK 欄位視情況可用 `<實體>_id`，如舊專案 `TMS_ttTask_Master.Car_id`）
   - 欄位名稱與 SQL 保留字/型別關鍵字衝突時，改用語意更明確的名稱（例如 `Web_Token.[datetime]` 正名為 `SYS_ttToken.TokenTime`）
@@ -1557,7 +2237,11 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - 已有應用程式碼（Controller/Service）實際查詢使用：`SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_ttLog`、`SYS_ttToken`；其中 `SYS_tbMenu`/`SYS_ttLog`/`SYS_ttToken` 是由舊模版的 `Web_Menu`/`Web_Log`/`Web_Token` 正規化重新命名而來（詳見遷移對話紀錄）。
   - `SYS_ttImpersonation` 為新設計、尚未串接應用程式碼。
   - `DOC_ttDocumentLog` 為新設計、尚未串接應用程式碼。
-  - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_tbCustomHomepageBlock` 為新增設計，組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；無額外操作記錄表；預計資料表數量由 40 張新增至 42 張
+  - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_tbCustomHomepageBlock` 為新增設計，組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；無額外操作記錄表
+  - `CAL_tbCalendar`（行事曆主檔）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
+  - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
+  - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
+  - 目前資料表合計 52 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
     - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`、`SYS_tbPosition`、`SYS_tbGroup`、`SYS_tbUser`（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。

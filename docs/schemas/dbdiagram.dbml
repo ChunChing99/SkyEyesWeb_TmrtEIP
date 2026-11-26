@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 42 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 52 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -188,14 +188,165 @@ Table SYS_tbDelegate {
 }
 
 // ---------------------------------------------------------------------------
+// 行事曆資料表（模組代碼 CAL；目前僅主檔，事件等資料表待後續補上）
+// ---------------------------------------------------------------------------
+
+Table CAL_tbCalendar [headercolor: #d35400] {
+  Id integer [pk, increment, note: '流水號']
+  Name varchar(50) [not null, note: '行事曆名稱']
+  Description varchar(200) [note: '行事曆說明']
+  CalendarType varchar(10) [not null, note: 'PERSONAL/ORG/GROUP/PUBLIC/RESOURCE；決定唯一可填的歸屬欄位']
+  User_No varchar(20) [note: 'CalendarType=PERSONAL 時的擁有者帳號 (FK: SYS_tbUser.User_No)']
+  Org_id integer [note: 'CalendarType=ORG 時的所屬組織 id (FK: SYS_tbOrg.Id)']
+  UserGroup_id integer [note: 'CalendarType=GROUP 時的所屬群組 id (FK: SYS_tbGroup.Id)']
+  Resource_id integer [note: 'CalendarType=RESOURCE 時對應的資源 id (FK: RES_tbResource.Id)；每項資源最多一本']
+  Color varchar(7) [note: '顯示顏色 #RRGGBB；NULL 時由前端依類型給預設色']
+  IsDefault boolean [not null, default: false, note: '是否為預設個人行事曆；僅 PERSONAL 可為 true，每人最多一本']
+  Ord integer [not null, default: 0, note: '排序']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用代替刪除']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Indexes {
+    User_No
+    Org_id
+    UserGroup_id
+  }
+
+  Note: '行事曆主檔；RESOURCE 行事曆顯示預約類資源的借用時段，事件由資源管理模組自動寫入，審核中即顯示並鎖定時段；CalendarType 與歸屬欄位的 CHECK、預設／資源行事曆部分唯一索引詳 PostgreSQL DDL'
+}
+
+// ---------------------------------------------------------------------------
+// 資源管理資料表（模組代碼 RES；主檔、暫停借用時段、借用申請與審核紀錄）
+// ---------------------------------------------------------------------------
+
+Table RES_tbResource [headercolor: #f39c12] {
+  Id integer [pk, increment, note: '流水號']
+  ResourceCode varchar(30) [not null, note: '資源編號（會議室代碼、財產編號、車牌；SUPPLY 為客戶料號）']
+  Name varchar(100) [not null, note: '資源名稱']
+  ResourceType varchar(20) [not null, note: 'ROOM/VENUE/VEHICLE/EQUIPMENT/SUPPLY；清單由程式碼定義']
+  UsageMode varchar(15) [not null, note: 'BOOKING（時段預約）/REQUISITION（領用）']
+  Description varchar(500) [note: '資源說明']
+  Location varchar(100) [note: '所在位置']
+  Capacity integer [note: '容納人數或座位數；有值時須 > 0']
+  Unit varchar(10) [note: '計量單位；REQUISITION 時必填']
+  Ord integer [not null, default: 0, note: '排序']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用代替刪除']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員；SUPPLY 為首次申請該品項的申請人']
+
+  indexes {
+    (ResourceType, ResourceCode) [unique]
+    (ResourceType, Enabled)
+    (Id, ResourceType, UsageMode) [unique, note: '供 RES_ttResourceRequest／RES_ttResourceRequestItem 複合 FK']
+  }
+
+  Note: '資源主檔；預設流程為申請人部門主管審核→總務辦理（本模組獨立流程，不走電子簽核）；SUPPLY 依客戶 API 於申請時建檔，庫存以客戶系統為準'
+}
+
+Table RES_tbResourceUnavailable [headercolor: #f39c12] {
+  Id integer [pk, increment, note: '流水號']
+  Resource_id integer [not null, note: '資源 id (FK: RES_tbResource.Id)；限 BOOKING 類資源']
+  ReasonType varchar(20) [not null, note: 'MAINTENANCE/REPAIR/INSPECTION/RESERVED/OTHER；清單由程式碼定義']
+  Reason varchar(200) [note: '原因說明；顯示於資源行事曆']
+  StartTime timestamp [not null, note: '暫停借用開始時間']
+  EndTime timestamp [not null, note: '暫停借用結束時間；提前結束或延長時直接更新；EndTime > StartTime']
+  Enabled boolean [not null, default: true, note: '是否有效；取消時設為 false']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員（總務）']
+
+  indexes {
+    (Resource_id, StartTime, EndTime)
+  }
+
+  Note: '資源暫停借用時段表；保養、維修等期間顯示於資源行事曆並鎖定時段；長期不可用改設 RES_tbResource.Enabled=false'
+}
+
+Table RES_ttResourceRequest [headercolor: #f39c12] {
+  Id integer [pk, increment, note: '流水號；申請單號']
+  ResourceType varchar(20) [not null, note: '申請的資源類別；一張單僅限一種類別']
+  UsageMode varchar(15) [not null, note: 'BOOKING/REQUISITION']
+  Resource_id integer [note: '預約的資源 id；與 ResourceType、UsageMode 組成複合 FK；BOOKING 必填，REQUISITION 為 NULL']
+  ResourceName varchar(100) [note: '預約資源名稱快照；BOOKING 必填']
+  Applicant_User_No varchar(20) [not null, note: '申請人帳號']
+  Applicant_Org_id integer [not null, note: '申請當下申請人所屬組織 id 快照']
+  Reviewer_User_No varchar(20) [not null, note: '指派的審核主管（送出時依申請人組織主管帶入）']
+  Purpose varchar(200) [not null, note: '申請事由／用途']
+  StartTime timestamp [note: '預約開始時間；BOOKING 必填']
+  EndTime timestamp [note: '預約結束時間；BOOKING 必填且 > StartTime']
+  Headcount integer [note: '使用人數；有值時須 > 0，僅 BOOKING']
+  Status varchar(15) [not null, default: 'MGR_REVIEW', note: 'MGR_REVIEW/GA_PROCESS/APPROVED(BOOKING)/ISSUED(REQUISITION)/REJECTED/CANCELLED']
+  Remark varchar(500) [note: '申請備註']
+  update_dt timestamp [note: '更新時間（最後一次狀態異動）']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間（即送出時間）']
+  insert_user varchar(20) [note: '新增人員（申請人）']
+
+  indexes {
+    (Id, ResourceType, UsageMode) [unique, note: '供 RES_ttResourceRequestItem 複合 FK']
+    (Applicant_User_No, insert_dt)
+    (Reviewer_User_No, Status)
+    (Status, UsageMode)
+  }
+
+  Note: '資源借用申請表；預約（單一資源，記於本表）與領用（多品項，見 RES_ttResourceRequestItem）共用；申請人部門主管審核→總務辦理（不走電子簽核）；BOOKING 審核中＋已核准時段以 EXCLUDE USING gist 防止重疊（DBML 無法表示，見 SQL 檔）'
+}
+
+Table RES_ttResourceRequestItem [headercolor: #f39c12] {
+  Id integer [pk, increment, note: '流水號']
+  Request_id integer [not null, note: '領用單 id；與 ResourceType、UsageMode 組成複合 FK']
+  ResourceType varchar(20) [not null, note: '資源類別；須與所屬領用單相同']
+  UsageMode varchar(15) [not null, default: 'REQUISITION', note: '固定 REQUISITION；供兩組複合 FK']
+  Resource_id integer [not null, note: '品項 id；與 ResourceType、UsageMode 組成複合 FK；同一張單不可重複']
+  ResourceName varchar(100) [not null, note: '申請當下的品名快照']
+  Unit varchar(10) [not null, note: '申請當下的計量單位快照']
+  Quantity integer [not null, note: '申請數量；> 0']
+  IssuedQuantity integer [note: '實發數量；0～Quantity；NULL 表示尚未發放']
+  Ord integer [not null, default: 0, note: '單內顯示排序']
+
+  indexes {
+    (Request_id, Resource_id) [unique]
+    Resource_id
+  }
+
+  Note: '資源領用明細表；一張領用單多個品項，送出後品項與數量不可修改；總務完成發放時填 IssuedQuantity'
+}
+
+Table RES_ttResourceRequestReview [headercolor: #f39c12] {
+  Id bigint [pk, increment, note: '流水號']
+  Request_id integer [not null, note: '申請 id']
+  Stage varchar(10) [not null, note: 'APPLICANT/MANAGER/GA']
+  Action varchar(10) [not null, note: 'SUBMIT/APPROVE/REJECT/COMPLETE/CANCEL']
+  FromStatus varchar(15) [note: '動作前狀態；SUBMIT 為 NULL']
+  ToStatus varchar(15) [not null, note: '動作後狀態']
+  Actor_User_No varchar(20) [not null, note: '實際執行人帳號']
+  OnBehalfOf_User_No varchar(20) [note: '代理審核時的原應審核人帳號']
+  Comment varchar(500) [note: '審核／辦理意見；REJECT 必填']
+  Action_dt timestamp [not null, default: `now()`, note: '執行時間']
+
+  indexes {
+    (Request_id, Action_dt)
+    (Actor_User_No, Action_dt)
+  }
+
+  Note: '資源借用審核紀錄表；每次狀態異動一筆，append-only；Action/Stage/FromStatus/ToStatus 組合以 CHECK 限制'
+}
+
+// ---------------------------------------------------------------------------
 // 自訂首頁資料表
 // ---------------------------------------------------------------------------
 
 Table SYS_tbCustomHomepageLayout [headercolor: #27ae60] {
   User_No varchar(20) [pk, note: '使用者帳號或 SYSTEM（系統預設版型）']
-  LayoutCode varchar(20) [pk, note: '版型代碼；使用者內唯一，系統內建版型如 343、237、84、48，對應寬度配比']
-  LayoutName varchar(100) [not null, note: '版型名稱；如「三欄（小-中-小）」、「二欄（大-小）」等']
-  LayoutStructure jsonb [not null, note: '版型結構定義；包含 columnCount、columnWidths、columnLabels、description']
+  LayoutCode varchar(20) [pk, note: '版型代碼；使用者內唯一，表示頂部滿版區下方的欄位分割，系統內建版型如 363、237、84、48']
+  LayoutName varchar(100) [not null, note: '版型名稱；如「三欄（小-大-小）」、「二欄（大-小）」等']
+  LayoutStructure jsonb [not null, note: '版型結構定義；包含 columnCount、columnWidths、columnLabels、description（皆不含固定寬 12 的頂部滿版區）']
   Enabled boolean [not null, default: true, note: '是否啟用；若停用，不影響已選用該版型的使用者配置']
   Ord integer [not null, default: 0, note: '排序序號；決定版型在管理介面選單中的顯示順序']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
@@ -214,7 +365,7 @@ Table SYS_tbCustomHomepageLayoutBlock [headercolor: #27ae60] {
   User_No varchar(20) [pk, note: '使用者帳號或 SYSTEM (PK)']
   LayoutCode varchar(20) [pk, note: '版型代碼 (PK)']
   BlockCode varchar(50) [pk, note: '版塊代碼 (PK, FK)；系統中每個版塊在該版型內只分配一次']
-  ColumnIndex integer [not null, note: '欄位索引 (0-based)；表示版塊在版型中的欄位位置']
+  ColumnIndex integer [not null, note: '欄位編號；0 = 頂部滿版區（寬 12），1～columnCount = 下方欄位（三欄版型為 1、2、3；二欄版型為 1、2）；CHECK ColumnIndex >= 0']
   Ord integer [not null, default: 0, note: '排序序號；版塊在該欄位中的排序順序']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
   update_dt timestamp [note: '更新時間']
@@ -561,7 +712,7 @@ Table WF_ttProcess [headercolor: #16a085] {
   Subject varchar(200) [not null, note: '簽核主旨']
   Content text [note: '簽核內容／申請正文；保存主旨以外的詳細說明']
   InitiatorUser_No varchar(20) [not null, note: '發起人帳號 (FK: SYS_tbUser.User_No)']
-  CurrentNodeCode varchar(20) [note: '目前停留的執行期關卡代碼；草稿為 NULL (與 Id 組成 FK: WF_ttProcessNode.(Id, NodeCode))']
+  CurrentNodeCode varchar(20) [note: '目前停留的執行期關卡代碼；草稿為 NULL；分流期間指向合流 Gateway，各分支進度以 WF_ttProcessNode.NodeStatus 表示 (與 Id 組成 FK: WF_ttProcessNode.(Id, NodeCode))']
   ProcessStatus varchar(20) [not null, default: 'DRAFT', note: '流程總狀態：DRAFT/IN_PROGRESS/APPROVED/WITHDRAWN；狀態轉換由應用層維護']
   StartTime timestamp [note: 'DRAFT 時為 NULL；進入 IN_PROGRESS 時由應用層寫入']
   EndTime timestamp [note: '進入 APPROVED 或 WITHDRAWN 時由應用層寫入']
@@ -607,7 +758,7 @@ Table WF_ttProcessNode [headercolor: #16a085] {
   IsDigitalSignature boolean [not null, default: false, note: '是否數位簽章（複製自樣板或加簽/會辦指定）；true 時 APPROVE/REJECT 須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/POST_ADD/COORDINATE 可為 true']
   ConditionJson jsonb [note: '條件分歧規則，複製自樣板；僅 Condition 必填，其他為 NULL；引擎依表單值判斷走向，未選取分支設為 SKIPPED']
   IsDynamicNode boolean [not null, default: false, note: '是否為執行期臨時動態插入的節點']
-  NodeStatus varchar(20) [not null, default: 'PENDING', note: '節點簽核狀態：PENDING/APPROVED/REJECTED/SKIPPED/WITHDRAWN']
+  NodeStatus varchar(20) [not null, default: 'WAITING', note: '節點簽核狀態：WAITING(尚未抵達)/PENDING(待處理)/APPROVED/SKIPPED/WITHDRAWN；整批複製時預設 WAITING，流程抵達時改為 PENDING；退件時退回目標下游節點改回 WAITING；撤回時 PENDING/WAITING 改為 WITHDRAWN；分流時各分支進度以本欄表示，可同時有多筆 PENDING']
   GeneratedTime timestamp [not null, default: `now()`, note: '生成時間']
   CompleteTime timestamp [note: '完成時間（進入終態的時間）']
   update_dt timestamp [note: '更新時間']
@@ -728,6 +879,146 @@ Table WF_tbUserCertBinding [headercolor: #16a085] {
   }
 
   Note: '帳號與憑證綁定表；簽核人以自然人憑證簽署挑戰值並經人事資料比對後建立，實體/行動各自綁定；每次簽署比對簽章憑證的 CertIssuer + CertSerialNo 須與有效綁定相同；部分唯一索引確保一張憑證只綁定一個帳號、同帳號每種 CertType 只有一筆 ACTIVE；只停用不刪除（trigger 拒絕 DELETE 與修改識別欄位）；不保存身分證統一編號'
+}
+
+// ---------------------------------------------------------------------------
+// 知識管理資料表（模組代碼 KM）
+// ---------------------------------------------------------------------------
+
+Table KM_tbCategory [headercolor: #2980b9] {
+  Id integer [pk, increment, note: '流水號']
+  Code varchar(30) [unique, note: '分類代碼；有值時全表唯一']
+  Name varchar(50) [not null, note: '分類名稱；同一父分類下不可重複']
+  ParentId integer [not null, default: 0, note: '父分類id；0=頂層，邏輯參照 Id，未建立實體 FK']
+  Description varchar(500) [note: '分類說明']
+  Ord integer [not null, default: 0, note: '同層排序']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用代替刪除']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (ParentId, Name) [unique]
+    (ParentId, Ord)
+  }
+
+  Note: '知識分類表（樹狀、多層級）；ParentId 自我參考，0=頂層；CHECK (ParentId <> Id)，多層循環由應用層驗證；不實體刪除，以 Enabled 停用'
+}
+
+Table KM_tbKnowledge [headercolor: #2980b9] {
+  DocType varchar(4) [pk, not null, default: 'KM', note: '知識類型碼，固定為 KM']
+  OrgCode varchar(10) [pk, not null, default: '', note: '歸屬組織／部門代碼；不分部門時為空字串']
+  PeriodKey varchar(8) [pk, not null, note: '日期序列碼 YYYYMMDD']
+  Seq integer [pk, not null, note: '動態流水號']
+  KnowledgeId varchar(40) [unique, not null, note: '由前四欄計算產生，如 KM-RD-20261125-0001']
+  PublishedVersionNo integer [note: '目前上架版本號；NULL=尚未發行；與 KnowledgeId 組成 DEFERRABLE FK']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用即下架']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+  update_dt timestamp [note: '最後更新時間']
+  update_user varchar(20) [note: '最後更新人員']
+
+  indexes {
+    Enabled
+  }
+
+  Note: '知識主檔；編號沿用 SYS_ttIssuedSerialNumber（DocType=KM），只保存身分資料，內容皆在版本表版控之下'
+}
+
+Table KM_ttKnowledgeVersion [headercolor: #2980b9] {
+  KnowledgeId varchar(40) [pk, not null, note: '所屬知識代碼']
+  VersionNo integer [pk, not null, note: '版本號，由 1 起算']
+  Category_id integer [not null, note: '所屬分類']
+  TmrtProjectCode varchar(30) [note: '中捷公司專案編碼，如 TMRT-HRD-GEN-0-2045；使用者自行管理，屬版控內容，變更須經電子簽核；不得重複使用（同一編碼只屬於一則知識），存大寫去空白']
+  Subject varchar(200) [not null, note: '主題']
+  Summary varchar(1000) [note: '主題描述／摘要']
+  VersionNote varchar(500) [note: '改版說明']
+  EndDate date [note: '結束日期（含當日）；NULL=不限期；屬版控內容，變更須經電子簽核']
+  DocumentId varchar(40) [note: '主要文件編號（DOC_tbDocument.DocumentId）；附檔文件只有一個版本；送審後必填']
+  VersionStatus varchar(15) [not null, default: 'DRAFT', note: 'DRAFT/REVIEWING/PUBLISHED/ARCHIVED/CANCELLED']
+  Process_Id varchar(40) [note: '最後一次送審的電子簽核流程；REVIEWING/PUBLISHED/ARCHIVED 必填']
+  Submitted_dt timestamp [note: '最後一次送審時間']
+  Submitted_user varchar(20) [note: '最後一次送審人員']
+  Published_dt timestamp [note: '發行上架時間（簽核通過時寫入）']
+  Archived_dt timestamp [note: '被新版取代時間']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員（版本作者）']
+  update_dt timestamp [note: '最後修改時間']
+  update_user varchar(20) [note: '最後修改人員']
+
+  indexes {
+    KnowledgeId [note: 'SQL 為兩個部分唯一索引：WHERE VersionStatus IN (DRAFT, REVIEWING)（最多一個進行中版本）、WHERE VersionStatus = PUBLISHED（最多一個上架版本）']
+    Process_Id [unique, note: '部分唯一：WHERE Process_Id IS NOT NULL']
+    Category_id [note: '部分索引：WHERE VersionStatus = PUBLISHED']
+    (insert_user, VersionStatus)
+    DocumentId
+    (TmrtProjectCode, KnowledgeId) [note: 'SQL 為 EXCLUDE USING gist (TmrtProjectCode WITH =, KnowledgeId WITH <>)：同一編碼只能屬於一則知識，用過不釋出']
+  }
+
+  Note: '知識版本表；主題、描述、分類、專案編碼、標籤、權限皆隨版本控管；不存內文，知識內容以附檔提供（DocumentId 記錄主要文件，DOC_ttDocumentAttachment 關聯附檔；附檔文件只有一個版本）；trigger 鎖定非草稿內容、限制狀態轉換，發行須 WF_ttProcess 為 APPROVED'
+}
+
+Table KM_ttKnowledgeVersionTag [headercolor: #2980b9] {
+  KnowledgeId varchar(40) [pk, not null, note: '所屬知識代碼']
+  VersionNo integer [pk, not null, note: '所屬版本號']
+  TagName varchar(50) [pk, not null, note: '標籤名稱；同一版本內不可重複且不可為空白']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+
+  indexes {
+    TagName
+  }
+
+  Note: '知識版本標籤表；所屬版本非 DRAFT 時 trigger 拒絕異動'
+}
+
+Table KM_ttKnowledgeLog [headercolor: #2980b9] {
+  Id bigint [pk, increment, note: '流水號']
+  KnowledgeId varchar(40) [note: '知識代碼；邏輯關聯，未建立實體 FK']
+  VersionNo integer [note: '知識版本；未涉及時為 NULL']
+  DocumentId varchar(40) [note: '附檔文件編號；VIEW/DOWNLOAD/ATTACH/DETACH 成功時必填；邏輯關聯']
+  Action varchar(20) [not null, note: 'CREATE/UPDATE/DELETE/ATTACH/DETACH/SUBMIT/WITHDRAW/CANCEL/PUBLISH/ENABLE/DISABLE/VIEW/DOWNLOAD']
+  Result varchar(10) [not null, note: 'SUCCESS/DENIED/ERROR']
+  ActorType varchar(10) [not null, note: 'USER/SYSTEM']
+  ActorUser_No varchar(20) [note: '實際操作者帳號；USER 必填']
+  EffectiveUser_No varchar(20) [note: '操作時使用的帳號；USER 必填']
+  ImpersonationId bigint [note: '管理員切換帳號紀錄；邏輯關聯']
+  EventTime timestamptz [not null, default: `clock_timestamp()`, note: '伺服器記錄時間']
+  RequestId varchar(100) [note: '請求追蹤識別碼']
+  ClientIp inet [note: '請求來源 IP']
+  UserAgent text [note: '請求 User-Agent']
+  Detail jsonb [note: '經過濾的操作摘要，JSON 物件']
+
+  indexes {
+    (KnowledgeId, EventTime)
+    (DocumentId, EventTime)
+    (ActorUser_No, EventTime)
+    RequestId
+  }
+
+  Note: '知識管理操作紀錄表；append-only（trigger 拒絕 UPDATE/DELETE）；知識管理操作（含附檔瀏覽、下載）不另寫入 DOC_ttDocumentLog'
+}
+
+Table KM_ttKnowledgeVersionPermission [headercolor: #2980b9] {
+  Id integer [pk, increment, note: '流水號']
+  KnowledgeId varchar(40) [not null, note: '所屬知識代碼']
+  VersionNo integer [not null, note: '所屬版本號']
+  TargetType varchar(10) [not null, note: 'ALL（所有登入使用者）/USER/GROUP/ORG']
+  User_No varchar(20) [note: 'TargetType=USER 時的使用者帳號']
+  UserGroup_id integer [note: 'TargetType=GROUP 時的群組 id']
+  Org_id integer [note: 'TargetType=ORG 時的組織 id，含下層組織']
+  PermissionLevel varchar(10) [not null, note: 'READ/DOWNLOAD/EDIT，高階隱含低階；ALL 僅能 READ；僅 DOWNLOAD/EDIT 可下載原始檔；線上瀏覽不論層級一律僅支援圖檔與 PDF（PDF 逐頁轉圖），前端 Canvas 渲染加閱讀者浮水印']
+  insert_dt timestamp [not null, default: `now()`, note: '建立時間']
+  insert_user varchar(20) [note: '建立人員']
+  update_dt timestamp [note: '最後更新時間']
+  update_user varchar(20) [note: '最後更新人員']
+
+  indexes {
+    (KnowledgeId, VersionNo)
+  }
+
+  Note: '知識版本權限設定表；只有 PUBLISHED 版本的規則生效，規則採 OR，無符合規則時預設拒絕；所屬版本非 DRAFT 時 trigger 拒絕異動'
 }
 
 // ---------------------------------------------------------------------------
@@ -866,6 +1157,20 @@ Ref: SYS_tbUser.UserGroup_id > SYS_tbGroup.Id // 使用者權限群組
 Ref: SYS_tbUser.Manager_User_No > SYS_tbUser.User_No // 使用者自我參考（直屬主管）
 Ref: SYS_tbDelegate.Delegator_User_No > SYS_tbUser.User_No // 被代理人（委任人）
 Ref: SYS_tbDelegate.Delegate_User_No > SYS_tbUser.User_No // 代理人
+Ref: CAL_tbCalendar.User_No > SYS_tbUser.User_No // 個人行事曆擁有者
+Ref: CAL_tbCalendar.Org_id > SYS_tbOrg.Id // 組織行事曆所屬組織
+Ref: CAL_tbCalendar.UserGroup_id > SYS_tbGroup.Id // 群組行事曆所屬群組
+Ref: CAL_tbCalendar.Resource_id > RES_tbResource.Id // 資源行事曆（每項預約類資源最多一本，由部分唯一索引保證）
+Ref: RES_tbResourceUnavailable.Resource_id > RES_tbResource.Id // 資源暫停借用時段
+Ref: RES_ttResourceRequest.(Resource_id, ResourceType, UsageMode) > RES_tbResource.(Id, ResourceType, UsageMode) // 預約的資源（須為本單類別、BOOKING 類）
+Ref: RES_ttResourceRequestItem.(Request_id, ResourceType, UsageMode) > RES_ttResourceRequest.(Id, ResourceType, UsageMode) // 明細所屬領用單（類別須相同）
+Ref: RES_ttResourceRequestItem.(Resource_id, ResourceType, UsageMode) > RES_tbResource.(Id, ResourceType, UsageMode) // 領用品項（須為本單類別、REQUISITION 類）
+Ref: RES_ttResourceRequest.Applicant_User_No > SYS_tbUser.User_No // 申請人
+Ref: RES_ttResourceRequest.Applicant_Org_id > SYS_tbOrg.Id // 申請當下申請人所屬組織
+Ref: RES_ttResourceRequest.Reviewer_User_No > SYS_tbUser.User_No // 指派的審核主管
+Ref: RES_ttResourceRequestReview.Request_id > RES_ttResourceRequest.Id // 審核紀錄所屬申請
+Ref: RES_ttResourceRequestReview.Actor_User_No > SYS_tbUser.User_No // 實際執行人
+Ref: RES_ttResourceRequestReview.OnBehalfOf_User_No > SYS_tbUser.User_No // 代理審核時的原應審核人
 Ref: DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 文件編號沿用統一發號結果
 Ref: DOC_ttDocumentTag.DocumentId > DOC_tbDocument.DocumentId // 文件關鍵字標籤所屬文件
 Ref: DOC_ttDocumentVersion.DocumentId > DOC_tbDocument.DocumentId // 檔案版本所屬文件
@@ -917,6 +1222,18 @@ Ref: WF_ttProcessSign.(Id, NodeCode) > WF_ttProcessNode.(Id, NodeCode) // 簽核
 Ref: WF_ttProcessSign.(Id, NodeCode, ApproveUser_No) > WF_ttProcessNodeAssignee.(Id, NodeCode, ApproveUser_No) // 人工執行動作的人須為該關卡的指派簽核人之一；系統撤回/跳過/逾時事件的 ApproveUser_No 可為 NULL
 Ref: WF_tbUserCertBinding.User_No > SYS_tbUser.User_No // 綁定的簽核帳號
 Ref: WF_tbUserCertBinding.EndUser_No > SYS_tbUser.User_No // 執行結束綁定的人員；系統自動處理時為 NULL
+Ref: KM_tbCategory.ParentId > KM_tbCategory.Id // 知識分類自我參考（0=頂層，未建立實體 FK）
+Ref: KM_tbKnowledge.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 知識編號沿用統一發號結果
+Ref: KM_ttKnowledgeVersion.KnowledgeId > KM_tbKnowledge.KnowledgeId // 版本所屬知識
+Ref: KM_tbKnowledge.(KnowledgeId, PublishedVersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 主檔目前上架版本（DEFERRABLE）
+Ref: KM_ttKnowledgeVersion.Category_id > KM_tbCategory.Id // 版本所屬分類
+Ref: KM_ttKnowledgeVersion.Process_Id - WF_ttProcess.Id // 送審的電子簽核流程（一個流程只綁定一個版本）
+Ref: KM_ttKnowledgeVersion.DocumentId > DOC_tbDocument.DocumentId // 主要文件（附檔文件只有一個版本）
+Ref: KM_ttKnowledgeVersionTag.(KnowledgeId, VersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 標籤隨版本控管
+Ref: KM_ttKnowledgeVersionPermission.(KnowledgeId, VersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 權限設定隨版本控管
+Ref: KM_ttKnowledgeVersionPermission.User_No > SYS_tbUser.User_No // 指定授權使用者
+Ref: KM_ttKnowledgeVersionPermission.UserGroup_id > SYS_tbGroup.Id // 指定授權群組
+Ref: KM_ttKnowledgeVersionPermission.Org_id > SYS_tbOrg.Id // 指定授權組織
 
 // ---------------------------------------------------------------------------
 // 分組（僅影響 dbdiagram.io 畫布上的視覺分區）
@@ -952,6 +1269,18 @@ TableGroup 代理人資料表 {
   SYS_tbDelegate
 }
 
+TableGroup 行事曆資料表 {
+  CAL_tbCalendar
+}
+
+TableGroup 資源管理資料表 {
+  RES_tbResource
+  RES_tbResourceUnavailable
+  RES_ttResourceRequest
+  RES_ttResourceRequestItem
+  RES_ttResourceRequestReview
+}
+
 TableGroup 自訂首頁資料表 {
   SYS_tbCustomHomepageLayout
   SYS_tbCustomHomepageLayoutBlock
@@ -975,6 +1304,15 @@ TableGroup 電子簽核資料表 {
   WF_ttProcessNodeAssignee
   WF_ttProcessSign
   WF_tbUserCertBinding
+}
+
+TableGroup 知識管理資料表 {
+  KM_tbCategory
+  KM_tbKnowledge
+  KM_ttKnowledgeVersion
+  KM_ttKnowledgeVersionTag
+  KM_ttKnowledgeVersionPermission
+  KM_ttKnowledgeLog
 }
 
 TableGroup 排程資料表 {
