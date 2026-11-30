@@ -1333,7 +1333,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 - `KM_tbCategory`：知識分類（樹狀、多層級）
 - `KM_tbKnowledge`：知識主檔，編號沿用 `SYS_ttIssuedSerialNumber`（`DocType='KM'`）
-- `KM_ttKnowledgeVersion`：知識版本，保存主題、主題描述、分類、中捷公司專案編碼等資料；知識內容以附檔提供（依書表／文件架構）
+- `KM_ttKnowledgeVersion`：知識版本，保存主題、主題描述、分類、中捷公司專案編碼、上架期間（開始／結束日期）等資料；知識內容以附檔提供（依書表／文件架構）
 - `KM_ttKnowledgeVersionTag`：版本標籤
 - `KM_ttKnowledgeVersionPermission`：版本權限設定
 - `KM_ttKnowledgeLog`：知識管理操作紀錄（含附檔瀏覽、下載），不另寫入 `DOC_ttDocumentLog`
@@ -1448,6 +1448,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Subject | varchar | 200 | NO | - | 主題 |
 | Summary | varchar | 1000 | YES | - | 主題描述／摘要，供列表與搜尋結果顯示 |
 | VersionNote | varchar | 500 | YES | - | 改版說明，供簽核人與讀者了解本版差異 |
+| StartDate | date | - | YES | - | 開始日期（含當日起上架，前一日以前前台不顯示）；`NULL` 表示簽核通過即上架。屬版控內容，變更須開新版本並經電子簽核；可早於送審日（視同立即上架）；與 `EndDate` 皆有值時 `EndDate >= StartDate`（`CHECK`） |
 | EndDate | date | - | YES | - | 結束日期（含當日仍有效，隔日起前台不顯示）；`NULL` 表示不限期。屬版控內容，變更須開新版本並經電子簽核；送審時應用層須確認不早於當日 |
 | DocumentId | varchar | 40 | YES | - | 主要文件編號 (FK: `DOC_tbDocument.DocumentId`，如 `DOC-20261125-0001`)；附檔文件只有一個版本，不另存文件版本號；`REVIEWING`／`PUBLISHED`／`ARCHIVED` 必填 |
 | VersionStatus | varchar | 15 | NO | 'DRAFT' | 版本狀態：`DRAFT`／`REVIEWING`／`PUBLISHED`／`ARCHIVED`／`CANCELLED` |
@@ -1461,14 +1462,16 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | update_dt | timestamp | - | YES | - | 最後修改時間 |
 | update_user | varchar | 20 | YES | - | 最後修改人員 |
 
-> **約束**：PK 為 `(KnowledgeId, VersionNo)`，`VersionNo > 0`。`CHECK` 確保各狀態的必填欄位一致（如 `REVIEWING` 必有 `Process_Id`、`PUBLISHED` 必有 `Published_dt`）。部分唯一索引確保：同一知識同時最多一個「進行中」版本（`DRAFT` 或 `REVIEWING`），避免平行改版互相覆蓋；同一知識同時最多一個 `PUBLISHED` 版本；一個簽核流程只綁定一個版本（`Process_Id` 唯一）。
+> **約束**：PK 為 `(KnowledgeId, VersionNo)`，`VersionNo > 0`，`CHECK (StartDate IS NULL OR EndDate IS NULL OR EndDate >= StartDate)`。`CHECK` 確保各狀態的必填欄位一致（如 `REVIEWING` 必有 `Process_Id`、`PUBLISHED` 必有 `Published_dt`）。部分唯一索引確保：同一知識同時最多一個「進行中」版本（`DRAFT` 或 `REVIEWING`），避免平行改版互相覆蓋；同一知識同時最多一個 `PUBLISHED` 版本；一個簽核流程只綁定一個版本（`Process_Id` 唯一）。
 >
 > **Trigger 鎖定**（`km_guard_knowledgeversion`）：
 > - 新增的版本只能是未送審的 `DRAFT`（`Process_Id` 為 `NULL`），無法繞過簽核直接寫入已發行版本。
 > - 不可修改 `KnowledgeId`／`VersionNo`。
-> - 非 `DRAFT` 版本不可修改內容欄位（`Category_id`、`TmrtProjectCode`、`Subject`、`Summary`、`VersionNote`、`EndDate`、`DocumentId`）。
+> - 非 `DRAFT` 版本不可修改內容欄位（`Category_id`、`TmrtProjectCode`、`Subject`、`Summary`、`VersionNote`、`StartDate`、`EndDate`、`DocumentId`）。
 >
-> **結束日期**：`EndDate` 過後，該版本仍維持 `PUBLISHED`，不由排程改寫狀態；前台查詢時以 `EndDate IS NULL OR EndDate >= CURRENT_DATE` 篩選。要延長或取消結束日期，須開新版本修改並經電子簽核。
+> **上架期間（開始／結束日期）**：`StartDate`～`EndDate` 為閉區間（兩端含當日），`NULL` 表示該端不限。版本簽核通過即轉為 `PUBLISHED`，不因開始日期未到而延後發行，也不由排程改寫狀態：`StartDate` 未到或 `EndDate` 已過時，版本仍維持 `PUBLISHED`，僅前台不顯示。前台查詢時以 `(StartDate IS NULL OR StartDate <= CURRENT_DATE) AND (EndDate IS NULL OR EndDate >= CURRENT_DATE)` 篩選。要變更開始或結束日期，須開新版本修改並經電子簽核。
+>
+> **改版發行與舊版失效（已確認）**：新版本簽核通過即發行，原上架版本同時轉為 `ARCHIVED` 而失效（每則知識同時最多一個 `PUBLISHED`），**不會**等到新版本的 `StartDate` 才失效；新版本在前台何時顯示，完全依其 `StartDate`／`EndDate` 設定決定。因此新版本設定了未來的 `StartDate` 時，從簽核通過到開始日期之前，該知識在前台不顯示，此為預期行為。應用層於編輯或送審時，對「已有上架版本且 `StartDate` 晚於當日」的改版提示此情形，讓作者確認。
 > - 狀態只能依上方「允許的狀態轉換」變更；`REVIEWING` 之後不可更換 `Process_Id`。
 > - 進入 `REVIEWING` 時，`Process_Id` 指向的 `WF_ttProcess` 須綁定本版本；進入 `PUBLISHED` 時，該流程須為 `APPROVED`；由 `REVIEWING` 退回 `DRAFT` 時，該流程須為 `WITHDRAWN`（簽核進行中不可解鎖內容）。
 > - 只有從未送審（`Process_Id` 為 `NULL`）的 `DRAFT` 可以刪除；刪除前須先刪除其標籤與權限列。
@@ -2269,6 +2272,7 @@ erDiagram
         varchar TmrtProjectCode
         varchar Summary
         varchar VersionNote
+        date StartDate
         date EndDate
         varchar DocumentId FK
         varchar VersionStatus

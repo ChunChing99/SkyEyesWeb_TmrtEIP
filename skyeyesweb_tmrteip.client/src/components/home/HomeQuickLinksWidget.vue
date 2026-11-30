@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { HomeDemoService, type QuickLink } from '@/pages/Home/homeDemoService';
 import { onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 const emit = defineEmits<{ (e: 'demo', label: string): void }>();
+const router = useRouter();
 
 const links = ref<QuickLink[]>([]);
+
+function open(link: QuickLink) {
+    if (link.to) router.push(link.to);
+    else emit('demo', link.label);
+}
 
 onMounted(async () => {
     links.value = await HomeDemoService.getQuickLinks();
@@ -20,7 +27,7 @@ onMounted(async () => {
                 :key="link.label"
                 type="button"
                 class="flex flex-col items-center gap-2 p-3 rounded-border cursor-pointer text-color hover:bg-emphasis transition-colors"
-                @click="emit('demo', link.label)"
+                @click="open(link)"
             >
                 <span class="flex items-center justify-center w-12 h-12 rounded-full" :class="link.iconBgClass">
                     <i class="text-xl!" :class="[link.icon, link.iconClass]"></i>

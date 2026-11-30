@@ -61,6 +61,19 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 知識管理後台（DEMO，同上暫以靜態路由註冊）；?id={KnowledgeId} 可直接開啟該知識的詳細抽屜。
+  {
+    path: '/KM/KnowledgeAdmin',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'KM_KnowledgeAdmin',
+        component: () => import('@/pages/KM/KnowledgeAdmin/KnowledgeAdmin.vue'),
+        meta: { title: '知識管理' },
+      },
+    ],
+  },
   // Sakai 前端範本/模版（僅供參考、開發時瀏覽用），見 docs/client/README.md
   ...sakaiRoutes,
   // 其他路由配置（依 Menu 動態註冊，見下方 fetchDynamicRoutes）

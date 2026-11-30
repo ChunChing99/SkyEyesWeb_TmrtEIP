@@ -56,6 +56,8 @@ export interface QuickLink {
     icon: string;
     iconBgClass: string;
     iconClass: string;
+    /** 已有 DEMO 頁的功能填路由路徑；未填則點擊只顯示「開發中」提示 */
+    to?: string;
 }
 
 export interface SignTrend {
@@ -156,7 +158,7 @@ export const HomeDemoService = {
             { label: '請假申請', icon: 'pi pi-calendar-minus', iconBgClass: 'bg-blue-100 dark:bg-blue-400/10', iconClass: 'text-blue-500' },
             { label: '加班申請', icon: 'pi pi-clock', iconBgClass: 'bg-orange-100 dark:bg-orange-400/10', iconClass: 'text-orange-500' },
             { label: '採購申請', icon: 'pi pi-shopping-cart', iconBgClass: 'bg-green-100 dark:bg-green-400/10', iconClass: 'text-green-500' },
-            { label: '文件查詢', icon: 'pi pi-folder-open', iconBgClass: 'bg-cyan-100 dark:bg-cyan-400/10', iconClass: 'text-cyan-500' },
+            { label: '知識管理', icon: 'pi pi-book', iconBgClass: 'bg-cyan-100 dark:bg-cyan-400/10', iconClass: 'text-cyan-500', to: '/KM/KnowledgeAdmin' },
             { label: '代理人設定', icon: 'pi pi-user-edit', iconBgClass: 'bg-purple-100 dark:bg-purple-400/10', iconClass: 'text-purple-500' },
             { label: '通訊錄', icon: 'pi pi-address-book', iconBgClass: 'bg-pink-100 dark:bg-pink-400/10', iconClass: 'text-pink-500' }
         ]);

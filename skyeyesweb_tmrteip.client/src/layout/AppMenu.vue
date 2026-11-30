@@ -34,6 +34,14 @@ const model = ref<MenuItem[]>([
         ]
     },
     {
+        label: '知識管理',
+        items: [
+            // 知識管理後台：知識清單／分類維護／操作紀錄（DEMO）；前台知識查詢尚未建置
+            { label: '知識管理', icon: 'pi pi-fw pi-book', to: '/KM/KnowledgeAdmin' },
+            demoItem('知識查詢', 'pi-search')
+        ]
+    },
+    {
         label: '文件管理',
         items: [demoItem('表單／文件', 'pi-file'), demoItem('文件版本', 'pi-copy')]
     },

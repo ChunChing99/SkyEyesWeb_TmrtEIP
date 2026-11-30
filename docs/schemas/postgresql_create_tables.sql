@@ -2572,6 +2572,7 @@ CREATE TABLE KM_ttKnowledgeVersion (
     Subject         varchar(200)  NOT NULL,
     Summary         varchar(1000),
     VersionNote     varchar(500),
+    StartDate       date,
     EndDate         date,
     DocumentId      varchar(40)   REFERENCES DOC_tbDocument (DocumentId),
     VersionStatus   varchar(15)   NOT NULL DEFAULT 'DRAFT',
@@ -2587,6 +2588,12 @@ CREATE TABLE KM_ttKnowledgeVersion (
     PRIMARY KEY (KnowledgeId, VersionNo),
     CONSTRAINT ck_km_ttknowledgeversion_versionno CHECK (VersionNo > 0),
     CONSTRAINT ck_km_ttknowledgeversion_subject   CHECK (length(btrim(Subject)) > 0),
+    -- 上架期間 StartDate～EndDate 為閉區間；NULL 表示該端不限。
+    -- 發行後狀態不隨日期改變，前台以
+    --   (StartDate IS NULL OR StartDate <= CURRENT_DATE) AND (EndDate IS NULL OR EndDate >= CURRENT_DATE)
+    -- 篩選；開始日期未到或結束日期已過的 PUBLISHED 版本前台不顯示。
+    CONSTRAINT ck_km_ttknowledgeversion_date_range
+        CHECK (StartDate IS NULL OR EndDate IS NULL OR EndDate >= StartDate),
     -- 專案編碼統一存大寫、去除前後空白，避免以大小寫或空白差異繞過唯一性
     CONSTRAINT ck_km_ttknowledgeversion_projectcode
         CHECK (TmrtProjectCode IS NULL
@@ -2624,7 +2631,8 @@ COMMENT ON COLUMN KM_ttKnowledgeVersion.TmrtProjectCode IS '中捷公司專案�
 COMMENT ON COLUMN KM_ttKnowledgeVersion.Subject         IS '主題';
 COMMENT ON COLUMN KM_ttKnowledgeVersion.Summary         IS '主題描述／摘要';
 COMMENT ON COLUMN KM_ttKnowledgeVersion.VersionNote     IS '改版說明';
-COMMENT ON COLUMN KM_ttKnowledgeVersion.EndDate         IS '結束日期（含當日仍有效）；NULL 表示不限期；屬版控內容，變更須開新版本並經電子簽核';
+COMMENT ON COLUMN KM_ttKnowledgeVersion.StartDate       IS '開始日期（含當日起上架）；NULL 表示簽核通過即上架；屬版控內容，變更須開新版本並經電子簽核';
+COMMENT ON COLUMN KM_ttKnowledgeVersion.EndDate        IS '結束日期（含當日仍有效）；NULL 表示不限期；屬版控內容，變更須開新版本並經電子簽核';
 COMMENT ON COLUMN KM_ttKnowledgeVersion.DocumentId      IS '主要文件編號 (FK: DOC_tbDocument.DocumentId，如 DOC-20261125-0001)；附檔文件只有一個版本，不另存文件版本號；送審後必填';
 COMMENT ON COLUMN KM_ttKnowledgeVersion.VersionStatus   IS 'DRAFT／REVIEWING／PUBLISHED／ARCHIVED／CANCELLED';
 COMMENT ON COLUMN KM_ttKnowledgeVersion.Process_Id      IS '最後一次送審的電子簽核流程 (FK: WF_ttProcess.Id)';
@@ -2695,10 +2703,10 @@ BEGIN
     END IF;
 
     IF OLD.VersionStatus <> 'DRAFT' THEN
-        IF (NEW.Category_id, NEW.TmrtProjectCode, NEW.Subject, NEW.Summary, NEW.VersionNote, NEW.EndDate,
-            NEW.DocumentId)
-           IS DISTINCT FROM (OLD.Category_id, OLD.TmrtProjectCode, OLD.Subject, OLD.Summary, OLD.VersionNote, OLD.EndDate,
-            OLD.DocumentId) THEN
+        IF (NEW.Category_id, NEW.TmrtProjectCode, NEW.Subject, NEW.Summary, NEW.VersionNote, NEW.StartDate,
+            NEW.EndDate, NEW.DocumentId)
+           IS DISTINCT FROM (OLD.Category_id, OLD.TmrtProjectCode, OLD.Subject, OLD.Summary, OLD.VersionNote, OLD.StartDate,
+            OLD.EndDate, OLD.DocumentId) THEN
             RAISE EXCEPTION 'KM_ttKnowledgeVersion 非草稿版本內容不可修改，請建立新版本（%#%）', OLD.KnowledgeId, OLD.VersionNo;
         END IF;
         IF NEW.Process_Id IS DISTINCT FROM OLD.Process_Id

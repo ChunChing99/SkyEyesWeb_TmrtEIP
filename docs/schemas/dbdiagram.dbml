@@ -992,6 +992,7 @@ Table KM_ttKnowledgeVersion [headercolor: #2980b9] {
   Subject varchar(200) [not null, note: '主題']
   Summary varchar(1000) [note: '主題描述／摘要']
   VersionNote varchar(500) [note: '改版說明']
+  StartDate date [note: '開始日期（含當日起上架）；NULL=簽核通過即上架；屬版控內容，變更須經電子簽核；CHECK EndDate >= StartDate']
   EndDate date [note: '結束日期（含當日）；NULL=不限期；屬版控內容，變更須經電子簽核']
   DocumentId varchar(40) [note: '主要文件編號（DOC_tbDocument.DocumentId）；附檔文件只有一個版本；送審後必填']
   VersionStatus varchar(15) [not null, default: 'DRAFT', note: 'DRAFT/REVIEWING/PUBLISHED/ARCHIVED/CANCELLED']
