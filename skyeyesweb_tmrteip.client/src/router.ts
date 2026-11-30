@@ -74,6 +74,19 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 資源申請（DEMO，同上暫以靜態路由註冊）；?tab= 指定頁籤、?type= 指定預約類別、?id={申請單號} 直接開啟申請單。
+  {
+    path: '/RES/ResourceRequest',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'RES_ResourceRequest',
+        component: () => import('@/pages/RES/ResourceRequest/ResourceRequest.vue'),
+        meta: { title: '資源申請' },
+      },
+    ],
+  },
   // Sakai 前端範本/模版（僅供參考、開發時瀏覽用），見 docs/client/README.md
   ...sakaiRoutes,
   // 其他路由配置（依 Menu 動態註冊，見下方 fetchDynamicRoutes）

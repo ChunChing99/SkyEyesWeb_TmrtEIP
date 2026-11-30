@@ -10,6 +10,7 @@
 import HomeAnnouncementWidget from '@/components/home/HomeAnnouncementWidget.vue';
 import HomePendingSignWidget from '@/components/home/HomePendingSignWidget.vue';
 import HomeQuickLinksWidget from '@/components/home/HomeQuickLinksWidget.vue';
+import HomeResourceWidget from '@/components/home/HomeResourceWidget.vue';
 import HomeScheduleWidget from '@/components/home/HomeScheduleWidget.vue';
 import HomeSignTrendWidget from '@/components/home/HomeSignTrendWidget.vue';
 import HomeStatsWidget from '@/components/home/HomeStatsWidget.vue';
@@ -41,7 +42,8 @@ const blockComponents: Record<string, Component> = {
     announcement: HomeAnnouncementWidget,
     'quick-links': HomeQuickLinksWidget,
     schedule: HomeScheduleWidget,
-    'sign-trend': HomeSignTrendWidget
+    'sign-trend': HomeSignTrendWidget,
+    'resource-request': HomeResourceWidget
 };
 
 // 版塊圖示僅供自訂模式顯示用（資料表無此欄位）
@@ -52,7 +54,8 @@ const blockIcons: Record<string, string> = {
     announcement: 'pi pi-megaphone',
     'quick-links': 'pi pi-bolt',
     schedule: 'pi pi-calendar',
-    'sign-trend': 'pi pi-chart-line'
+    'sign-trend': 'pi pi-chart-line',
+    'resource-request': 'pi pi-calendar-plus'
 };
 
 // Tailwind 需看到完整 class 字串才會產生樣式，故以對照表列出

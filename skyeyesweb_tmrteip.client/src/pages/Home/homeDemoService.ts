@@ -159,6 +159,9 @@ export const HomeDemoService = {
             { label: '加班申請', icon: 'pi pi-clock', iconBgClass: 'bg-orange-100 dark:bg-orange-400/10', iconClass: 'text-orange-500' },
             { label: '採購申請', icon: 'pi pi-shopping-cart', iconBgClass: 'bg-green-100 dark:bg-green-400/10', iconClass: 'text-green-500' },
             { label: '知識管理', icon: 'pi pi-book', iconBgClass: 'bg-cyan-100 dark:bg-cyan-400/10', iconClass: 'text-cyan-500', to: '/KM/KnowledgeAdmin' },
+            { label: '資源預約', icon: 'pi pi-calendar-plus', iconBgClass: 'bg-teal-100 dark:bg-teal-400/10', iconClass: 'text-teal-500', to: '/RES/ResourceRequest' },
+            { label: '用品領用', icon: 'pi pi-box', iconBgClass: 'bg-amber-100 dark:bg-amber-400/10', iconClass: 'text-amber-500', to: '/RES/ResourceRequest?tab=supply' },
+            { label: '公務車預約', icon: 'pi pi-car', iconBgClass: 'bg-indigo-100 dark:bg-indigo-400/10', iconClass: 'text-indigo-500', to: '/RES/ResourceRequest?tab=booking&type=VEHICLE' },
             { label: '代理人設定', icon: 'pi pi-user-edit', iconBgClass: 'bg-purple-100 dark:bg-purple-400/10', iconClass: 'text-purple-500' },
             { label: '通訊錄', icon: 'pi pi-address-book', iconBgClass: 'bg-pink-100 dark:bg-pink-400/10', iconClass: 'text-pink-500' }
         ]);

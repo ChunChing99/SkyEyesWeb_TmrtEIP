@@ -42,6 +42,14 @@ const model = ref<MenuItem[]>([
         ]
     },
     {
+        label: '資源管理',
+        items: [
+            // 資源申請：預約／領用／我的申請／待我審核／總務辦理／暫停借用（DEMO，可切換身分）
+            { label: '資源申請', icon: 'pi pi-fw pi-calendar-plus', to: '/RES/ResourceRequest' },
+            { label: '用品領用', icon: 'pi pi-fw pi-box', to: '/RES/ResourceRequest?tab=supply' }
+        ]
+    },
+    {
         label: '文件管理',
         items: [demoItem('表單／文件', 'pi-file'), demoItem('文件版本', 'pi-copy')]
     },

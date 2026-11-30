@@ -74,6 +74,7 @@ const blocks: HomepageBlock[] = [
     { BlockCode: 'quick-links', BlockName: '快速連結', Description: '常用申請與功能捷徑', RequiredPermission: null, DefaultWidth: 4, DefaultHeight: 260, Enabled: true, Ord: 5 },
     { BlockCode: 'schedule', BlockName: '今日行程', Description: '今天的會議與活動', RequiredPermission: null, DefaultWidth: 4, DefaultHeight: 260, Enabled: true, Ord: 6 },
     { BlockCode: 'sign-trend', BlockName: '簽核趨勢', Description: '近 7 日送簽與核准件數', RequiredPermission: 'WF_REPORT', DefaultWidth: 4, DefaultHeight: 320, Enabled: true, Ord: 7 },
+    { BlockCode: 'resource-request', BlockName: '資源申請', Description: '會議室／公務車／設備預約、用品領用入口與我進行中的申請', RequiredPermission: null, DefaultWidth: 4, DefaultHeight: 320, Enabled: true, Ord: 9 },
     // 示範「無權限的版塊不會出現」：DEMO 使用者沒有 SYS_ADMIN
     { BlockCode: 'system-monitor', BlockName: '系統監控', Description: '伺服器狀態（管理者專用）', RequiredPermission: 'SYS_ADMIN', DefaultWidth: 4, DefaultHeight: 260, Enabled: true, Ord: 8 }
 ];
@@ -99,8 +100,9 @@ const systemLayoutBlocks: HomepageLayoutBlock[] = [
     { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'workflow-pending', ColumnIndex: 1, Ord: 1 },
     { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'announcement', ColumnIndex: 1, Ord: 2 },
     { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'quick-links', ColumnIndex: 2, Ord: 1 },
-    { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'schedule', ColumnIndex: 2, Ord: 2 },
-    { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'sign-trend', ColumnIndex: 2, Ord: 3 }
+    { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'resource-request', ColumnIndex: 2, Ord: 2 },
+    { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'schedule', ColumnIndex: 2, Ord: 3 },
+    { User_No: SYSTEM_USER, LayoutCode: '84', BlockCode: 'sign-trend', ColumnIndex: 2, Ord: 4 }
 ];
 
 function clone<T>(value: T): T {
