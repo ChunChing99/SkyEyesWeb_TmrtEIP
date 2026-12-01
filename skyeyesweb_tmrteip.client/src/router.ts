@@ -61,6 +61,55 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 電子簽核執行期（DEMO，同上暫以靜態路由註冊）：待我簽核／我的申請（?id={流程單號} 直接開啟）、簽核歷程、代理人設定（SYS_tbDelegate）。
+  {
+    path: '/WF/MyTodo',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_MyTodo',
+        component: () => import('@/pages/WF/MyTodo/MyTodo.vue'),
+        meta: { title: '待我簽核' },
+      },
+    ],
+  },
+  {
+    path: '/WF/MyApply',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_MyApply',
+        component: () => import('@/pages/WF/MyApply/MyApply.vue'),
+        meta: { title: '我的申請' },
+      },
+    ],
+  },
+  {
+    path: '/WF/SignHistory',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_SignHistory',
+        component: () => import('@/pages/WF/SignHistory/SignHistory.vue'),
+        meta: { title: '簽核歷程' },
+      },
+    ],
+  },
+  {
+    path: '/WF/DelegateSetting',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'WF_DelegateSetting',
+        component: () => import('@/pages/WF/DelegateSetting/DelegateSetting.vue'),
+        meta: { title: '代理人設定' },
+      },
+    ],
+  },
   // 知識管理後台（DEMO，同上暫以靜態路由註冊）；?id={KnowledgeId} 可直接開啟該知識的詳細抽屜。
   {
     path: '/KM/KnowledgeAdmin',

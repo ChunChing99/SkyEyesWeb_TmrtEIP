@@ -3,8 +3,10 @@
 import { HomeDemoService, type PendingSignItem, type SignUrgency } from '@/pages/Home/homeDemoService';
 import { useToast } from 'primevue/usetoast';
 import { onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 const toast = useToast();
+const router = useRouter();
 
 const items = ref<PendingSignItem[]>([]);
 const selected = ref<PendingSignItem | null>(null);
@@ -46,7 +48,7 @@ onMounted(async () => {
     <div class="card">
         <div class="flex items-center justify-between mb-4">
             <div class="font-semibold text-xl">待我簽核 <Badge :value="items.length" severity="warn" class="ml-2" /></div>
-            <Button label="查看全部" icon="pi pi-arrow-right" iconPos="right" text size="small" />
+            <Button label="查看全部" icon="pi pi-arrow-right" iconPos="right" text size="small" @click="router.push('/WF/MyTodo')" />
         </div>
         <DataTable :value="items" dataKey="formNo" :rows="5" paginator scrollable size="small">
             <template #empty>

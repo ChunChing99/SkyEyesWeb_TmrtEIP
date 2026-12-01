@@ -112,6 +112,7 @@ declare module 'vue' {
     Tree: typeof import('primevue/tree')['default']
     TreeSelect: typeof import('primevue/treeselect')['default']
     TreeTable: typeof import('primevue/treetable')['default']
+    WfApplyEditor: typeof import('./src/components/wf/WfApplyEditor.vue')['default']
     WfApproverPickerDialog: typeof import('./src/components/wf/WfApproverPickerDialog.vue')['default']
     WfFieldDefaultValue: typeof import('./src/components/wf/WfFieldDefaultValue.vue')['default']
     WfFieldEditDialog: typeof import('./src/components/wf/WfFieldEditDialog.vue')['default']
@@ -123,6 +124,10 @@ declare module 'vue' {
     WfNodePalette: typeof import('./src/components/wf/WfNodePalette.vue')['default']
     WfNodeProperties: typeof import('./src/components/wf/WfNodeProperties.vue')['default']
     WfOptionSourceEditor: typeof import('./src/components/wf/WfOptionSourceEditor.vue')['default']
+    WfPersonaSwitch: typeof import('./src/components/wf/WfPersonaSwitch.vue')['default']
+    WfProcessDetail: typeof import('./src/components/wf/WfProcessDetail.vue')['default']
+    WfProcessFlowDialog: typeof import('./src/components/wf/WfProcessFlowDialog.vue')['default']
+    WfProcessForm: typeof import('./src/components/wf/WfProcessForm.vue')['default']
   }
   export interface GlobalDirectives {
     StyleClass: typeof import('primevue/styleclass')['default']

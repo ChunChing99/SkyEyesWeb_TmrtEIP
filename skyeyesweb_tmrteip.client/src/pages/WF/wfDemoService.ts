@@ -230,6 +230,18 @@ export interface WfInitiatorPermission {
     Org_id: number | null;
 }
 
+/** 流程圖節點外觀覆寫（執行期顯示簽核進度用，見 WfFlowDiagram 的 nodeOverlay） */
+export interface WfNodeOverlay {
+    boxClass: string;
+    iconClass: string;
+    /** 取代節點第二行文字 */
+    text: string;
+    /** 右上角狀態圖示 */
+    badgeIcon: string;
+    badgeClass: string;
+    badgeTitle: string;
+}
+
 /** 前端組合：一個流程版本與其關卡、欄位 */
 export interface WfVersion extends WfDefineProcess {
     Nodes: WfDefineNode[];
@@ -1090,6 +1102,11 @@ function getStore(): WfDefineDetail[] {
 export const FlowDesignDemoService = {
     getDefines(): Promise<WfDefineDetail[]> {
         return Promise.resolve(getStore());
+    },
+
+    /** 同步取得流程定義清單（供執行期 DEMO wfRuntimeDemoService 查詢發起時採用的版本） */
+    listDefines(): WfDefineDetail[] {
+        return getStore();
     },
 
     getDefine(defineId: string): Promise<WfDefineDetail | null> {

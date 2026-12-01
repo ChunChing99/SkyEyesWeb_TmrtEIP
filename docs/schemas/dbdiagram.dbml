@@ -775,11 +775,11 @@ Table WF_ttProcessNode [headercolor: #16a085] {
   PrevNodeCode varchar(20) [note: '父流程節點；同一流程實例自我參考 FK；起始關卡為 NULL；多個節點可共用以形成平行分支']
   RejectNodeCode varchar(20) [note: '退回流程節點；同一流程實例自我參考 FK；加簽/會辦/轉簽插入的動態節點沿用原節點的 RejectNodeCode；必須為本關卡的上游節點（應用層驗證）；NULL 時預設退回 Start；退件當下目標不是有人簽的關卡（如已轉簽改為 Notify、Gateway、Condition）或解析為零人時改退回 Start；退回 Start 後等待發起人重新送出']
   NodeSeq integer [not null, note: '由 PrevNodeCode 與流程圖計算後回填的拓撲排序快取']
-  NodeType varchar(20) [not null, note: '設計期快照：Start/Approve/Notify/Gateway/Condition/Initiator/End；執行期動態插入：PRE_ADD/POST_ADD/COORDINATE/TRANSFER（轉簽）']
-  ApproveMode varchar(20) [note: '決策／過關規則：Approve/PRE_ADD/POST_ADD/COORDINATE/TRANSFER 使用 Single/AndSign/OrSign；其他節點為 NULL']
+  NodeType varchar(20) [not null, note: '設計期快照：Start/Approve/Notify/Gateway/Condition/Initiator/End；執行期動態插入：PRE_ADD（前加簽）/COORDINATE（會辦，取代原後加簽）/TRANSFER（轉簽）']
+  ApproveMode varchar(20) [note: '決策／過關規則：Approve/PRE_ADD/COORDINATE/TRANSFER 使用 Single/AndSign/OrSign；其他節點為 NULL']
   TimeoutDays integer [not null, default: 7, note: '逾時天數']
   TimeoutAction varchar(20) [default: 'RETURN_TO_INITIATOR', note: '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR(退回 Start)/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件']
-  IsDigitalSignature boolean [not null, default: false, note: '是否數位簽章（複製自樣板或加簽/會辦/轉簽指定）；true 時 APPROVE/REJECT 須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/POST_ADD/COORDINATE/TRANSFER 可為 true']
+  IsDigitalSignature boolean [not null, default: false, note: '是否數位簽章（複製自樣板或加簽/會辦/轉簽指定）；true 時 APPROVE/REJECT/COORDINATE 須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/COORDINATE/TRANSFER 可為 true']
   ConditionJson jsonb [note: '條件分歧規則，複製自樣板；僅 Condition 必填，其他為 NULL；引擎依表單值判斷走向，未選取分支設為 SKIPPED']
   IsDynamicNode boolean [not null, default: false, note: '是否為執行期臨時動態插入的節點']
   NodeStatus varchar(20) [not null, default: 'WAITING', note: '節點簽核狀態：WAITING(尚未抵達)/PENDING(待處理)/APPROVED/SKIPPED/WITHDRAWN；整批複製時預設 WAITING，流程抵達時改為 PENDING；退件時退回目標下游節點改回 WAITING；撤回時 PENDING/WAITING 改為 WITHDRAWN；分流時各分支進度以本欄表示，可同時有多筆 PENDING']
@@ -796,7 +796,7 @@ Table WF_ttProcessNode [headercolor: #16a085] {
     IsDynamicNode
   }
 
-  Note: '執行期關卡節點/狀態表；正式送出時由 WF_tbDefineNode 逐筆複製的快照，不對其建立實體 FK；Gateway 群組及等待端點亦複製至執行期群組快照表；執行期新增分支須同步更新等待端點；動態節點（IsDynamicNode=true）一經寫入即為正式路徑，退件重走時不刪除、不還原結構，僅重設 NodeStatus/CompleteTime，其簽核規則（WF_ttProcessNodeApprover）亦保留；轉簽插入 NodeType=TRANSFER 節點，原關卡改為 Notify（ApproveMode=NULL、IsDigitalSignature=false、APPROVED），退件重走時原關卡只知會原簽核人並直接通過，由轉簽對象簽核；Notify 到達時通知後直接 APPROVED，不寫 PENDING；轉簽節點不得再轉簽；多人關卡（本輪簽核人超過一人）禁用轉簽'
+  Note: '執行期關卡節點/狀態表；正式送出時由 WF_tbDefineNode 逐筆複製的快照，不對其建立實體 FK；Gateway 群組及等待端點亦複製至執行期群組快照表；執行期新增分支須同步更新等待端點；動態節點（IsDynamicNode=true）一經寫入即為正式路徑，退件重走時不刪除、不還原結構，僅重設 NodeStatus/CompleteTime，其簽核規則（WF_ttProcessNodeApprover）亦保留；轉簽插入 NodeType=TRANSFER 節點，原關卡改為 Notify（ApproveMode=NULL、IsDigitalSignature=false、APPROVED），退件重走時原關卡只知會原簽核人並直接通過，由轉簽對象簽核；Notify 到達時通知後直接 APPROVED，不寫 PENDING；僅 Approve 關卡可發動轉簽／前加簽／會辦／並行加簽，轉簽／前加簽／會辦節點的簽核人只能同意或退件；前加簽、會辦對象須解析至少一人，並行加簽對象排除本輪既有席位後須至少一人；多人關卡（本輪簽核人超過一人）禁用轉簽；前加簽 A-B 變更為 (加簽)-A-B：加簽節點插在 A 上游，先插入加簽節點再由 A 記 ADD_SIGN，並依退件規則退回加簽節點，加簽完成後 A 重新簽核；條件分歧分支起點不得前加簽；會辦（取代原後加簽）A-B 變更為 A-(會辦)-B：A 記 COORDINATE（視同同意），會辦節點插在 A 下游；AndSign 多人各自會辦時新會辦節點插為 A 的直接下一關，先前會辦往後推；並行加簽由提出者記 PARALLEL_ADD 事件（不回應待簽）'
 }
 
 Table WF_ttProcessGatewayGroup [headercolor: #16a085] {
@@ -841,7 +841,7 @@ Table WF_ttProcessNodeApprover [headercolor: #16a085] {
   ApproveOrg_id integer [note: 'ORG_RANK/ORG_MGR/ORG_ALL 時必填 (FK: SYS_tbOrg.Id)；僅該部門本身、不含下層']
   ApproveRank_id integer [note: 'ORG_RANK 時必填 (FK: SYS_tcRank.Id)；完全相符']
   ApproveOrgLevel smallint [note: 'INITIATOR_UPPER_MGR 時必填：目標單位層級，對應 SYS_tbOrg.OrgLevel（1=董事長級、2=總經理級、3=副總經理級、4=處級（處／稽核室）、5=課級（課／廠／中心）、6=組級（組／段）、7=股級），CHECK 1~7']
-  Source varchar(20) [not null, note: '規則來源：TEMPLATE/PRE_ADD/POST_ADD/COORDINATE/TRANSFER/PARALLEL_ADD']
+  Source varchar(20) [not null, note: '規則來源：TEMPLATE/PRE_ADD/COORDINATE/TRANSFER/PARALLEL_ADD']
   IsActive boolean [not null, default: true, note: '規則是否有效；失效保留不刪除，關卡到達時只解析有效規則']
   update_dt timestamp [note: '更新時間（規則失效時寫入）']
   update_user varchar(20) [note: '更新人員（規則失效時寫入；系統自動失效時為 NULL）']
@@ -854,7 +854,7 @@ Table WF_ttProcessNodeApprover [headercolor: #16a085] {
     ApproveOrg_id
   }
 
-  Note: '執行期關卡簽核規則表；正式送出時自 WF_tbDefineNodeApprover 複製為 TEMPLATE（快照），前加簽/後加簽/會辦/轉簽/並行加簽時新增規則（前加簽 A+ 複製 A 的有效規則）；關卡每次到達時只讀本表有效規則，解析去重後以同一 RoundId 寫入 WF_ttProcessNodeAssignee，合併後為零人時以系統 SKIP 跳過節點（退件的退回目標為零人時改退回 Start）；依 ApproverType 只填該類型所需欄位；資料列不刪除，只能將 IsActive 改為 false；Start/Initiator/Gateway/Condition/End 不配置規則（trigger 檢查）；退件重走時動態節點保留，其規則亦隨節點保留且維持有效；PARALLEL_ADD 規則持續有效、之後每一輪都需簽核；轉簽時原關卡改為 Notify，其規則列保留作為被知會對象，由轉簽節點的轉簽對象簽核；對象類型與 WF_tbDefineNodeApprover 相同（USER/INITIATOR_MGR/INITIATOR_UPPER_MGR/ORG_RANK/ORG_MGR/ORG_ALL），擴充時兩表同步'
+  Note: '執行期關卡簽核規則表；正式送出時自 WF_tbDefineNodeApprover 複製為 TEMPLATE（快照），前加簽/會辦/轉簽/並行加簽時新增規則（前加簽只為加簽節點寫入規則，原關卡規則不變、加簽完成後依原規則重新簽核）；關卡每次到達時只讀本表有效規則，解析去重後以同一 RoundId 寫入 WF_ttProcessNodeAssignee，合併後為零人時以系統 SKIP 跳過節點（退件的退回目標為零人時改退回 Start）；依 ApproverType 只填該類型所需欄位；資料列不刪除，只能將 IsActive 改為 false；Start/Initiator/Gateway/Condition/End 不配置規則（trigger 檢查）；退件重走時動態節點保留，其規則亦隨節點保留且維持有效；PARALLEL_ADD 規則持續有效、之後每一輪都需簽核；轉簽時原關卡改為 Notify，其規則列保留作為被知會對象，由轉簽節點的轉簽對象簽核；對象類型與 WF_tbDefineNodeApprover 相同（USER/INITIATOR_MGR/INITIATOR_UPPER_MGR/ORG_RANK/ORG_MGR/ORG_ALL），擴充時兩表同步'
 }
 
 Table WF_ttProcessNodeAssignee [headercolor: #16a085] {
@@ -881,19 +881,19 @@ Table WF_ttProcessSign [headercolor: #16a085] {
   SignSeq integer [pk, not null, note: '簽核流水號，同一關卡同一輪下由 1 起算']
   ApproveUser_No varchar(20) [note: '實際執行事件的人員帳號 (FK: SYS_tbUser.User_No)；代理簽核時為代理人；ADMIN 事件為執行後台處置的資訊部門人員；系統待簽/撤回/跳過/逾時事件為 NULL']
   OriginalApproveUser_No varchar(20) [note: '原簽核人帳號（指派席位）；本人簽核時與 ApproveUser_No 相同，代理簽核時為被代理人；PENDING 必填（待簽人員）；針對整個關卡或流程的系統事件為 NULL (與 Id, NodeCode, RoundId 組成 FK: WF_ttProcessNodeAssignee)']
-  PendingSignSeq integer [note: '本事件回應的 PENDING 待簽列 SignSeq（與 Id, NodeCode, RoundId, OriginalApproveUser_No 組成自我參照 FK，限同一輪）；APPROVE/REJECT/TRANSFER 必填，針對單一席位的 WITHDRAW/SKIP/TIMEOUT 應填；SUBMIT 首次送出為 NULL、退件後重送指向發起人該輪 PENDING；PENDING 及關卡/流程層級系統事件為 NULL']
-  ActorType varchar(20) [not null, note: '事件操作者類型：USER(使用者)/SYSTEM(系統服務)/ADMIN(資訊部門以管理權限於後台處置)；ADMIN 時 ApproveUser_No 必填、不得為 PENDING/SUBMIT']
+  PendingSignSeq integer [note: '本事件回應的 PENDING 待簽列 SignSeq（與 Id, NodeCode, RoundId, OriginalApproveUser_No 組成自我參照 FK，限同一輪）；APPROVE/REJECT/TRANSFER/ADD_SIGN/COORDINATE 必填，針對單一席位的 WITHDRAW/SKIP/TIMEOUT 應填；SUBMIT 首次送出為 NULL、退件後重送指向發起人該輪 PENDING；PENDING、PARALLEL_ADD 及關卡/流程層級系統事件為 NULL']
+  ActorType varchar(20) [not null, note: '事件操作者類型：USER(使用者)/SYSTEM(系統服務)/ADMIN(資訊部門以管理權限於後台處置)；ADMIN 時 ApproveUser_No 必填、不得為 PENDING/SUBMIT；ADD_SIGN/COORDINATE/PARALLEL_ADD 只能為 USER']
   ActorNameSnapshot varchar(100) [note: '事件當下操作者顯示名稱快照；系統事件可為 NULL']
-  SignStatus varchar(20) [not null, note: '簽核事件：PENDING(待簽，系統寫入)/SUBMIT(送出，含首次送出及退件後修改再送出)/APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)']
+  SignStatus varchar(20) [not null, note: '簽核事件：PENDING(待簽，系統寫入)/SUBMIT(送出，含首次送出及退件後修改再送出)/APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/ADD_SIGN(前加簽，退回新插入的加簽節點)/COORDINATE(會辦，視同同意並於下游插入會辦節點)/PARALLEL_ADD(並行加簽，不回應待簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)']
   SignComment varchar(500) [note: '簽核意見/評語']
-  Signature bytea [note: '自然人憑證數位簽章；關卡 IsDigitalSignature = true 時 APPROVE/REJECT 由應用層建議必填，允許空值']
+  Signature bytea [note: '自然人憑證數位簽章；關卡 IsDigitalSignature = true 時 APPROVE/REJECT/COORDINATE 由應用層建議必填，允許空值']
   FormSnapshot jsonb [not null, note: '本事件當下不可變的表單資料快照 (JSON 物件)，每次新增事件均須提供；SUBMIT 保存送出當下內容（退件後修改再送出使用修改後內容）']
   ClientIp inet [note: '事件請求來源 IP；僅信任伺服器或已設定反向代理提供的來源資訊']
   UserAgent text [note: '事件請求的 User-Agent；系統事件可為 NULL']
   RequestId varchar(100) [note: '請求追蹤識別碼，用於關聯應用程式日誌']
   SignTime timestamptz [not null, default: `clock_timestamp()`, note: '資料庫伺服器記錄事件的時間 (含時區)']
   TimeoutAction varchar(20) [note: 'SignStatus=TIMEOUT 時必填；其他事件為 NULL；RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；關卡 TimeoutAction 為 NULL(不作動)時不產生 TIMEOUT 事件']
-  RejectToNodeCode varchar(20) [note: '退回目標關卡代碼（與 Id 組成 FK: WF_ttProcessNode）；REJECT 及 TIMEOUT（TimeoutAction = RETURN_TO_INITIATOR）必填，記錄實際退回的最終目標（已套用「非簽核關卡或解析為零人時改退回 Start」規則後的結果）；其他事件為 NULL']
+  RejectToNodeCode varchar(20) [note: '退回目標關卡代碼（與 Id 組成 FK: WF_ttProcessNode）；REJECT 及 TIMEOUT（TimeoutAction = RETURN_TO_INITIATOR）必填，記錄實際退回的最終目標（已套用「非簽核關卡或解析為零人時改退回 Start」規則後的結果）；ADD_SIGN 必填，記錄所插入並退回的加簽節點；其他事件為 NULL']
 
   Indexes {
     (Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No) [unique, name: 'uq_wf_ttprocesssign_seat', note: '供 PendingSignSeq 自我參照複合 FK']

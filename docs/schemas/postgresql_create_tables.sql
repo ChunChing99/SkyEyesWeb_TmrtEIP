@@ -1865,8 +1865,11 @@ COMMENT ON COLUMN WF_ttProcessFormValue.update_user  IS '更新人員';
 -- 正式送出時由 WF_tbDefineNode 逐筆複製而來的快照（NodeName/NodeType/
 -- TimeoutDays/TimeoutAction/IsDigitalSignature/ConditionJson 等皆為複製當下的樣子，本表不對 WF_tbDefineNode
 -- 建立實體 FK，避免樣板日後異動回溯影響已執行/已完成的流程實例）。
--- 前加簽(PRE_ADD)/後加簽(POST_ADD)/會辦(COORDINATE)/轉簽(TRANSFER) 動態插入新關卡列
--- （IsDynamicNode = true），並改寫後繼關卡的 PrevNodeCode；並行加簽不插入新關卡列，
+-- 前加簽(PRE_ADD)/會辦(COORDINATE，取代原後加簽)/轉簽(TRANSFER) 動態插入新關卡列（IsDynamicNode = true）：
+-- 前加簽 A-B → (加簽)-A-B，同一交易先插入加簽節點（取 A 原 PrevNodeCode，A 改指向加簽節點），再由 A 寫入 ADD_SIGN 事件
+-- （WF_ttProcessSign.RejectToNodeCode 的 FK 非延遲檢查，加簽節點須先存在）並依退件規則
+-- 退回加簽節點，加簽完成後 A 以新一輪重新簽核；會辦 A-B → A-(會辦)-B，A 寫入 COORDINATE 事件（視同同意），
+-- 會辦節點插在 A 下游並改寫後繼關卡的 PrevNodeCode；並行加簽不插入新關卡列，
 -- 只在既有關卡下的 WF_ttProcessNodeApprover 新增規則並將人員加入該輪 WF_ttProcessNodeAssignee，
 -- 並將該關卡的 ApproveMode 改為 AndSign。各動態節點的簽核對象一律寫入 WF_ttProcessNodeApprover。
 -- 動態節點一經寫入即為正式路徑：退件重走時不刪除、不還原（節點列、PrevNodeCode 結構及其簽核規則皆保留），
@@ -1875,7 +1878,10 @@ COMMENT ON COLUMN WF_ttProcessFormValue.update_user  IS '更新人員';
 -- IsDigitalSignature=false、NodeStatus=APPROVED），其規則列保留作為被知會對象。退件重走時原關卡依知會節點行為
 -- 通知原簽核人後直接 APPROVED，由轉簽節點的轉簽對象簽核。
 -- Notify 節點到達時：依規則通知、不寫 PENDING、不等待，同一交易設為 APPROVED 並推進。
--- 轉簽節點不得再轉簽（應用層依 NodeType 判斷）；多人關卡（本輪 Assignee 超過一人）禁用轉簽，由應用層拒絕。
+-- 轉簽／前加簽／會辦節點（TRANSFER/PRE_ADD/COORDINATE）的簽核人只能同意或退件，不得轉簽、前加簽、會辦或並行加簽（應用層依 NodeType 判斷）；
+-- 條件分歧分支起點（上一關為 Condition）不得前加簽；AndSign 多人各自會辦時，新會辦節點一律插為原關卡的直接下一關，先前的會辦節點往後推；
+-- 僅 NodeType='Approve' 的關卡可發動轉簽／前加簽／會辦／並行加簽；前加簽、會辦對象須解析至少一人，並行加簽對象排除本輪既有席位後須至少一人，否則拒絕；
+-- 多人關卡（本輪 Assignee 超過一人）禁用轉簽，由應用層拒絕。
 -- ----------------------------------------------------------------------------
 CREATE TABLE WF_ttProcessNode (
     Id              varchar(40)  NOT NULL REFERENCES WF_ttProcess (Id),
@@ -1902,17 +1908,17 @@ CREATE TABLE WF_ttProcessNode (
     CONSTRAINT ck_wf_ttprocessnode_nodecode CHECK (NodeCode ~ '^[A-Z]{1,2}$'),
     CONSTRAINT ck_wf_ttprocessnode_nodeseq CHECK (NodeSeq > 0),
     CONSTRAINT ck_wf_ttprocessnode_nodetype
-        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End', 'PRE_ADD', 'POST_ADD', 'COORDINATE', 'TRANSFER')),
+        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End', 'PRE_ADD', 'COORDINATE', 'TRANSFER')),
     CONSTRAINT ck_wf_ttprocessnode_approvemode
         CHECK (
-            (NodeType IN ('Approve', 'PRE_ADD', 'POST_ADD', 'COORDINATE', 'TRANSFER') AND ApproveMode IN ('Single', 'AndSign', 'OrSign'))
+            (NodeType IN ('Approve', 'PRE_ADD', 'COORDINATE', 'TRANSFER') AND ApproveMode IN ('Single', 'AndSign', 'OrSign'))
             OR (NodeType IN ('Start', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End') AND ApproveMode IS NULL)
         ),
     CONSTRAINT ck_wf_ttprocessnode_timeoutdays CHECK (TimeoutDays > 0),
     CONSTRAINT ck_wf_ttprocessnode_timeoutaction
         CHECK (TimeoutAction IS NULL OR TimeoutAction IN ('RETURN_TO_INITIATOR', 'FORWARD_TO_SUPERIOR', 'AUTO_APPROVE_NEXT')),
     CONSTRAINT ck_wf_ttprocessnode_isdigitalsignature
-        CHECK (NodeType IN ('Approve', 'PRE_ADD', 'POST_ADD', 'COORDINATE', 'TRANSFER') OR IsDigitalSignature = false),
+        CHECK (NodeType IN ('Approve', 'PRE_ADD', 'COORDINATE', 'TRANSFER') OR IsDigitalSignature = false),
     -- 條件分歧必須有條件 JSON 物件（rules/default 結構與目標分支由應用層驗證）；其他節點不得填寫
     CONSTRAINT ck_wf_ttprocessnode_conditionjson
         CHECK (
@@ -1933,13 +1939,13 @@ COMMENT ON COLUMN WF_ttProcessNode.NodeName         IS '關卡顯示名稱（複
 COMMENT ON COLUMN WF_ttProcessNode.PrevNodeCode     IS '上一流程節點；同一流程實例的另一個 NodeCode，起始關卡為 NULL；多個節點可共用同一父節點形成平行分支';
 COMMENT ON COLUMN WF_ttProcessNode.RejectNodeCode   IS '退回流程節點；同一流程實例的另一個 NodeCode；複製自樣板；加簽/會辦/轉簽插入的動態節點沿用原節點的 RejectNodeCode；必須為本關卡的上游節點（應用層驗證）；NULL 時預設退回 Start；退件當下目標不是有人簽的關卡（如已轉簽改為 Notify、Gateway、Condition）時改退回 Start';
 COMMENT ON COLUMN WF_ttProcessNode.NodeSeq          IS '拓撲排序快取；由系統依 PrevNodeCode 與流程圖計算後填入';
-COMMENT ON COLUMN WF_ttProcessNode.NodeType         IS '節點行為／流程控制類型；設計期快照為 Start/Approve/Notify/Gateway/Condition/Initiator/End，執行期動態插入的前加簽/後加簽/會辦/轉簽另為 PRE_ADD/POST_ADD/COORDINATE/TRANSFER（並行加簽不插入新關卡，無對應值）';
-COMMENT ON COLUMN WF_ttProcessNode.ApproveMode      IS '決策／過關規則；Approve/PRE_ADD/POST_ADD/COORDINATE/TRANSFER 僅允許 Single/AndSign/OrSign，其他節點為 NULL';
+COMMENT ON COLUMN WF_ttProcessNode.NodeType         IS '節點行為／流程控制類型；設計期快照為 Start/Approve/Notify/Gateway/Condition/Initiator/End，執行期動態插入的前加簽/會辦（取代原後加簽）/轉簽另為 PRE_ADD/COORDINATE/TRANSFER（並行加簽不插入新關卡，無對應值）';
+COMMENT ON COLUMN WF_ttProcessNode.ApproveMode      IS '決策／過關規則；Approve/PRE_ADD/COORDINATE/TRANSFER 僅允許 Single/AndSign/OrSign，其他節點為 NULL';
 COMMENT ON COLUMN WF_ttProcessNode.TimeoutDays      IS '逾時天數（複製自樣板，或加簽/會辦動作指定）';
 COMMENT ON COLUMN WF_ttProcessNode.TimeoutAction    IS '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR(退回 Start)/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件';
-COMMENT ON COLUMN WF_ttProcessNode.IsDigitalSignature IS '是否數位簽章（複製自樣板，或加簽/會辦/轉簽動作指定）；true 時同意/退件事件須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/POST_ADD/COORDINATE/TRANSFER 可為 true';
+COMMENT ON COLUMN WF_ttProcessNode.IsDigitalSignature IS '是否數位簽章（複製自樣板，或加簽/會辦/轉簽動作指定）；true 時同意/退件/會辦事件須寫入 WF_ttProcessSign.Signature；僅 Approve/PRE_ADD/COORDINATE/TRANSFER 可為 true';
 COMMENT ON COLUMN WF_ttProcessNode.ConditionJson    IS '條件分歧規則 (jsonb)，複製自樣板；僅 NodeType=Condition 必填，其他節點為 NULL；引擎依表單值 (WF_ttProcessFormValue) 判斷走向，未選取的分支設為 SKIPPED';
-COMMENT ON COLUMN WF_ttProcessNode.IsDynamicNode    IS '是否為執行期臨時動態插入的節點（true＝簽核發起後因前加簽/後加簽/會辦新增，非樣板原有關卡）';
+COMMENT ON COLUMN WF_ttProcessNode.IsDynamicNode    IS '是否為執行期臨時動態插入的節點（true＝簽核發起後因前加簽/會辦/轉簽新增，非樣板原有關卡）';
 COMMENT ON COLUMN WF_ttProcessNode.NodeStatus       IS '節點簽核狀態：WAITING(尚未抵達)/PENDING(待處理)/APPROVED/SKIPPED/WITHDRAWN；整批複製時預設 WAITING，流程抵達時改為 PENDING；退件時退回目標下游節點改回 WAITING；撤回時 PENDING/WAITING 改為 WITHDRAWN；分流時各分支進度以本欄表示，可同時有多筆 PENDING';
 COMMENT ON COLUMN WF_ttProcessNode.GeneratedTime    IS '生成時間（簽核發起時整批複製，或加簽/會辦時單筆產生的時間）';
 COMMENT ON COLUMN WF_ttProcessNode.CompleteTime     IS '完成時間（進入 APPROVED/SKIPPED/WITHDRAWN 等終態的時間）；WAITING/PENDING 時為 NULL，退件改回 WAITING 時清空';
@@ -2041,7 +2047,7 @@ CREATE INDEX ix_wf_ttprocessgatewaygroupnode_node
 -- WF_ttProcessNodeApprover（執行期關卡簽核規則表）
 -- WF_ttProcessNode 的子表，保存流程實例各關卡「應該由誰簽」的規則（對象類型同 WF_tbDefineNodeApprover）。
 -- 正式送出時與 WF_ttProcessNode 同一交易，自 WF_tbDefineNodeApprover 複製為 Source='TEMPLATE'（快照，不 FK 至樣板）；
--- 前加簽/後加簽/會辦/轉簽/並行加簽於同一交易新增規則列（Source 記錄來源；前加簽的 A+ 節點複製 A 的有效規則）。
+-- 前加簽/會辦/轉簽/並行加簽於同一交易新增規則列（Source 記錄來源；前加簽只為加簽節點寫入 PRE_ADD 規則，原關卡規則不變，加簽完成後原關卡依原規則重新簽核）。
 -- 關卡每次到達時只讀本表 IsActive = true 的規則，依 WF_tbDefineNodeApprover 的解析規則以到達當下人事資料解析，
 -- 去重後以同一 RoundId 寫入 WF_ttProcessNodeAssignee；合併後為零人時以系統 SKIP 事件跳過該節點。資料列不刪除，只能由應用層將 IsActive 改為 false。
 -- 退件重走時動態節點保留，其規則亦隨節點保留且維持有效。
@@ -2079,7 +2085,7 @@ CREATE TABLE WF_ttProcessNodeApprover (
         ),
     CONSTRAINT ck_wf_ttprocessnodeapprover_orglevel CHECK (ApproveOrgLevel BETWEEN 1 AND 7),
     CONSTRAINT ck_wf_ttprocessnodeapprover_source
-        CHECK (Source IN ('TEMPLATE', 'PRE_ADD', 'POST_ADD', 'COORDINATE', 'TRANSFER', 'PARALLEL_ADD')),
+        CHECK (Source IN ('TEMPLATE', 'PRE_ADD', 'COORDINATE', 'TRANSFER', 'PARALLEL_ADD')),
     CONSTRAINT fk_wf_ttprocessnodeapprover_node
         FOREIGN KEY (Id, NodeCode)
         REFERENCES WF_ttProcessNode (Id, NodeCode)
@@ -2094,7 +2100,7 @@ COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveUser_No    IS 'USER 時必填�
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveOrg_id     IS 'ORG_RANK/ORG_MGR/ORG_ALL 時必填：指定部門 (FK: SYS_tbOrg.Id)，僅該部門本身、不含下層單位';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveRank_id    IS 'ORG_RANK 時必填：指定職級 (FK: SYS_tcRank.Id)，完全相符';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveOrgLevel    IS 'INITIATOR_UPPER_MGR 時必填：目標單位層級，對應 SYS_tbOrg.OrgLevel（1=董事長級、2=總經理級、3=副總經理級、4=處級（處／稽核室）、5=課級（課／廠／中心）、6=組級（組／段）、7=股級），CHECK 1~7';
-COMMENT ON COLUMN WF_ttProcessNodeApprover.Source          IS '規則來源：TEMPLATE(樣板複製)/PRE_ADD(前加簽)/POST_ADD(後加簽)/COORDINATE(會辦)/TRANSFER(轉簽)/PARALLEL_ADD(並行加簽)';
+COMMENT ON COLUMN WF_ttProcessNodeApprover.Source          IS '規則來源：TEMPLATE(樣板複製)/PRE_ADD(前加簽)/COORDINATE(會辦)/TRANSFER(轉簽)/PARALLEL_ADD(並行加簽)';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.IsActive        IS '規則是否有效；失效規則保留不刪除，關卡到達時只解析有效規則';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.update_dt       IS '更新時間（規則失效時寫入）';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.update_user     IS '更新人員（規則失效時寫入；系統自動失效時為 NULL）';
@@ -2187,12 +2193,19 @@ CREATE INDEX ix_wf_ttprocessnodeassignee_approveuserno ON WF_ttProcessNodeAssign
 -- ActorType/ActorNameSnapshot/ClientIp/UserAgent/RequestId 保留操作者及請求稽核資訊。
 -- ActorType = ADMIN 為資訊部門以管理權限於後台處置（如發起人已離職時撤回流程）：ApproveUser_No 記管理者帳號，
 -- OriginalApproveUser_No 記被處置的席位（流程／關卡層級處置為 NULL），管理權限由應用層驗證，不經 SYS_tbDelegate。
--- RejectToNodeCode 記錄 REJECT 及 TIMEOUT(RETURN_TO_INITIATOR，固定退回 Start) 實際退回的最終目標關卡。
+-- RejectToNodeCode 記錄 REJECT 及 TIMEOUT(RETURN_TO_INITIATOR，固定退回 Start) 實際退回的最終目標關卡；
+-- ADD_SIGN（前加簽）記錄所插入並退回的加簽節點（NodeType='PRE_ADD'）。
+-- ADD_SIGN：原關卡簽核人提出前加簽，原關卡本輪結束並退回加簽節點，加簽完成後原關卡以新一輪重新簽核；
+-- COORDINATE：原關卡簽核人提出會辦，判斷原關卡是否完成時視同 APPROVE，並於原關卡下游插入會辦節點。
+-- PARALLEL_ADD：原關卡簽核人提出並行加簽，記於本輪提出者席位、PendingSignSeq 為 NULL（不回應其 PENDING，提出者仍須同意或退件）。
+-- ADD_SIGN 須在同一交易先插入加簽節點後寫入（RejectToNodeCode 的 FK 非延遲檢查）。
+-- 加簽節點（PRE_ADD）、會辦節點（COORDINATE）與轉簽節點（TRANSFER）的簽核人只能同意或退件，應用層拒絕其 TRANSFER/ADD_SIGN/COORDINATE/PARALLEL_ADD 事件。
+-- 條件分歧分支起點（上一關為 Condition）不得前加簽（ConditionJson 以直接下一關指定分支）；AndSign 多人各自會辦時，新會辦節點一律插為原關卡的直接下一關，先前的會辦節點往後推。
 -- ApproveUser_No 為實際執行事件的人員帳號；OriginalApproveUser_No 為原簽核人帳號（指派席位），
 -- 本人簽核時兩欄相同，代理人代為簽核時 ApproveUser_No 為代理人、OriginalApproveUser_No 為被代理人。
 -- 對 WF_ttProcessNodeAssignee 的複合 FK 以 (Id, NodeCode, RoundId, OriginalApproveUser_No) 為準，確保原簽核人為「該輪」指派人員。代理關係（SYS_tbDelegate）是否有效由應用層驗證。
 -- PendingSignSeq 記錄本事件所回應的 PENDING 待簽列 SignSeq（以 PK (Id, NodeCode, RoundId, SignSeq) 自我參照，限同一輪）：
--- APPROVE/REJECT/TRANSFER 必填；針對單一席位的系統 WITHDRAW/SKIP/TIMEOUT 亦應填入以關閉該待簽；SUBMIT 首次送出為 NULL、
+-- APPROVE/REJECT/TRANSFER/ADD_SIGN/COORDINATE 必填；針對單一席位的系統 WITHDRAW/SKIP/TIMEOUT 亦應填入以關閉該待簽；SUBMIT 首次送出為 NULL、
 -- 退件後重送指向發起人該輪的 PENDING（應用層要求必填）；PENDING 及針對整個關卡或流程的系統事件為 NULL。複合 FK 含 OriginalApproveUser_No，確保回應的是同一席位的待簽；
 -- 被參照列必須為 PENDING 屬跨列條件，由應用層驗證。每筆 PENDING 只能被回應一次（部分唯一索引），
 -- 本人與代理人共用同一席位，因此同一輪只有一筆有效動作；退件重走時關卡以新的 RoundId 寫入新一輪指派名單與 PENDING，可再次簽核。
@@ -2239,17 +2252,18 @@ CREATE TABLE WF_ttProcessSign (
             (ActorType = 'USER' AND ApproveUser_No IS NOT NULL AND OriginalApproveUser_No IS NOT NULL
                 AND SignStatus <> 'PENDING')
             OR (ActorType = 'SYSTEM' AND ApproveUser_No IS NULL
-                AND (SignStatus <> 'PENDING' OR OriginalApproveUser_No IS NOT NULL))
+                AND (SignStatus <> 'PENDING' OR OriginalApproveUser_No IS NOT NULL)
+                AND SignStatus NOT IN ('ADD_SIGN', 'COORDINATE', 'PARALLEL_ADD'))
             OR (ActorType = 'ADMIN' AND ApproveUser_No IS NOT NULL
-                AND SignStatus NOT IN ('PENDING', 'SUBMIT'))
+                AND SignStatus NOT IN ('PENDING', 'SUBMIT', 'ADD_SIGN', 'COORDINATE', 'PARALLEL_ADD'))
         ),
     CONSTRAINT ck_wf_ttprocesssign_signstatus
-        CHECK (SignStatus IN ('PENDING', 'SUBMIT', 'APPROVE', 'REJECT', 'TRANSFER', 'WITHDRAW', 'SKIP', 'TIMEOUT')),
+        CHECK (SignStatus IN ('PENDING', 'SUBMIT', 'APPROVE', 'REJECT', 'TRANSFER', 'ADD_SIGN', 'COORDINATE', 'PARALLEL_ADD', 'WITHDRAW', 'SKIP', 'TIMEOUT')),
     CONSTRAINT ck_wf_ttprocesssign_pendingsignseq
         CHECK (
             (PendingSignSeq IS NULL OR (PendingSignSeq < SignSeq AND OriginalApproveUser_No IS NOT NULL))
-            AND (SignStatus NOT IN ('APPROVE', 'REJECT', 'TRANSFER') OR PendingSignSeq IS NOT NULL)
-            AND (SignStatus <> 'PENDING' OR PendingSignSeq IS NULL)
+            AND (SignStatus NOT IN ('APPROVE', 'REJECT', 'TRANSFER', 'ADD_SIGN', 'COORDINATE') OR PendingSignSeq IS NOT NULL)
+            AND (SignStatus NOT IN ('PENDING', 'PARALLEL_ADD') OR PendingSignSeq IS NULL)
         ),
     CONSTRAINT uq_wf_ttprocesssign_seat
         UNIQUE (Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No),
@@ -2262,7 +2276,7 @@ CREATE TABLE WF_ttProcessSign (
         ),
     CONSTRAINT ck_wf_ttprocesssign_rejecttonodecode
         CHECK (
-            (SignStatus = 'REJECT' OR (SignStatus = 'TIMEOUT' AND TimeoutAction = 'RETURN_TO_INITIATOR'))
+            (SignStatus IN ('REJECT', 'ADD_SIGN') OR (SignStatus = 'TIMEOUT' AND TimeoutAction = 'RETURN_TO_INITIATOR'))
             = (RejectToNodeCode IS NOT NULL)
         ),
     CONSTRAINT fk_wf_ttprocesssign_node
@@ -2286,19 +2300,19 @@ COMMENT ON COLUMN WF_ttProcessSign.RoundId           IS '事件所屬的關卡�
 COMMENT ON COLUMN WF_ttProcessSign.SignSeq           IS '簽核流水號 (PK)，同一關卡同一輪下第幾筆簽核紀錄，由 1 起算';
 COMMENT ON COLUMN WF_ttProcessSign.ApproveUser_No    IS '實際執行事件的人員帳號 (FK: SYS_tbUser.User_No)；代理簽核時為代理人；ADMIN 事件為執行後台處置的資訊部門人員；系統產生的待簽/撤回/跳過/逾時事件為 NULL';
 COMMENT ON COLUMN WF_ttProcessSign.OriginalApproveUser_No IS '原簽核人帳號（指派席位）；本人簽核時與 ApproveUser_No 相同，代理簽核時為被代理人；PENDING 必填（待簽人員）；針對整個關卡或流程的系統事件為 NULL (與 Id, NodeCode, RoundId 組成 FK: WF_ttProcessNodeAssignee)';
-COMMENT ON COLUMN WF_ttProcessSign.PendingSignSeq    IS '本事件回應的 PENDING 待簽列 SignSeq（與 Id, NodeCode, RoundId, OriginalApproveUser_No 組成自我參照 FK，限同一輪）；APPROVE/REJECT/TRANSFER 必填，針對單一席位的 WITHDRAW/SKIP/TIMEOUT 應填；SUBMIT 首次送出為 NULL、退件後重送指向發起人該輪 PENDING；PENDING 及關卡/流程層級系統事件為 NULL；每筆 PENDING 只能被回應一次';
-COMMENT ON COLUMN WF_ttProcessSign.ActorType         IS '事件操作者類型：USER(使用者)/SYSTEM(系統服務)/ADMIN(資訊部門以管理權限於後台處置)；ADMIN 不得為 PENDING/SUBMIT';
+COMMENT ON COLUMN WF_ttProcessSign.PendingSignSeq    IS '本事件回應的 PENDING 待簽列 SignSeq（與 Id, NodeCode, RoundId, OriginalApproveUser_No 組成自我參照 FK，限同一輪）；APPROVE/REJECT/TRANSFER/ADD_SIGN/COORDINATE 必填，針對單一席位的 WITHDRAW/SKIP/TIMEOUT 應填；SUBMIT 首次送出為 NULL、退件後重送指向發起人該輪 PENDING；PENDING、PARALLEL_ADD 及關卡/流程層級系統事件為 NULL；每筆 PENDING 只能被回應一次';
+COMMENT ON COLUMN WF_ttProcessSign.ActorType         IS '事件操作者類型：USER(使用者)/SYSTEM(系統服務)/ADMIN(資訊部門以管理權限於後台處置)；ADMIN 不得為 PENDING/SUBMIT；ADD_SIGN/COORDINATE/PARALLEL_ADD 只能為 USER';
 COMMENT ON COLUMN WF_ttProcessSign.ActorNameSnapshot IS '事件當下操作者顯示名稱快照；系統事件可為 NULL';
-COMMENT ON COLUMN WF_ttProcessSign.SignStatus        IS '簽核事件：PENDING(待簽，系統寫入)/SUBMIT(送出，含首次送出及退件後修改再送出)/APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)';
+COMMENT ON COLUMN WF_ttProcessSign.SignStatus        IS '簽核事件：PENDING(待簽，系統寫入)/SUBMIT(送出，含首次送出及退件後修改再送出)/APPROVE(同意)/REJECT(退件)/TRANSFER(轉簽)/ADD_SIGN(前加簽，退回新插入的加簽節點)/COORDINATE(會辦，視同同意並於下游插入會辦節點)/PARALLEL_ADD(並行加簽，不回應待簽)/WITHDRAW(撤回)/SKIP(跳過)/TIMEOUT(逾時)';
 COMMENT ON COLUMN WF_ttProcessSign.SignComment       IS '簽核意見/評語';
-COMMENT ON COLUMN WF_ttProcessSign.Signature         IS '自然人憑證數位簽章；關卡 WF_ttProcessNode.IsDigitalSignature = true 時，APPROVE/REJECT 事件由應用層建議必填，允許空值';
+COMMENT ON COLUMN WF_ttProcessSign.Signature         IS '自然人憑證數位簽章；關卡 WF_ttProcessNode.IsDigitalSignature = true 時，APPROVE/REJECT/COORDINATE 事件由應用層建議必填，允許空值';
 COMMENT ON COLUMN WF_ttProcessSign.FormSnapshot      IS '本事件當下不可變的表單資料快照 (JSON 物件)；每次新增事件均須提供，SUBMIT 保存送出當下內容（退件後修改再送出使用修改後內容）；必要的業務資料須由業務模組明確納入';
 COMMENT ON COLUMN WF_ttProcessSign.ClientIp          IS '事件請求來源 IP (inet)；僅信任伺服器或已設定反向代理提供的來源資訊';
 COMMENT ON COLUMN WF_ttProcessSign.UserAgent         IS '事件請求的 User-Agent；系統事件可為 NULL';
 COMMENT ON COLUMN WF_ttProcessSign.RequestId         IS '請求追蹤識別碼，用於關聯應用程式日誌';
 COMMENT ON COLUMN WF_ttProcessSign.SignTime          IS '資料庫伺服器記錄事件的時間 (含時區)，預設 clock_timestamp()；不採信用戶端時間';
 COMMENT ON COLUMN WF_ttProcessSign.TimeoutAction     IS '逾時處理類型；SignStatus=TIMEOUT 時必填，其他事件必須為 NULL：RETURN_TO_INITIATOR/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT（關卡 TimeoutAction 為 NULL 不作動時不產生 TIMEOUT 事件）';
-COMMENT ON COLUMN WF_ttProcessSign.RejectToNodeCode  IS '退回目標關卡代碼（與 Id 組成 FK: WF_ttProcessNode）；REJECT 及 TIMEOUT（TimeoutAction = RETURN_TO_INITIATOR）必填，記錄實際退回的最終目標（已套用「非簽核關卡或解析為零人時改退回 Start」規則後的結果）；其他事件為 NULL';
+COMMENT ON COLUMN WF_ttProcessSign.RejectToNodeCode  IS '退回目標關卡代碼（與 Id 組成 FK: WF_ttProcessNode）；REJECT 及 TIMEOUT（TimeoutAction = RETURN_TO_INITIATOR）必填，記錄實際退回的最終目標（已套用「非簽核關卡或解析為零人時改退回 Start」規則後的結果）；ADD_SIGN 必填，記錄所插入並退回的加簽節點；其他事件為 NULL';
 
 -- 每筆 PENDING 待簽只能被回應一次（部分唯一索引，以 PK 的 RoundId + SignSeq 識別待簽列）：同一席位同一輪只有第一筆
 -- 人工或系統回應有效（本人與代理人共用同一席位）；退件重走時寫入新的 PENDING，可再次簽核。

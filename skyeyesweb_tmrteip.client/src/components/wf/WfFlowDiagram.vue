@@ -11,7 +11,8 @@
 // - 放在連線中間的「＋」：插入兩關之間（拖曳既有節點時只移動該節點，其下游改接回原上一關）
 // - 從審核節點右側的紅色把手拖到另一節點：設定退回關卡
 // - 審核放在網關上或網關群組框內：加入該群組成為平行分支（單一網關由父層自動拆成分流＋合流並建立群組）
-import { NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode } from '@/pages/WF/wfDemoService';
+// 唯讀檢視（簽核進度）時可傳入 nodeOverlay，依節點狀態覆寫外觀與說明文字。
+import { NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
 import { computed, ref } from 'vue';
 import { endWfDrag, startWfDrag, wfDragging, type WfDragPayload } from './wfDrag';
 
@@ -25,6 +26,8 @@ const props = defineProps<{
     /** 有檢查問題的節點代碼（顯示警示圖示） */
     issueCodes: Set<string>;
     readonly: boolean;
+    /** 依 NodeCode 覆寫節點外觀（執行期簽核進度） */
+    nodeOverlay?: Record<string, WfNodeOverlay>;
 }>();
 
 const emit = defineEmits<{
@@ -416,7 +419,7 @@ const dragHint = computed(() => {
                 :key="n.NodeCode"
                 class="absolute flex items-center gap-2 px-3 border-2 rounded-lg select-none transition-all hover:shadow-md"
                 :class="[
-                    NODE_TYPES[n.NodeType].boxClass,
+                    nodeOverlay?.[n.NodeCode]?.boxClass ?? NODE_TYPES[n.NodeType].boxClass,
                     canMove(n) ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
                     selectedCode === n.NodeCode ? 'ring-2 ring-primary ring-offset-2 dark:ring-offset-surface-950' : '',
                     hoverTarget === n.NodeCode ? 'scale-105 shadow-lg outline-2 outline-dashed outline-offset-4 outline-primary' : '',
@@ -432,12 +435,21 @@ const dragHint = computed(() => {
                 @drop.prevent="onNodeDrop(n)"
                 @click="emit('select', n.NodeCode)"
             >
-                <i :class="[NODE_TYPES[n.NodeType].icon, NODE_TYPES[n.NodeType].iconClass]" class="text-xl!"></i>
+                <i :class="[NODE_TYPES[n.NodeType].icon, nodeOverlay?.[n.NodeCode]?.iconClass ?? NODE_TYPES[n.NodeType].iconClass]" class="text-xl!"></i>
                 <div class="min-w-0 flex-1 pointer-events-none">
                     <div class="font-medium text-surface-900 dark:text-surface-0 truncate text-sm">{{ n.NodeName }}</div>
-                    <div class="text-xs truncate" :class="NODE_TYPES[n.NodeType].hasApprover && !n.Approvers.length ? 'text-red-500' : 'text-muted-color'">{{ subText(n) }}</div>
+                    <div v-if="nodeOverlay?.[n.NodeCode]" class="text-xs truncate text-muted-color">{{ nodeOverlay[n.NodeCode]!.text }}</div>
+                    <div v-else class="text-xs truncate" :class="NODE_TYPES[n.NodeType].hasApprover && !n.Approvers.length ? 'text-red-500' : 'text-muted-color'">{{ subText(n) }}</div>
                 </div>
                 <span class="absolute -top-2.5 -left-2.5 text-xs font-mono bg-surface-0 dark:bg-surface-900 border border-surface-300 dark:border-surface-600 rounded px-1 pointer-events-none">{{ n.NodeCode }}</span>
+                <span
+                    v-if="nodeOverlay?.[n.NodeCode]"
+                    class="absolute -top-2.5 -right-2.5 w-6 h-6 flex items-center justify-center rounded-full text-white shadow pointer-events-none"
+                    :class="nodeOverlay[n.NodeCode]!.badgeClass"
+                    :title="nodeOverlay[n.NodeCode]!.badgeTitle"
+                >
+                    <i :class="nodeOverlay[n.NodeCode]!.badgeIcon" class="text-xs!"></i>
+                </span>
                 <i v-if="issueCodes.has(n.NodeCode)" class="pi pi-exclamation-triangle text-orange-500 absolute -top-2 -right-2 bg-surface-0 dark:bg-surface-900 rounded-full pointer-events-none"></i>
                 <!-- 退回把手：拖到另一個關卡即設定 RejectNodeCode -->
                 <span

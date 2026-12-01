@@ -27,10 +27,11 @@ const model = ref<MenuItem[]>([
         items: [
             // 簽核流程清單為電子簽核樣板的入口；設計頁由清單進入，不另列選單
             { label: '簽核流程設計', icon: 'pi pi-fw pi-sitemap', to: '/WF/FlowList' },
-            demoItem('待我簽核', 'pi-pen-to-square'),
-            demoItem('我的申請', 'pi-send'),
-            demoItem('簽核歷程', 'pi-history'),
-            demoItem('代理人設定', 'pi-user-edit')
+            { label: '待我簽核', icon: 'pi pi-fw pi-pen-to-square', to: '/WF/MyTodo' },
+            { label: '我的申請', icon: 'pi pi-fw pi-send', to: '/WF/MyApply' },
+            { label: '簽核歷程', icon: 'pi pi-fw pi-history', to: '/WF/SignHistory' },
+            // 代理人設定維護 SYS_tbDelegate（跨模組共用），目前放在電子簽核選單下
+            { label: '代理人設定', icon: 'pi pi-fw pi-user-edit', to: '/WF/DelegateSetting' }
         ]
     },
     {
