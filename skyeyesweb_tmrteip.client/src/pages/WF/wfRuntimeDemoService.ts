@@ -20,12 +20,15 @@ import {
     evaluateCondition,
     fieldOptions,
     formatIssuedCode,
+    newApprover,
     parseMultiValue,
     type ApproveMode,
+    type JoinMode,
     type NodeType,
     type TimeoutAction,
     type WfDefineDetail,
     type WfDefineField,
+    type WfDefineNodeApprover,
     type WfNodeCondition,
     type WfVersion
 } from './wfDemoService';
@@ -176,16 +179,13 @@ export interface WfProcessGatewayGroup {
     GatewayGroupCode: string;
     SplitNodeCode: string;
     GatewayNodeCode: string;
-    JoinMode: 'AND';
+    JoinMode: JoinMode;
     WaitNodes: { NodeCode: string; WaitNodeSeq: number }[];
 }
 
-/** WF_ttProcessNodeApprover（DEMO 沿用樣板的角色／人員二擇一） */
-export interface WfProcessNodeApprover {
+/** WF_ttProcessNodeApprover：對象類型與欄位同 WF_tbDefineNodeApprover */
+export interface WfProcessNodeApprover extends WfDefineNodeApprover {
     NodeCode: string;
-    ApproverSeq: number;
-    ApproveRole: string | null;
-    ApproveUser_No: string | null;
     Source: ApproverSource;
     IsActive: boolean;
     insert_dt: string;
@@ -253,34 +253,43 @@ export interface DemoUser {
     User_No: string;
     Name: string;
     Org_id: number;
+    /** 職級（SYS_tcRank.Id，ORG_RANK 解析用） */
+    Rank_id: number;
     Title: string;
     /** 所屬使用者群組（發起權限 GROUP 判斷用） */
     Groups: number[];
-    /** 直屬主管（DIRECT_MGR 解析用） */
+    /** 主管認定（INITIATOR_MGR 解析用；DEMO 簡化，正式版依 SYS_tbUserPosition 與 SYS_tbOrg.ParentId 往上尋找） */
+    Manager: string | null;
+}
+
+/** DEMO 組織樹（正式版由 SYS_tbOrg 的 ParentId／OrgLevel 與 SYS_tbUserPosition.IsManager 提供） */
+export interface DemoOrg {
+    Id: number;
+    ParentId: number | null;
+    OrgLevel: number;
+    /** 該單位主管（IsManager） */
     Manager: string | null;
 }
 
 export const DEMO_USERS: DemoUser[] = [
-    { User_No: 'E10021', Name: '王小明', Org_id: 10, Title: '資訊處 工程師', Groups: [1], Manager: 'E30008' },
-    { User_No: 'E10035', Name: '陳怡君', Org_id: 10, Title: '資訊處 資訊承辦', Groups: [1, 4], Manager: 'E30008' },
-    { User_No: 'E20012', Name: '林志豪', Org_id: 20, Title: '人資處 人資承辦', Groups: [1, 4], Manager: 'E40017' },
-    { User_No: 'E30008', Name: '張家瑋', Org_id: 30, Title: '工務處 課長', Groups: [1, 2], Manager: 'E40017' },
-    { User_No: 'E40017', Name: '黃佩琪', Org_id: 40, Title: '營運處 經理', Groups: [1, 2, 4], Manager: 'E60011' },
-    { User_No: 'E50003', Name: '李雅婷', Org_id: 50, Title: '財務處 財務承辦', Groups: [1], Manager: 'E40017' },
-    { User_No: 'E60011', Name: '吳建宏', Org_id: 60, Title: '維修處 處長／總務', Groups: [1, 2], Manager: null }
+    { User_No: 'E10021', Rank_id: 6, Name: '王小明', Org_id: 10, Title: '資訊處 工程師', Groups: [1], Manager: 'E30008' },
+    { User_No: 'E10035', Rank_id: 7, Name: '陳怡君', Org_id: 10, Title: '資訊處 資訊承辦', Groups: [1, 4], Manager: 'E30008' },
+    { User_No: 'E20012', Rank_id: 7, Name: '林志豪', Org_id: 20, Title: '人資處 人資承辦', Groups: [1, 4], Manager: 'E40017' },
+    { User_No: 'E30008', Rank_id: 4, Name: '張家瑋', Org_id: 30, Title: '工務處 課長', Groups: [1, 2], Manager: 'E40017' },
+    { User_No: 'E40017', Rank_id: 3, Name: '黃佩琪', Org_id: 40, Title: '營運處 經理', Groups: [1, 2, 4], Manager: 'E60011' },
+    { User_No: 'E50003', Rank_id: 7, Name: '李雅婷', Org_id: 50, Title: '財務處 財務承辦', Groups: [1], Manager: 'E40017' },
+    { User_No: 'E60011', Rank_id: 2, Name: '吳建宏', Org_id: 60, Title: '維修處 處長／總務', Groups: [1, 2], Manager: null }
 ];
 
-/** DEMO 角色成員對照（正式版依 ApproverType 與到達當日的人事資料解析）；DIRECT_MGR 依發起人動態解析 */
-const ROLE_MEMBERS: Record<string, string[]> = {
-    SECT_CHIEF: ['E30008'],
-    DEPT_MGR: ['E40017'],
-    DIV_HEAD: ['E60011'],
-    GM: ['E60011'],
-    FIN_STAFF: ['E50003'],
-    IT_STAFF: ['E10035'],
-    GA_STAFF: ['E60011'],
-    HR_STAFF: ['E20012']
-};
+export const DEMO_ORGS: DemoOrg[] = [
+    { Id: 1, ParentId: null, OrgLevel: 2, Manager: 'E60011' },
+    { Id: 10, ParentId: 1, OrgLevel: 4, Manager: null },
+    { Id: 20, ParentId: 1, OrgLevel: 4, Manager: null },
+    { Id: 30, ParentId: 1, OrgLevel: 4, Manager: 'E30008' },
+    { Id: 40, ParentId: 1, OrgLevel: 4, Manager: 'E40017' },
+    { Id: 50, ParentId: 1, OrgLevel: 4, Manager: null },
+    { Id: 60, ParentId: 1, OrgLevel: 4, Manager: 'E60011' }
+];
 
 const ORG_CODE_BY_ID: Record<number, string> = { 1: 'HQ', 10: 'IT', 20: 'HR', 30: 'EN', 40: 'OP', 50: 'FN', 60: 'MT' };
 
@@ -507,13 +516,34 @@ function openPendings(p: WfProcess, code: string): WfProcessSign[] {
     return signs.filter((s) => s.SignStatus === 'PENDING' && !signs.some((r) => r.PendingSignSeq === s.SignSeq));
 }
 
-function roleMembers(p: WfProcess, role: string | null): string[] {
-    if (!role) return [];
-    if (role === 'DIRECT_MGR') {
-        const mgr = demoUser(p.InitiatorUser_No)?.Manager;
-        return mgr ? [mgr] : [];
+const demoOrg = (id: number | null) => DEMO_ORGS.find((o) => o.Id === id);
+
+/** 依 ApproverType 解析單一規則的人員（「簽核對象類型與解析規則」的 DEMO 版；發起部門為 InitiatorOrg_id） */
+function resolveApprover(p: WfProcess, a: WfDefineNodeApprover): string[] {
+    const initiatorOrg = p.InitiatorOrg_id ?? demoUser(p.InitiatorUser_No)?.Org_id ?? null;
+    switch (a.ApproverType) {
+        case 'USER':
+            return a.ApproveUser_No ? [a.ApproveUser_No] : [];
+        case 'INITIATOR_MGR': {
+            const mgr = demoUser(p.InitiatorUser_No)?.Manager;
+            return mgr ? [mgr] : [];
+        }
+        case 'INITIATOR_UPPER_MGR': {
+            // 從發起部門本身往上找第一個符合層級的單位；該單位未設主管時續往上找第一個設有主管的單位
+            let org = demoOrg(initiatorOrg);
+            while (org && org.OrgLevel !== a.ApproveOrgLevel) org = demoOrg(org.ParentId);
+            while (org && !org.Manager) org = demoOrg(org.ParentId);
+            return org?.Manager ? [org.Manager] : [];
+        }
+        case 'ORG_RANK':
+            return DEMO_USERS.filter((u) => u.Org_id === a.ApproveOrg_id && u.Rank_id === a.ApproveRank_id).map((u) => u.User_No);
+        case 'ORG_MGR': {
+            const mgr = demoOrg(a.ApproveOrg_id)?.Manager;
+            return mgr ? [mgr] : [];
+        }
+        case 'ORG_ALL':
+            return DEMO_USERS.filter((u) => u.Org_id === a.ApproveOrg_id).map((u) => u.User_No);
     }
-    return ROLE_MEMBERS[role] ?? [];
 }
 
 /** 依有效規則解析本輪簽核人員（合併去重）；Start／Initiator 固定為發起人 */
@@ -521,8 +551,7 @@ function resolveAssignees(p: WfProcess, n: WfProcessNode): string[] {
     if (n.NodeType === 'Start' || n.NodeType === 'Initiator') return [p.InitiatorUser_No];
     const users = new Set<string>();
     p.Approvers.filter((a) => a.NodeCode === n.NodeCode && a.IsActive).forEach((a) => {
-        if (a.ApproveUser_No) users.add(a.ApproveUser_No);
-        else roleMembers(p, a.ApproveRole).forEach((u) => users.add(u));
+        resolveApprover(p, a).forEach((u) => users.add(u));
     });
     return [...users].filter((u) => !!demoUser(u));
 }
@@ -582,10 +611,19 @@ function arrive(p: WfProcess, n: WfProcessNode) {
             const values = Object.fromEntries(p.FormValues.map((v) => [v.FieldCode, v.FieldValue]));
             const chosen = evaluateCondition(n.ConditionJson, values, fields);
             setNodeStatus(n, 'APPROVED');
-            const children = childrenOf(p, n.NodeCode);
+            // 擇一合流（XOR）：合流 Gateway 的上一關也指向本節點，不是候選分支；同分流放行一樣設為 PENDING 等待選取的分支完成
+            const group = groupBySplit(p, n.NodeCode);
+            const join = group ? mustNode(p, group.GatewayNodeCode) : null;
+            if (join) {
+                setNodeStatus(join, 'PENDING');
+                updateCurrent(p, join.NodeCode);
+            }
+            const children = childrenOf(p, n.NodeCode).filter((c) => c !== join);
+            // 先跳過未選取的分支再前進，選取的分支完成時合流判斷才會看到其他等待節點已是 SKIPPED
             children.filter((c) => c.NodeCode !== chosen).forEach((c) => skipSubtree(p, c));
             const next = children.find((c) => c.NodeCode === chosen);
             if (next) arrive(p, next);
+            if (group) tryJoin(p, group);
             return;
         }
         case 'Gateway': {
@@ -627,7 +665,11 @@ function proceed(p: WfProcess, n: WfProcessNode) {
     p.GatewayGroups.filter((g) => g.WaitNodes.some((w) => w.NodeCode === n.NodeCode)).forEach((g) => tryJoin(p, g));
 }
 
-/** 合流判斷：等待節點全部 APPROVED／SKIPPED 才放行 */
+/**
+ * 合流判斷：等待節點全部 APPROVED／SKIPPED 才放行。
+ * - AND：SKIPPED 只會來自簽核對象解析為零人的系統跳過，視為成功。
+ * - XOR：未選取分支的等待節點由條件分歧設為 SKIPPED（不列入判斷），因此等同「選取分支的等待節點皆完成」。
+ */
 function tryJoin(p: WfProcess, g: WfProcessGatewayGroup) {
     const join = nodeOf(p, g.GatewayNodeCode);
     if (!join || join.NodeStatus !== 'PENDING' || p.ProcessStatus !== 'IN_PROGRESS') return;
@@ -1224,7 +1266,7 @@ export const WfRuntimeDemoService = {
             JoinMode: g.JoinMode,
             WaitNodes: g.WaitNodes.map((w) => ({ ...w }))
         }));
-        p.Approvers = version.Nodes.flatMap((n) => n.Approvers.map((a) => ({ NodeCode: n.NodeCode, ApproverSeq: a.ApproverSeq, ApproveRole: a.ApproveRole, ApproveUser_No: a.ApproveUser_No, Source: 'TEMPLATE' as const, IsActive: true, insert_dt: t, insert_user: user })));
+        p.Approvers = version.Nodes.flatMap((n) => n.Approvers.map((a) => ({ ...a, NodeCode: n.NodeCode, Source: 'TEMPLATE' as const, IsActive: true, insert_dt: t, insert_user: user })));
         p.ProcessStatus = 'IN_PROGRESS';
         p.StartTime = t;
         p.update_dt = t;
@@ -1346,7 +1388,7 @@ export const WfRuntimeDemoService = {
             GeneratedTime: t,
             CompleteTime: null
         });
-        p.Approvers.push({ NodeCode: newCode, ApproverSeq: 1, ApproveRole: null, ApproveUser_No: toUser, Source: 'TRANSFER', IsActive: true, insert_dt: ts, insert_user: actor });
+        p.Approvers.push({ ...newApprover(1), ApproveUser_No: toUser, NodeCode: newCode, Source: 'TRANSFER', IsActive: true, insert_dt: ts, insert_user: actor });
         n.NodeType = 'Notify';
         n.ApproveMode = null;
         n.IsDigitalSignature = false;
@@ -1374,7 +1416,7 @@ export const WfRuntimeDemoService = {
         // 1. 先插入加簽節點（RejectToNodeCode 的 FK 非延遲檢查）
         p.Nodes.push(dynamicNode(newCode, `前加簽－${n.NodeName}`, 'PRE_ADD', n.PrevNodeCode, n, users.length > 1 ? mode : 'Single'));
         n.PrevNodeCode = newCode;
-        users.forEach((u, i) => p.Approvers.push({ NodeCode: newCode, ApproverSeq: i + 1, ApproveRole: null, ApproveUser_No: u, Source: 'PRE_ADD', IsActive: true, insert_dt: ts, insert_user: actor }));
+        users.forEach((u, i) => p.Approvers.push({ ...newApprover(i + 1), ApproveUser_No: u, NodeCode: newCode, Source: 'PRE_ADD', IsActive: true, insert_dt: ts, insert_user: actor }));
         recalcSeq(p);
         // 2. 再寫 ADD_SIGN 事件
         addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'ADD_SIGN', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, RejectToNodeCode: newCode, SignTime: ts });
@@ -1398,7 +1440,7 @@ export const WfRuntimeDemoService = {
         childrenOf(p, code).forEach((c) => (c.PrevNodeCode = newCode));
         p.GatewayGroups.forEach((g) => g.WaitNodes.forEach((w) => w.NodeCode === code && (w.NodeCode = newCode)));
         p.Nodes.push(dynamicNode(newCode, `會辦－${n.NodeName}`, 'COORDINATE', code, n, users.length > 1 ? mode : 'Single'));
-        users.forEach((u, i) => p.Approvers.push({ NodeCode: newCode, ApproverSeq: i + 1, ApproveRole: null, ApproveUser_No: u, Source: 'COORDINATE', IsActive: true, insert_dt: ts, insert_user: actor }));
+        users.forEach((u, i) => p.Approvers.push({ ...newApprover(i + 1), ApproveUser_No: u, NodeCode: newCode, Source: 'COORDINATE', IsActive: true, insert_dt: ts, insert_user: actor }));
         recalcSeq(p);
         addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'COORDINATE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, SignTime: ts });
         // 視同同意：A 依 ApproveMode 判斷是否完成；未完成（AndSign 尚有他人未簽）時會辦節點維持 WAITING
@@ -1419,7 +1461,7 @@ export const WfRuntimeDemoService = {
         if (!users.length) throw new WfRuleError('並行加簽對象皆已是本關卡簽核人，請選擇其他人員');
         const ts = fmtSeconds(nowDate());
         let seq = Math.max(0, ...p.Approvers.filter((a) => a.NodeCode === code).map((a) => a.ApproverSeq));
-        users.forEach((u) => p.Approvers.push({ NodeCode: code, ApproverSeq: ++seq, ApproveRole: null, ApproveUser_No: u, Source: 'PARALLEL_ADD', IsActive: true, insert_dt: ts, insert_user: actor }));
+        users.forEach((u) => p.Approvers.push({ ...newApprover(++seq), ApproveUser_No: u, NodeCode: code, Source: 'PARALLEL_ADD', IsActive: true, insert_dt: ts, insert_user: actor }));
         n.ApproveMode = 'AndSign';
         addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'PARALLEL_ADD', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, SignComment: comment || null, SignTime: ts });
         const t = now();

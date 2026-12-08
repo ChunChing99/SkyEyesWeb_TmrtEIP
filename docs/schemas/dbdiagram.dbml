@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 54 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 60 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -206,21 +206,56 @@ Table SYS_tbDelegate {
 }
 
 // ---------------------------------------------------------------------------
-// 行事曆資料表（模組代碼 CAL；目前僅主檔，事件等資料表待後續補上）
+// 行事曆資料表（模組代碼 CAL；目前為自訂群組主檔與成員表、行事曆主檔與使用者顯示設定表，事件等資料表待後續補上）
 // ---------------------------------------------------------------------------
+
+Table CAL_tbCustomGroup [headercolor: #d35400] {
+  Id integer [pk, increment, note: '流水號']
+  Name varchar(50) [not null, note: '群組名稱']
+  Description varchar(200) [note: '群組說明']
+  Owner_User_No varchar(20) [not null, note: '群組擁有者（建立者）帳號 (FK: SYS_tbUser.User_No)']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用代替刪除，停用時群組內所有行事曆皆不顯示']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Indexes {
+    Owner_User_No
+  }
+
+  Note: '使用者自訂群組主檔；一個群組可有多本 CUSTOM 行事曆（CAL_tbCalendar.CustomGroup_id），成員記錄於 CAL_tbCustomGroupMember 並共用；不使用 SYS_tbGroup，不屬於群組授權'
+}
+
+Table CAL_tbCustomGroupMember [headercolor: #d35400] {
+  CustomGroup_id integer [pk, not null, note: '自訂群組 id (FK: CAL_tbCustomGroup.Id)']
+  User_No varchar(20) [pk, not null, note: '成員帳號 (FK: SYS_tbUser.User_No)']
+  Permission varchar(10) [not null, default: 'READ', note: 'READ（僅瀏覽）/EDIT（可新增、修改事件）；套用於群組內所有 CUSTOM 行事曆']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '加入時間']
+  insert_user varchar(20) [note: '加入成員的操作人員']
+
+  Indexes {
+    User_No
+  }
+
+  Note: '使用者自訂群組成員表；擁有者記錄於 CAL_tbCustomGroup.Owner_User_No，不另列於本表；移出成員直接刪除，成員離職以 SYS_tbUser.IsActive 過濾'
+}
 
 Table CAL_tbCalendar [headercolor: #d35400] {
   Id integer [pk, increment, note: '流水號']
   Name varchar(50) [not null, note: '行事曆名稱']
   Description varchar(200) [note: '行事曆說明']
-  CalendarType varchar(10) [not null, note: 'PERSONAL/ORG/GROUP/PUBLIC/RESOURCE；決定唯一可填的歸屬欄位']
-  User_No varchar(20) [note: 'CalendarType=PERSONAL 時的擁有者帳號 (FK: SYS_tbUser.User_No)']
+  CalendarType varchar(10) [not null, note: 'PERSONAL/ORG/GROUP（權限群組）/CUSTOM（使用者自訂群組）/PUBLIC/RESOURCE；決定唯一可填的歸屬欄位']
+  User_No varchar(20) [note: 'CalendarType=PERSONAL 時的擁有者帳號 (FK: SYS_tbUser.User_No)；其他類型為 NULL']
   Org_id integer [note: 'CalendarType=ORG 時的所屬組織 id (FK: SYS_tbOrg.Id)']
-  UserGroup_id integer [note: 'CalendarType=GROUP 時的所屬群組 id (FK: SYS_tbGroup.Id)']
+  UserGroup_id integer [note: 'CalendarType=GROUP 時的所屬權限群組 id (FK: SYS_tbGroup.Id)']
+  CustomGroup_id integer [note: 'CalendarType=CUSTOM 時的所屬使用者自訂群組 id (FK: CAL_tbCustomGroup.Id)；一個群組可有多本']
   Resource_id integer [note: 'CalendarType=RESOURCE 時對應的資源 id (FK: RES_tbResource.Id)；每項資源最多一本']
-  Color varchar(7) [note: '顯示顏色 #RRGGBB；NULL 時由前端依類型給預設色']
+  Color varchar(7) [note: '預設顯示顏色 #RRGGBB；使用者可於 CAL_tbCalendarUserSetting 自訂；皆為 NULL 時由前端依類型給預設色']
   IsDefault boolean [not null, default: false, note: '是否為預設個人行事曆；僅 PERSONAL 可為 true，每人最多一本']
-  Ord integer [not null, default: 0, note: '排序']
+  Ord integer [not null, default: 0, note: '預設排序；使用者可於 CAL_tbCalendarUserSetting 自訂']
   Enabled boolean [not null, default: true, note: '是否啟用；停用代替刪除']
   update_dt timestamp [note: '更新時間']
   update_user varchar(20) [note: '更新人員']
@@ -231,9 +266,24 @@ Table CAL_tbCalendar [headercolor: #d35400] {
     User_No
     Org_id
     UserGroup_id
+    CustomGroup_id
   }
 
-  Note: '行事曆主檔；RESOURCE 行事曆顯示預約類資源的借用時段，事件由資源管理模組自動寫入，審核中即顯示並鎖定時段；CalendarType 與歸屬欄位的 CHECK、預設／資源行事曆部分唯一索引詳 PostgreSQL DDL'
+  Note: '行事曆主檔；RESOURCE 行事曆顯示預約類資源的借用時段，事件由資源管理模組自動寫入，審核中即顯示並鎖定時段；CUSTOM 屬於使用者自訂群組（CustomGroup_id），擁有者與成員依 CAL_tbCustomGroup／CAL_tbCustomGroupMember，不屬於群組授權；CalendarType 與歸屬欄位的 CHECK、預設／資源行事曆部分唯一索引詳 PostgreSQL DDL'
+}
+
+Table CAL_tbCalendarUserSetting [headercolor: #d35400] {
+  User_No varchar(20) [pk, not null, note: '使用者帳號 (FK: SYS_tbUser.User_No)']
+  Calendar_id integer [pk, not null, note: '行事曆 id (FK: CAL_tbCalendar.Id)']
+  IsVisible boolean [not null, default: true, note: '是否顯示在該使用者的行事曆畫面']
+  Color varchar(7) [note: '使用者自訂顏色 #RRGGBB；NULL 時沿用 CAL_tbCalendar.Color']
+  Ord integer [note: '使用者自訂排序；NULL 時沿用 CAL_tbCalendar.Ord']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '使用者行事曆顯示設定表；以每本行事曆為單位（PERSONAL／PUBLIC 一對一，GROUP／CUSTOM／ORG／RESOURCE 一對多；同一自訂群組的多本行事曆各自設定）；無設定列時視為顯示並沿用行事曆的 Color／Ord；不代表存取權'
 }
 
 // ---------------------------------------------------------------------------
@@ -633,9 +683,9 @@ Table WF_tbDefineGatewayGroup [headercolor: #16a085] {
   DefineId varchar(40) [pk, not null, note: '流程定義代碼 (PK，與 VersionNo 組成 FK: WF_tbDefineProcess)']
   VersionNo integer [pk, not null, note: '流程版本號 (PK，與 DefineId 組成 FK: WF_tbDefineProcess)']
   GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼，同一流程版本下唯一']
-  SplitNodeCode varchar(20) [not null, note: '分流開始 Gateway X (FK: WF_tbDefineNode)']
+  SplitNodeCode varchar(20) [not null, note: '分流開始節點 X (FK: WF_tbDefineNode)；AND 時為 Gateway，XOR 時為 Condition']
   GatewayNodeCode varchar(20) [not null, note: '合流 Gateway Y (FK: WF_tbDefineNode)']
-  JoinMode varchar(20) [not null, default: 'AND', note: '合流規則；目前僅支援 AND，等待節點皆成功完成']
+  JoinMode varchar(20) [not null, default: 'AND', note: '合流規則：AND(平行分流，等待節點皆成功完成)/XOR(擇一合流，條件分歧選取分支的等待節點完成即合流)']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
   insert_user varchar(20) [note: '建立人員']
   update_dt timestamp [note: '最後修改時間']
@@ -646,7 +696,7 @@ Table WF_tbDefineGatewayGroup [headercolor: #16a085] {
     (DefineId, VersionNo, GatewayNodeCode) [unique]
   }
 
-  Note: '設計期 Gateway 群組；明確配對分流 X 與合流 Y；兩者須為不同 Gateway 節點；每群組至少一個等待端點，另列 WF_tbDefineGatewayGroupNode；發行前由應用層驗證分支可達性、等待端點完整性與巢狀群組'
+  Note: '設計期 Gateway 群組；明確配對分流 X 與合流 Y；Y 須為 Gateway，X 於 AND 為 Gateway、XOR 為 Condition；每群組至少一個等待端點，另列 WF_tbDefineGatewayGroupNode；發行前由應用層驗證分支可達性、等待端點完整性與巢狀群組'
 }
 
 Table WF_tbDefineGatewayGroupNode [headercolor: #16a085] {
@@ -802,9 +852,9 @@ Table WF_ttProcessNode [headercolor: #16a085] {
 Table WF_ttProcessGatewayGroup [headercolor: #16a085] {
   Id varchar(40) [pk, not null, note: '所屬流程實例鍵 (FK: WF_ttProcess.Id)']
   GatewayGroupCode varchar(20) [pk, not null, note: 'Gateway 群組代碼，複製自流程版本']
-  SplitNodeCode varchar(20) [not null, note: '分流開始 Gateway X (FK: WF_ttProcessNode)']
+  SplitNodeCode varchar(20) [not null, note: '分流開始節點 X (FK: WF_ttProcessNode)；AND 時為 Gateway，XOR 時為 Condition']
   GatewayNodeCode varchar(20) [not null, note: '合流 Gateway Y (FK: WF_ttProcessNode)']
-  JoinMode varchar(20) [not null, note: '合流規則快照；目前為 AND']
+  JoinMode varchar(20) [not null, note: '合流規則快照：AND(平行分流)/XOR(擇一合流)']
   insert_dt timestamp [not null, default: `now()`, note: '建立時間']
   insert_user varchar(20) [note: '建立人員']
 
@@ -1081,6 +1131,88 @@ Table KM_ttKnowledgeVersionPermission [headercolor: #2980b9] {
 }
 
 // ---------------------------------------------------------------------------
+// 書表報表資料表（RPT_tt{NNN}_*，NNN 為 3 碼書表編號；資料欄位以 A~Z 命名）
+// ---------------------------------------------------------------------------
+
+Table RPT_tbReportType [headercolor: #c0392b] {
+  ReportType varchar(10) [pk, note: '書表類型，如 3-1、3-2、5-1']
+  Name varchar(100) [not null, note: '書表名稱']
+  ResponsibleOrg_id integer [not null, note: '專責單位 (FK: SYS_tbOrg.Id)']
+  Ord integer [not null, default: 0, note: '排序']
+  Enabled boolean [not null, default: true, note: '是否啟用；停用後不可再產生新書表']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '書表類型設定表；每種書表類型的專責單位'
+}
+
+Table RPT_tbReport [headercolor: #c0392b] {
+  DocType varchar(4) [not null, default: 'RPT', note: '書表類型碼，固定為 RPT']
+  OrgCode varchar(10) [not null, note: '專責單位代碼；自動帶入 RPT_tbReportType 專責單位的 SYS_tbOrg.Code；無法參照時為 GLOBAL']
+  PeriodKey varchar(8) [not null, note: '日期序列碼 YYYYMMDD']
+  Seq integer [not null, note: '動態流水號']
+  ReportId varchar(40) [not null, unique, note: '由 PK 四欄計算產生，如 RPT-HR-20261208-0001']
+  DataYear smallint [not null, note: '資料年度，西元年']
+  DataMonth smallint [not null, note: '資料月份，1~12']
+  ReportType varchar(10) [not null, note: '書表類型 (FK: RPT_tbReportType.ReportType)']
+  SignStatus varchar(15) [not null, default: 'DRAFT', note: 'DRAFT／IN_PROGRESS／APPROVED／WITHDRAWN']
+  Process_Id varchar(40) [unique, note: '送簽的電子簽核流程；DRAFT 為 NULL，其他狀態必填']
+  GenerateUser_No varchar(20) [not null, note: '書表生成的帳號']
+  Generate_dt timestamp [not null, default: `now()`, note: '書表生成時間']
+  ContentHtml text [not null, note: '書表內容（HTML），從 raw data 客製產生；送簽後不得修改']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DocType, OrgCode, PeriodKey, Seq) [pk]
+    (ReportType, DataYear, DataMonth) [name: 'uq_rpt_tbreport_inprogress', note: '部分唯一索引 WHERE SignStatus = IN_PROGRESS']
+    (DataYear, DataMonth, ReportType)
+  }
+
+  Note: '書表主檔；同一書表類型＋年月同時最多一筆簽核中，簽核完成或未送簽者可再送'
+}
+
+Table RPT_tt001_HR [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '在職人員預算員額']
+  B varchar(20) [note: '在職人員現有人力']
+  C varchar(20) [note: '用人率']
+  D varchar(20) [note: '身障法定應進用人數']
+  E varchar(20) [note: '身障實際進用人數']
+  F varchar(20) [note: '身障加權人數']
+  G varchar(20) [note: '身障比例(加權)']
+  H varchar(20) [note: '原住民法定應進用人數']
+  I varchar(20) [note: '原住民實際進用人數']
+  J varchar(20) [note: '原住民比例']
+  K varchar(20) [note: '期初人數']
+  L varchar(20) [note: '進用人數']
+  M varchar(20) [note: '離職人數']
+  N varchar(20) [note: '離職率']
+  O varchar(20) [note: '加班人數']
+  P varchar(20) [note: '每人每月平均加班時數']
+  Q varchar(20) [note: '經管加班總時數']
+  R varchar(20) [note: '運務加班總時數']
+  S varchar(20) [note: '維修加班總時數']
+  T varchar(20) [note: '加班總時數合計']
+  U varchar(20) [note: '總經歷工時']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '人力資源月報原始資料表（書表編號 001：人力資源月報）'
+}
+
+// ---------------------------------------------------------------------------
 // 系統交易/紀錄表
 // ---------------------------------------------------------------------------
 
@@ -1217,7 +1349,13 @@ Ref: SYS_tbDelegate.Delegator_User_No > SYS_tbUser.User_No // 被代理人（委
 Ref: SYS_tbDelegate.Delegate_User_No > SYS_tbUser.User_No // 代理人
 Ref: CAL_tbCalendar.User_No > SYS_tbUser.User_No // 個人行事曆擁有者
 Ref: CAL_tbCalendar.Org_id > SYS_tbOrg.Id // 組織行事曆所屬組織
-Ref: CAL_tbCalendar.UserGroup_id > SYS_tbGroup.Id // 群組行事曆所屬群組
+Ref: CAL_tbCalendar.UserGroup_id > SYS_tbGroup.Id // 權限群組行事曆所屬群組
+Ref: CAL_tbCalendar.CustomGroup_id > CAL_tbCustomGroup.Id // 自訂群組行事曆所屬自訂群組（一個群組可有多本）
+Ref: CAL_tbCustomGroup.Owner_User_No > SYS_tbUser.User_No // 自訂群組擁有者
+Ref: CAL_tbCustomGroupMember.CustomGroup_id > CAL_tbCustomGroup.Id // 成員所屬自訂群組
+Ref: CAL_tbCustomGroupMember.User_No > SYS_tbUser.User_No // 自訂群組成員
+Ref: CAL_tbCalendarUserSetting.User_No > SYS_tbUser.User_No // 顯示設定所屬使用者
+Ref: CAL_tbCalendarUserSetting.Calendar_id > CAL_tbCalendar.Id // 顯示設定對象行事曆
 Ref: CAL_tbCalendar.Resource_id > RES_tbResource.Id // 資源行事曆（每項預約類資源最多一本，由部分唯一索引保證）
 Ref: RES_tbResourceUnavailable.Resource_id > RES_tbResource.Id // 資源暫停借用時段
 Ref: RES_ttResourceRequest.(Resource_id, ResourceType, UsageMode) > RES_tbResource.(Id, ResourceType, UsageMode) // 預約的資源（須為本單類別、BOOKING 類）
@@ -1292,6 +1430,11 @@ Ref: WF_tbUserCertBinding.User_No > SYS_tbUser.User_No // 綁定的簽核帳號
 Ref: WF_tbUserCertBinding.EndUser_No > SYS_tbUser.User_No // 執行結束綁定的人員；系統自動處理時為 NULL
 Ref: KM_tbCategory.ParentId > KM_tbCategory.Id // 知識分類自我參考（0=頂層，未建立實體 FK）
 Ref: KM_tbKnowledge.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 知識編號沿用統一發號結果
+Ref: RPT_tbReport.(DocType, OrgCode, PeriodKey, Seq) > SYS_ttIssuedSerialNumber.(DocType, OrgCode, PeriodKey, Seq) // 書表編號沿用統一發號結果
+Ref: RPT_tbReport.Process_Id - WF_ttProcess.Id // 書表送簽流程
+Ref: RPT_tbReport.GenerateUser_No > SYS_tbUser.User_No // 書表生成帳號
+Ref: RPT_tbReport.ReportType > RPT_tbReportType.ReportType // 書表類型
+Ref: RPT_tbReportType.ResponsibleOrg_id > SYS_tbOrg.Id // 書表類型專責單位
 Ref: KM_ttKnowledgeVersion.KnowledgeId > KM_tbKnowledge.KnowledgeId // 版本所屬知識
 Ref: KM_tbKnowledge.(KnowledgeId, PublishedVersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 主檔目前上架版本（DEFERRABLE）
 Ref: KM_ttKnowledgeVersion.Category_id > KM_tbCategory.Id // 版本所屬分類
@@ -1339,7 +1482,10 @@ TableGroup 代理人資料表 {
 }
 
 TableGroup 行事曆資料表 {
+  CAL_tbCustomGroup
+  CAL_tbCustomGroupMember
   CAL_tbCalendar
+  CAL_tbCalendarUserSetting
 }
 
 TableGroup 資源管理資料表 {
@@ -1383,6 +1529,12 @@ TableGroup 知識管理資料表 {
   KM_ttKnowledgeVersionTag
   KM_ttKnowledgeVersionPermission
   KM_ttKnowledgeLog
+}
+
+TableGroup 書表報表資料表 {
+  RPT_tbReportType
+  RPT_tbReport
+  RPT_tt001_HR
 }
 
 TableGroup 排程資料表 {

@@ -15,6 +15,10 @@ export type TimeoutAction = 'RETURN_TO_INITIATOR' | 'FORWARD_TO_SUPERIOR' | 'AUT
 export type FieldType = 'InputText' | 'InputNumber' | 'Select' | 'MultiSelect' | 'Textarea' | 'DatePicker' | 'FileUpload';
 export type DateMode = 'Date' | 'DateTime' | 'Time';
 export type InitiatorTargetType = 'ALL' | 'USER' | 'GROUP' | 'ORG';
+/** WF_tbDefineGatewayGroup.JoinMode：AND＝平行分流全數完成後合流；XOR＝條件分歧擇一分支，選取的分支完成即合流 */
+export type JoinMode = 'AND' | 'XOR';
+/** WF_tbDefineNodeApprover.ApproverType：簽核（Notify 時為被知會）對象類型 */
+export type ApproverType = 'USER' | 'INITIATOR_MGR' | 'INITIATOR_UPPER_MGR' | 'ORG_RANK' | 'ORG_MGR' | 'ORG_ALL';
 
 export interface NodeTypeInfo {
     label: string;
@@ -45,7 +49,32 @@ export const APPROVE_MODES: Record<ApproveMode, string> = {
 };
 
 /** TimeoutAction 為 NULL 時的顯示文字：逾時不動作（不自動處理、不寫入 TIMEOUT 事件） */
+export const JOIN_MODES: Record<JoinMode, { label: string; short: string; splitLabel: string }> = {
+    AND: { label: '全數完成後合流（AND）', short: '合流', splitLabel: '分流開始 Gateway（X）' },
+    XOR: { label: '擇一合流（XOR）', short: '擇一合流', splitLabel: '分流條件分歧（X）' }
+};
+
 export const TIMEOUT_ACTION_NONE_LABEL = '不動作';
+
+export interface ApproverTypeInfo {
+    label: string;
+    /** 解析方式說明（屬性面板提示） */
+    hint: string;
+    needUser: boolean;
+    needOrg: boolean;
+    needRank: boolean;
+    needLevel: boolean;
+}
+
+/** 對象類型與必填欄位（對應 CHECK 約束：只填該類型所需欄位，其餘必須為 NULL） */
+export const APPROVER_TYPES: Record<ApproverType, ApproverTypeInfo> = {
+    USER: { label: '指定人員', hint: '固定由該帳號簽核；帳號已停用則不產生人員', needUser: true, needOrg: false, needRank: false, needLevel: false },
+    INITIATOR_MGR: { label: '發起人主管', hint: '取發起部門的主管；發起人即為主管或該部門未設主管時，往上層單位尋找', needUser: false, needOrg: false, needRank: false, needLevel: false },
+    INITIATOR_UPPER_MGR: { label: '發起部門往上某級主管', hint: '從發起部門本身往上，找到第一個指定層級的單位並取其主管；找不到該層級則跳過', needUser: false, needOrg: false, needRank: false, needLevel: true },
+    ORG_RANK: { label: '某部門某職級', hint: '該部門（不含下層單位）具該職級有效任職的所有人員；職級須完全相符', needUser: false, needOrg: true, needRank: true, needLevel: false },
+    ORG_MGR: { label: '某部門主管', hint: '該部門（不含下層單位）的主管；未設主管則不產生人員', needUser: false, needOrg: true, needRank: false, needLevel: false },
+    ORG_ALL: { label: '某部門全體', hint: '該部門（不含下層單位）所有有效任職人員（含兼任）；搭配或簽一人同意即可、會簽須全體同意', needUser: false, needOrg: true, needRank: false, needLevel: false }
+};
 
 export const TIMEOUT_ACTIONS: Record<TimeoutAction, string> = {
     RETURN_TO_INITIATOR: '退回發起人',
@@ -177,11 +206,18 @@ export interface WfNodeCondition {
     default: string | null;
 }
 
-/** WF_tbDefineNodeApprover：關卡簽核人／知會對象；ApproveRole 與 ApproveUser_No 每筆擇一 */
+/** WF_tbDefineNodeApprover：關卡簽核人／知會對象；依 ApproverType 只填該類型所需欄位，其餘為 NULL */
 export interface WfDefineNodeApprover {
     ApproverSeq: number;
-    ApproveRole: string | null;
+    ApproverType: ApproverType;
+    /** USER：指定人員 */
     ApproveUser_No: string | null;
+    /** ORG_RANK／ORG_MGR／ORG_ALL：指定部門（SYS_tbOrg.Id，不含下層單位） */
+    ApproveOrg_id: number | null;
+    /** ORG_RANK：指定職級（SYS_tcRank.Id） */
+    ApproveRank_id: number | null;
+    /** INITIATOR_UPPER_MGR：目標單位層級（SYS_tbOrg.OrgLevel 1～7） */
+    ApproveOrgLevel: number | null;
 }
 
 /** WF_tbDefineGatewayGroupNode：合流 Gateway 前需完成的分支末端節點 */
@@ -190,12 +226,12 @@ export interface WfDefineGatewayGroupNode {
     WaitNodeSeq: number;
 }
 
-/** 前端組合：Gateway 群組及其等待端點 */
+/** 前端組合：Gateway 群組及其等待端點；AND 的分流點為 Gateway，XOR 的分流點為條件分歧 */
 export interface WfDefineGatewayGroup {
     GatewayGroupCode: string;
     SplitNodeCode: string | null;
     GatewayNodeCode: string | null;
-    JoinMode: 'AND';
+    JoinMode: JoinMode;
     WaitNodes: WfDefineGatewayGroupNode[];
 }
 
@@ -257,24 +293,33 @@ export interface WfDefineDetail extends WfDefine {
 
 //#endregion
 
-//#region 參考資料（正式版由 SYS_tbUser / SYS_tbGroup / SYS_tbOrg 與程式碼定義的角色清單提供）
+//#region 參考資料（正式版由 SYS_tbUser / SYS_tbGroup / SYS_tbOrg / SYS_tcRank 提供）
 
 export interface Option<T = string> {
     label: string;
     value: T;
 }
 
-/** 簽核角色代碼：由程式碼定義，非資料庫 FK */
-export const ROLE_OPTIONS: Option[] = [
-    { label: '直屬主管', value: 'DIRECT_MGR' },
-    { label: '課長', value: 'SECT_CHIEF' },
-    { label: '部門經理', value: 'DEPT_MGR' },
-    { label: '處長', value: 'DIV_HEAD' },
-    { label: '總經理', value: 'GM' },
-    { label: '財務承辦', value: 'FIN_STAFF' },
-    { label: '資訊承辦', value: 'IT_STAFF' },
-    { label: '總務承辦', value: 'GA_STAFF' },
-    { label: '人資承辦', value: 'HR_STAFF' }
+/** 職級（SYS_tcRank）；ORG_RANK 以 Id 完全相符判斷，Level 不作為簽核層級 */
+export const RANK_OPTIONS: Option<number>[] = [
+    { label: '總經理', value: 1 },
+    { label: '處長', value: 2 },
+    { label: '經理', value: 3 },
+    { label: '課長', value: 4 },
+    { label: '代理課長', value: 5 },
+    { label: '工程師', value: 6 },
+    { label: '承辦', value: 7 }
+];
+
+/** 單位層級（SYS_tbOrg.OrgLevel，CHECK 1～7）；INITIATOR_UPPER_MGR 使用 */
+export const ORG_LEVEL_OPTIONS: Option<number>[] = [
+    { label: '1 董事長級', value: 1 },
+    { label: '2 總經理級', value: 2 },
+    { label: '3 副總經理級', value: 3 },
+    { label: '4 處級（處／稽核室）', value: 4 },
+    { label: '5 課級（課／廠／中心）', value: 5 },
+    { label: '6 組級（組／段）', value: 6 },
+    { label: '7 股級', value: 7 }
 ];
 
 export const USER_OPTIONS: Option[] = [
@@ -331,19 +376,65 @@ export const OPTION_TABLES: Record<string, Option[]> = {
     SYS_tbOrg: ORG_OPTIONS.map((x) => ({ label: x.label, value: String(x.value) }))
 };
 
-export function roleLabel(code: string | null): string {
-    return ROLE_OPTIONS.find((x) => x.value === code)?.label ?? code ?? '';
+export function orgLabel(id: number | null): string {
+    return ORG_OPTIONS.find((x) => x.value === id)?.label ?? (id === null ? '' : String(id));
+}
+
+export function rankLabel(id: number | null): string {
+    return RANK_OPTIONS.find((x) => x.value === id)?.label ?? (id === null ? '' : String(id));
+}
+
+/** 層級名稱（不含數字前綴，例如「處級（處／稽核室）」） */
+export function orgLevelLabel(level: number | null): string {
+    return ORG_LEVEL_OPTIONS.find((x) => x.value === level)?.label.replace(/^\d+\s*/, '') ?? (level === null ? '' : `第 ${level} 級`);
 }
 
 export function userLabel(no: string | null): string {
     return USER_OPTIONS.find((x) => x.value === no)?.label ?? no ?? '';
 }
 
-/** ApproveRole／ApproveUser_No 每筆擇一（同時填寫會被流程檢查列為錯誤） */
+/** 建立指定類型的空白設定（只保留該類型所需欄位） */
+export function newApprover(seq: number, type: ApproverType = 'USER'): WfDefineNodeApprover {
+    return { ApproverSeq: seq, ApproverType: type, ApproveUser_No: null, ApproveOrg_id: null, ApproveRank_id: null, ApproveOrgLevel: null };
+}
+
+/** 切換對象類型時，清除新類型用不到的欄位（對應 CHECK 約束） */
+export function normalizeApprover(a: WfDefineNodeApprover) {
+    const info = APPROVER_TYPES[a.ApproverType];
+    if (!info.needUser) a.ApproveUser_No = null;
+    if (!info.needOrg) a.ApproveOrg_id = null;
+    if (!info.needRank) a.ApproveRank_id = null;
+    if (!info.needLevel) a.ApproveOrgLevel = null;
+}
+
+/** 該類型所需欄位是否都已填寫 */
+export function approverComplete(a: WfDefineNodeApprover): boolean {
+    const info = APPROVER_TYPES[a.ApproverType];
+    return (!info.needUser || !!a.ApproveUser_No) && (!info.needOrg || a.ApproveOrg_id !== null) && (!info.needRank || a.ApproveRank_id !== null) && (!info.needLevel || a.ApproveOrgLevel !== null);
+}
+
+/** 用於檢查重複設定的鍵值 */
+export function approverKey(a: WfDefineNodeApprover): string {
+    return [a.ApproverType, a.ApproveUser_No, a.ApproveOrg_id, a.ApproveRank_id, a.ApproveOrgLevel].join('|');
+}
+
 export function approverText(a: WfDefineNodeApprover): string {
-    if (a.ApproveRole && a.ApproveUser_No) return `角色與人員重複設定（請擇一）`;
-    if (a.ApproveRole) return `角色：${roleLabel(a.ApproveRole)}`;
-    return `人員：${userLabel(a.ApproveUser_No)}`;
+    const unset = '（未指定）';
+    const org = a.ApproveOrg_id !== null ? orgLabel(a.ApproveOrg_id) : unset;
+    switch (a.ApproverType) {
+        case 'USER':
+            return `人員：${a.ApproveUser_No ? userLabel(a.ApproveUser_No) : unset}`;
+        case 'INITIATOR_MGR':
+            return '發起人主管';
+        case 'INITIATOR_UPPER_MGR':
+            return `發起部門往上：${a.ApproveOrgLevel !== null ? orgLevelLabel(a.ApproveOrgLevel) : unset}主管`;
+        case 'ORG_RANK':
+            return `部門職級：${org}・${a.ApproveRank_id !== null ? rankLabel(a.ApproveRank_id) : unset}`;
+        case 'ORG_MGR':
+            return `部門主管：${org}`;
+        case 'ORG_ALL':
+            return `部門全體：${org}`;
+    }
 }
 
 export function permissionText(p: WfInitiatorPermission): string {
@@ -598,13 +689,19 @@ export function conditionRuleText(rule: WfConditionRule, fields: WfDefineField[]
  * rules／default 結構、運算子、目標必須是本節點的直接下一關、欄位必須存在於表單（fields 有提供時），
  * 以及每個直接下一關都必須被某規則或 default 指到（否則該分支永遠不會被選取）。
  */
-export function conditionErrors(node: WfDefineNode, nodes: WfDefineNode[], fields: WfDefineField[] | null = null): string[] {
+/** 條件分歧的候選分支：直接下一關，但不含其擇一合流群組的合流 Gateway（合流 Gateway 的上一關也指向條件分歧） */
+export function conditionBranches(node: WfDefineNode, nodes: WfDefineNode[], gatewayGroups: WfDefineGatewayGroup[] = []): WfDefineNode[] {
+    const join = gatewayGroups.find((g) => g.SplitNodeCode === node.NodeCode)?.GatewayNodeCode;
+    return nodes.filter((n) => n.PrevNodeCode === node.NodeCode && n.NodeCode !== join);
+}
+
+export function conditionErrors(node: WfDefineNode, nodes: WfDefineNode[], fields: WfDefineField[] | null = null, gatewayGroups: WfDefineGatewayGroup[] = []): string[] {
     const e: string[] = [];
     const cond = node.ConditionJson as unknown;
     if (!cond || typeof cond !== 'object' || Array.isArray(cond)) return ['條件必須是 JSON 物件 { "rules": [...], "default": "NodeCode" }'];
     const { rules, default: def } = cond as { rules?: unknown; default?: unknown };
     if (!Array.isArray(rules)) return ['條件缺少 rules 陣列'];
-    const children = new Set(nodes.filter((n) => n.PrevNodeCode === node.NodeCode).map((n) => n.NodeCode));
+    const children = new Set(conditionBranches(node, nodes, gatewayGroups).map((n) => n.NodeCode));
     const targets = new Set<string>();
     const fieldCodes = fields ? new Set(fields.map((f) => f.FieldCode)) : null;
     rules.forEach((r: unknown, i) => {
@@ -717,6 +814,9 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
     const byCode = new Map(nodes.map((n) => [n.NodeCode, n]));
     const starts = nodes.filter((n) => n.NodeType === 'Start');
     const roots = nodes.filter((n) => !n.PrevNodeCode);
+    /** 節點是否位於群組的分流與合流之間（不含分流、合流本身） */
+    const insideGroup = (code: string, g: WfDefineGatewayGroup) =>
+        !!g.SplitNodeCode && !!g.GatewayNodeCode && code !== g.SplitNodeCode && isDescendantOrSelf(nodes, code, g.SplitNodeCode) && !isDescendantOrSelf(nodes, code, g.GatewayNodeCode);
 
     if (starts.length !== 1) issues.push({ severity: 'error', nodeCode: null, message: `流程必須有且只有一個「簽核發起」節點（目前 ${starts.length} 個）` });
     if (!nodes.some((n) => n.NodeType === 'End')) issues.push({ severity: 'error', nodeCode: null, message: '流程沒有「結案」節點' });
@@ -725,19 +825,20 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
     for (const n of nodes) {
         const info = NODE_TYPES[n.NodeType];
         if (!n.NodeName.trim()) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `關卡 ${n.NodeCode} 未輸入名稱` });
-        if (info.hasApprover && n.Approvers.some((a) => !a.ApproveRole && !a.ApproveUser_No)) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」有未填角色或人員的簽核人設定` });
-        if (info.hasApprover && n.Approvers.some((a) => a.ApproveRole && a.ApproveUser_No)) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」有同時設定角色與人員的簽核人，每筆只能擇一；需要多個對象請新增多筆` });
-        const targets = n.Approvers.map((a) => (a.ApproveRole ? `R:${a.ApproveRole}` : `U:${a.ApproveUser_No}`)).filter((t) => !t.endsWith(':null'));
-        if (new Set(targets).size !== targets.length) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `「${n.NodeName}」有重複的簽核角色或人員` });
+        if (info.hasApprover && n.Approvers.some((a) => !approverComplete(a))) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」有未填完整的簽核對象設定（依對象類型需指定人員、部門、職級或層級）` });
+        const targets = n.Approvers.filter(approverComplete).map(approverKey);
+        if (new Set(targets).size !== targets.length) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `「${n.NodeName}」有重複的簽核對象設定` });
         if (n.PrevNodeCode && !byCode.has(n.PrevNodeCode)) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的上一關卡 ${n.PrevNodeCode} 不存在` });
         if (n.RejectNodeCode && !byCode.has(n.RejectNodeCode)) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的退回關卡 ${n.RejectNodeCode} 不存在` });
         if (n.NodeType === 'Gateway' && n.RejectNodeCode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `網關「${n.NodeName}」不可設定退回關卡` });
         if (n.RejectNodeCode && byCode.get(n.RejectNodeCode)?.NodeType === 'Gateway') issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的退回關卡不可為網關` });
         if (n.NodeType === 'Condition') {
             if (n.RejectNodeCode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」不可設定退回關卡` });
-            conditionErrors(n, nodes, fields).forEach((message) => issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」：${message}` }));
-            if (gatewayGroups.some((g) => g.SplitNodeCode && g.GatewayNodeCode && isDescendantOrSelf(nodes, n.NodeCode, g.SplitNodeCode) && !isDescendantOrSelf(nodes, n.NodeCode, g.GatewayNodeCode))) {
-                issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」位於平行分流群組內；未選取的分支會被跳過，請確認合流等待節點不含被跳過的分支` });
+            conditionErrors(n, nodes, fields, gatewayGroups).forEach((message) => issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」：${message}` }));
+            // 群組內的條件分歧須自成擇一合流群組：未選取的分支不可作為外層群組的等待節點，分支也不可在群組內結案
+            const outer = gatewayGroups.find((g) => insideGroup(n.NodeCode, g));
+            if (outer && !gatewayGroups.some((g) => g.SplitNodeCode === n.NodeCode && g.JoinMode === 'XOR')) {
+                issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」位於群組 ${outer.GatewayGroupCode} 內，須建立擇一合流（XOR）群組，讓各分支先合流再回到 ${outer.GatewayGroupCode}` });
             }
         } else if (n.ConditionJson) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」不是條件分歧節點，不可設定條件` });
         if (n.RejectNodeCode && byCode.get(n.RejectNodeCode)?.NodeType === 'Condition') issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的退回關卡不可為條件分歧` });
@@ -745,6 +846,10 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
         if (info.hasApproveMode && !n.ApproveMode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」未指定過關規則` });
         if (info.hasApprover && n.Approvers.length === 0) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」尚未設定${n.NodeType === 'Notify' ? '知會對象' : '簽核人'}` });
         if (n.ApproveMode === 'Single' && n.Approvers.length > 1) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `「${n.NodeName}」為單人關卡，但設定了 ${n.Approvers.length} 筆簽核人` });
+        if (n.NodeType === 'End') {
+            const g = gatewayGroups.find((group) => insideGroup(n.NodeCode, group));
+            if (g) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `結案「${n.NodeName}」位於群組 ${g.GatewayGroupCode} 的分支內；分支須於合流後才可結案` });
+        }
         if (n.NodeType === 'End' && nodes.some((c) => c.PrevNodeCode === n.NodeCode)) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `結案節點「${n.NodeName}」之後還有關卡` });
 
         // 葉節點（沒有下一關）除了結案與知會（非阻塞分支）外，都會讓流程停在該處
@@ -776,7 +881,10 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
     for (const group of gatewayGroups) {
         const split = group.SplitNodeCode ? byCode.get(group.SplitNodeCode) : undefined;
         const join = group.GatewayNodeCode ? byCode.get(group.GatewayNodeCode) : undefined;
-        if (!split || split.NodeType !== 'Gateway') issues.push({ severity: 'error', nodeCode: group.SplitNodeCode, message: `Gateway 群組 ${group.GatewayGroupCode} 未指定有效的分流 Gateway` });
+        const splitType: NodeType = group.JoinMode === 'XOR' ? 'Condition' : 'Gateway';
+        if (!split || split.NodeType !== splitType) {
+            issues.push({ severity: 'error', nodeCode: group.SplitNodeCode, message: `Gateway 群組 ${group.GatewayGroupCode}（${JOIN_MODES[group.JoinMode].label}）未指定有效的${group.JoinMode === 'XOR' ? '分流條件分歧' : '分流 Gateway'}` });
+        }
         if (!join || join.NodeType !== 'Gateway') issues.push({ severity: 'error', nodeCode: group.GatewayNodeCode, message: `Gateway 群組 ${group.GatewayGroupCode} 未指定有效的合流 Gateway` });
         if (group.SplitNodeCode && group.GatewayNodeCode && group.SplitNodeCode === group.GatewayNodeCode) {
             issues.push({ severity: 'error', nodeCode: group.SplitNodeCode, message: `Gateway 群組 ${group.GatewayGroupCode} 的分流與合流節點不可相同` });
@@ -872,7 +980,7 @@ export function formatIssuedCode(docType: string, orgCode: string, periodKey: st
     return [docType, orgCode, periodKey, seqText].filter((part) => part !== '').join('-');
 }
 
-type NodeSeed = [code: string, name: string, type: NodeType, prev: string | null, reject: string | null, mode: ApproveMode | null, approvers: [role: string | null, user: string | null][], condition?: WfNodeCondition];
+type NodeSeed = [code: string, name: string, type: NodeType, prev: string | null, reject: string | null, mode: ApproveMode | null, approvers: Partial<WfDefineNodeApprover>[], condition?: WfNodeCondition];
 
 function buildNodes(seeds: NodeSeed[]): WfDefineNode[] {
     const nodes = seeds.map<WfDefineNode>(([code, name, type, prev, reject, mode, approvers, condition]) => ({
@@ -887,7 +995,7 @@ function buildNodes(seeds: NodeSeed[]): WfDefineNode[] {
         TimeoutAction: 'RETURN_TO_INITIATOR',
         IsDigitalSignature: false,
         ConditionJson: condition ?? null,
-        Approvers: approvers.map(([role, user], i) => ({ ApproverSeq: i + 1, ApproveRole: role, ApproveUser_No: user }))
+        Approvers: approvers.map((a, i) => ({ ...newApprover(i + 1), ...a }))
     }));
     recalcNodeSeq(nodes);
     return nodes;
@@ -919,13 +1027,13 @@ function purchaseNodes(): WfDefineNode[] {
     return buildNodes([
         ['A', '簽核發起', 'Start', null, null, null, []],
         ['B', '發起人處理', 'Initiator', 'A', null, null, []],
-        ['C', '課長審核', 'Approve', 'B', 'B', 'Single', [['SECT_CHIEF', null]]],
+        ['C', '課長審核', 'Approve', 'B', 'B', 'Single', [{ ApproverType: 'ORG_RANK', ApproveOrg_id: 30, ApproveRank_id: 4 }]],
         ['D', '分流', 'Gateway', 'C', null, null, []],
-        ['E', '財務處審核', 'Approve', 'D', 'B', 'OrSign', [['FIN_STAFF', null]]],
-        ['F', '資訊處審核', 'Approve', 'D', 'B', 'AndSign', [[null, 'E10021'], [null, 'E10035']]],
-        ['G', '知會總務處', 'Notify', 'D', null, null, [['GA_STAFF', null]]],
+        ['E', '財務處審核', 'Approve', 'D', 'B', 'OrSign', [{ ApproverType: 'ORG_ALL', ApproveOrg_id: 50 }]],
+        ['F', '資訊處審核', 'Approve', 'D', 'B', 'AndSign', [{ ApproverType: 'USER', ApproveUser_No: 'E10021' }, { ApproverType: 'USER', ApproveUser_No: 'E10035' }]],
+        ['G', '知會總務處', 'Notify', 'D', null, null, [{ ApproverType: 'ORG_MGR', ApproveOrg_id: 60 }]],
         ['H', '合流', 'Gateway', 'D', null, null, []],
-        ['I', '經理核決', 'Approve', 'H', 'C', 'Single', [['DEPT_MGR', null]]],
+        ['I', '經理核決', 'Approve', 'H', 'C', 'Single', [{ ApproverType: 'ORG_MGR', ApproveOrg_id: 40 }]],
         // 條件分歧：預估金額 ≥ 100 萬或特急件，加簽總經理核決；其餘直接結案
         [
             'J',
@@ -950,10 +1058,26 @@ function purchaseNodes(): WfDefineNode[] {
                 default: 'M'
             }
         ],
-        ['K', '總經理核決', 'Approve', 'J', 'C', 'Single', [['GM', null]]],
+        ['K', '總經理核決', 'Approve', 'J', 'C', 'Single', [{ ApproverType: 'INITIATOR_UPPER_MGR', ApproveOrgLevel: 2 }]],
         ['L', '結案', 'End', 'K', null, null, []],
         ['M', '結案', 'End', 'J', null, null, []]
     ]);
+}
+
+/** 採購申請單 v2 草稿：金額判斷改為擇一合流（XOR），兩條分支完成後於合流 Gateway 收攏，共用後段關卡 */
+function purchaseNodesV2(): WfDefineNode[] {
+    const nodes = purchaseNodes().filter((n) => !['L', 'M'].includes(n.NodeCode));
+    nodes.find((n) => n.NodeCode === 'J')!.ConditionJson!.default = 'N';
+    nodes.push(
+        ...buildNodes([
+            ['N', '財務處覆核', 'Approve', 'J', 'C', 'OrSign', [{ ApproverType: 'ORG_ALL', ApproveOrg_id: 50 }]],
+            ['O', '合流', 'Gateway', 'J', null, null, []],
+            ['P', '知會申請單位主管', 'Notify', 'O', null, null, [{ ApproverType: 'INITIATOR_MGR' }]],
+            ['Q', '結案', 'End', 'O', null, null, []]
+        ])
+    );
+    recalcNodeSeq(nodes);
+    return nodes;
 }
 
 function purchaseFields(): WfDefineField[] {
@@ -982,10 +1106,10 @@ function leaveNodes(withNotify: boolean): WfDefineNode[] {
     const seeds: NodeSeed[] = [
         ['A', '簽核發起', 'Start', null, null, null, []],
         ['B', '發起人處理', 'Initiator', 'A', null, null, []],
-        ['C', '直屬主管核准', 'Approve', 'B', 'B', 'Single', [['DIRECT_MGR', null]]],
+        ['C', '直屬主管核准', 'Approve', 'B', 'B', 'Single', [{ ApproverType: 'INITIATOR_MGR' }]],
         ['D', '結案', 'End', 'C', null, null, []]
     ];
-    if (withNotify) seeds.push(['E', '知會人資', 'Notify', 'C', null, null, [['HR_STAFF', null]]]);
+    if (withNotify) seeds.push(['E', '知會人資', 'Notify', 'C', null, null, [{ ApproverType: 'ORG_ALL', ApproveOrg_id: 20 }]]);
     return buildNodes(seeds);
 }
 
@@ -1004,7 +1128,7 @@ function drawingNodes(): WfDefineNode[] {
     return buildNodes([
         ['A', '簽核發起', 'Start', null, null, null, []],
         ['B', '發起人處理', 'Initiator', 'A', null, null, []],
-        ['C', '技術審查', 'Approve', 'B', 'B', 'AndSign', [[null, 'E30008'], ['DEPT_MGR', null]]],
+        ['C', '技術審查', 'Approve', 'B', 'B', 'AndSign', [{ ApproverType: 'USER', ApproveUser_No: 'E30008' }, { ApproverType: 'ORG_MGR', ApproveOrg_id: 40 }]],
         ['D', '處長核定', 'Approve', 'C', null, 'Single', []]
     ]);
 }
@@ -1066,6 +1190,10 @@ function seedDefines(): WfDefineDetail[] {
             [
                 version(1, '採購申請單', '一般採購申請；經課長審核後，財務處與資訊處平行審核並知會總務處，合流後由經理核決；金額 ≥ 100 萬或特急件再由總經理核決。', 45, purchaseNodes(), purchaseFields(), [
                     { GatewayGroupCode: 'G1', SplitNodeCode: 'D', GatewayNodeCode: 'H', JoinMode: 'AND', WaitNodes: [{ NodeCode: 'E', WaitNodeSeq: 1 }, { NodeCode: 'F', WaitNodeSeq: 2 }] }
+                ]),
+                version(2, '採購申請單', '草稿：金額判斷改為擇一合流（XOR）；≥ 100 萬或特急由總經理核決，其餘由財務處覆核，兩條分支合流後知會申請單位主管並結案。', null, purchaseNodesV2(), purchaseFields(), [
+                    { GatewayGroupCode: 'G1', SplitNodeCode: 'D', GatewayNodeCode: 'H', JoinMode: 'AND', WaitNodes: [{ NodeCode: 'E', WaitNodeSeq: 1 }, { NodeCode: 'F', WaitNodeSeq: 2 }] },
+                    { GatewayGroupCode: 'G2', SplitNodeCode: 'J', GatewayNodeCode: 'O', JoinMode: 'XOR', WaitNodes: [{ NodeCode: 'K', WaitNodeSeq: 1 }, { NodeCode: 'N', WaitNodeSeq: 2 }] }
                 ])
             ],
             [

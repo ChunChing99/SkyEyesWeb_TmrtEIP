@@ -23,6 +23,13 @@ const model = ref<MenuItem[]>([
         items: [{ label: '首頁', icon: 'pi pi-fw pi-home', to: '/home' }]
     },
     {
+        label: '行事曆',
+        items: [
+            // 行事曆：個人／自訂群組／組織／權限群組／全公司／資源行事曆（DEMO，可切換身分）
+            { label: '行事曆', icon: 'pi pi-fw pi-calendar', to: '/CAL/Calendar' }
+        ]
+    },
+    {
         label: '電子簽核',
         items: [
             // 簽核流程清單為電子簽核樣板的入口；設計頁由清單進入，不另列選單
@@ -48,6 +55,13 @@ const model = ref<MenuItem[]>([
             // 資源申請：預約／領用／我的申請／待我審核／總務辦理／暫停借用（DEMO，可切換身分）
             { label: '資源申請', icon: 'pi pi-fw pi-calendar-plus', to: '/RES/ResourceRequest' },
             { label: '用品領用', icon: 'pi pi-fw pi-box', to: '/RES/ResourceRequest?tab=supply' }
+        ]
+    },
+    {
+        label: '書表管理',
+        items: [
+            // 書表：raw data 維護 → HTML 書表產生 → 電子簽核送審（DEMO）
+            { label: '3-1人力統計', icon: 'pi pi-fw pi-users', to: '/RPT/HrStat' }
         ]
     },
     {

@@ -183,7 +183,8 @@ export interface DemoPosition {
     IsManager: boolean;
 }
 
-const ORGS: DemoOrg[] = [
+// 行事曆 DEMO（calDemoService.ts）共用同一份組織／任職資料
+export const ORGS: DemoOrg[] = [
     { Id: 1, Name: '總公司', ParentId: 0 },
     { Id: 10, Name: '資訊處', ParentId: 1 },
     { Id: 20, Name: '人資處', ParentId: 1 },
@@ -202,7 +203,7 @@ const USERS: DemoUser[] = [
 ];
 
 // 人資處、總務處刻意未設主管，示範「單位未設主管 → 改取上層組織主管」
-const POSITIONS: DemoPosition[] = [
+export const POSITIONS: DemoPosition[] = [
     { User_No: 'E00001', Org_id: 1, IsPrimary: true, IsManager: true },
     { User_No: 'E10021', Org_id: 10, IsPrimary: true, IsManager: false },
     { User_No: 'E10021', Org_id: 30, IsPrimary: false, IsManager: false }, // 兼任工務處

@@ -2,22 +2,29 @@
 // 關卡屬性面板：直接編輯選取中的 WF_tbDefineNode 與其 WF_tbDefineNodeApprover（即時套用，不另按儲存）。
 // 依 NodeType 決定可填欄位：Start/Gateway/Condition/Initiator/End 不配置簽核人；Gateway/Condition 也沒有退回關卡；
 // Condition（條件分歧）以 JSON 編輯 ConditionJson，依表單欄位條件擇一分支前進；
-// 每筆簽核人設定 ApproveRole／ApproveUser_No 擇一；
+// 每筆簽核對象依 ApproverType 只填該類型所需欄位（人員／部門／職級／層級），其餘為 NULL；
 // 僅 Approve 需指定 ApproveMode，其餘固定為 NULL。
 // node 為版本資料中的 reactive 物件，面板刻意就地修改（屬性面板即時生效），因此關閉 no-mutating-props。
 /* eslint-disable vue/no-mutating-props */
 import WfApproverPickerDialog, { type ApproverPickKind } from '@/components/wf/WfApproverPickerDialog.vue';
 import {
     APPROVE_MODES,
+    APPROVER_TYPES,
     NODE_TYPES,
+    ORG_LEVEL_OPTIONS,
+    RANK_OPTIONS,
     TIMEOUT_ACTIONS,
     TIMEOUT_ACTION_NONE_LABEL,
     CONDITION_OPS,
+    conditionBranches,
     conditionErrors,
     conditionRuleText,
-    roleLabel,
+    newApprover,
+    normalizeApprover,
+    orgLabel,
     userLabel,
     type ApproveMode,
+    type ApproverType,
     type NodeType,
     type TimeoutAction,
     type WfDefineField,
@@ -47,6 +54,7 @@ const emit = defineEmits<{
 const typeOptions = computed(() =>
     (Object.keys(NODE_TYPES) as NodeType[]).filter((k) => k !== 'Start' || props.node.NodeType === 'Start').map((k) => ({ label: NODE_TYPES[k].label, value: k }))
 );
+const approverTypeOptions = (Object.keys(APPROVER_TYPES) as ApproverType[]).map((k) => ({ label: APPROVER_TYPES[k].label, value: k }));
 const modeOptions = (Object.keys(APPROVE_MODES) as ApproveMode[]).map((k) => ({ label: APPROVE_MODES[k], value: k }));
 const timeoutOptions: { label: string; value: TimeoutAction | null }[] = [
     { label: TIMEOUT_ACTION_NONE_LABEL, value: null },
@@ -80,8 +88,9 @@ function onConditionInput(text: string | undefined) {
     }
 }
 
-const conditionIssues = computed(() => (isCondition.value ? conditionErrors(props.node, props.nodes, props.fields) : []));
-const childNodes = computed(() => props.nodes.filter((n) => n.PrevNodeCode === props.node.NodeCode));
+const conditionIssues = computed(() => (isCondition.value ? conditionErrors(props.node, props.nodes, props.fields, props.gatewayGroups) : []));
+/** 條件分歧的候選分支（不含擇一合流的合流 Gateway） */
+const childNodes = computed(() => conditionBranches(props.node, props.nodes, props.gatewayGroups));
 const nodeLabel = (code: string | null | undefined) => {
     const n = props.nodes.find((x) => x.NodeCode === code);
     return n ? `${n.NodeCode}｜${n.NodeName}` : (code ?? '（未指定）');
@@ -133,24 +142,29 @@ function onTypeChange() {
 }
 
 function addApprover() {
-    props.node.Approvers.push({ ApproverSeq: props.node.Approvers.length + 1, ApproveRole: null, ApproveUser_No: null });
+    props.node.Approvers.push(newApprover(props.node.Approvers.length + 1));
 }
 
-// 簽核對象：角色與人員分欄顯示但擇一設定（避免同列兩欄都填被解讀為 AND 條件），
-// 已指定其中一欄時另一欄鎖定，需先清除才能改設；清單以浮窗挑選並可搜尋
-const picker = ref<{ visible: boolean; kind: ApproverPickKind; target: WfDefineNodeApprover | null }>({ visible: false, kind: 'ROLE', target: null });
+// 簽核對象：先選對象類型（ApproverType），再依類型填寫所需欄位；人員與部門清單以浮窗挑選並可搜尋
+const picker = ref<{ visible: boolean; kind: ApproverPickKind; target: WfDefineNodeApprover | null }>({ visible: false, kind: 'USER', target: null });
 
 function openPicker(a: WfDefineNodeApprover, kind: ApproverPickKind) {
-    if (props.readonly || (kind === 'ROLE' ? a.ApproveUser_No : a.ApproveRole)) return;
+    if (props.readonly) return;
     picker.value = { visible: true, kind, target: a };
 }
 
 function onPick(code: string) {
     const a = picker.value.target;
     if (!a) return;
-    a.ApproveRole = picker.value.kind === 'ROLE' ? code : null;
-    a.ApproveUser_No = picker.value.kind === 'USER' ? code : null;
+    if (picker.value.kind === 'USER') a.ApproveUser_No = code;
+    else a.ApproveOrg_id = Number(code);
 }
+
+const pickerValue = computed(() => {
+    const a = picker.value.target;
+    if (!a) return null;
+    return picker.value.kind === 'USER' ? a.ApproveUser_No : a.ApproveOrg_id !== null ? String(a.ApproveOrg_id) : null;
+});
 
 function removeApprover(index: number) {
     props.node.Approvers.splice(index, 1);
@@ -164,7 +178,12 @@ function removeApprover(index: number) {
         <div class="flex items-center gap-2">
             <i :class="[info.icon, info.iconClass]" class="text-xl!"></i>
             <div class="font-semibold flex-1">關卡屬性</div>
-            <Tag :value="node.NodeCode" severity="secondary" class="font-mono" />
+        </div>
+
+        <div class="flex flex-col gap-2">
+            <label class="font-medium text-sm">關卡代碼</label>
+            <InputText :modelValue="node.NodeCode" readonly disabled class="font-mono" />
+            <small class="text-muted-color">系統自動編號，供上一關卡、退回關卡與條件分歧（rules[].to／default）引用</small>
         </div>
 
         <div class="flex flex-col gap-2">
@@ -216,6 +235,10 @@ function removeApprover(index: number) {
                 <div v-for="(rule, i) in node.ConditionJson.rules" :key="i">{{ i + 1 }}. {{ conditionRuleText(rule, fields) }} → {{ nodeLabel(rule.to) }}</div>
                 <div>否則 → {{ nodeLabel(node.ConditionJson.default) }}</div>
             </div>
+            <Message v-if="splitGroup" severity="secondary" size="small">
+                擇一合流（{{ splitGroup.GatewayGroupCode }}）：各分支完成後於 {{ nodeLabel(splitGroup.GatewayNodeCode) }} 合流，再接續共同的後段關卡。
+            </Message>
+            <small v-else class="text-muted-color">未設定合流時，各分支須各自走到結案；需要分支後再共用後段關卡時，請在下方「分流／合流群組」建立擇一合流。</small>
             <details class="text-xs text-muted-color">
                 <summary class="cursor-pointer">格式說明</summary>
                 <div class="mt-1 flex flex-col gap-1">
@@ -244,8 +267,8 @@ function removeApprover(index: number) {
                 <Button v-if="!readonly" label="新增" icon="pi pi-plus" size="small" text @click="addApprover" />
             </div>
             <div class="text-muted-color text-xs mb-2">
-                每筆擇一指定「角色」（簽核當下動態解析）或「人員」。{{
-                    node.NodeType === 'Notify' ? '系統僅發出通知，不等待回覆。' : '需要多位簽核人請新增多筆，由過關規則決定全員同意（會簽）或一人同意（或簽）。'
+                每筆先選「對象類型」，再依類型指定人員、部門、職級或層級；關卡到達時才依當日人事資料解析。{{
+                    node.NodeType === 'Notify' ? '系統僅發出通知，不等待回覆。' : '需要多個對象請新增多筆，由過關規則決定全員同意（會簽）或一人同意（或簽）。'
                 }}
             </div>
             <div v-if="node.Approvers.length === 0" class="text-red-500 text-sm py-2"><i class="pi pi-exclamation-circle mr-1"></i>尚未設定</div>
@@ -255,42 +278,59 @@ function removeApprover(index: number) {
                     <Button v-if="!readonly" v-tooltip.left="'刪除此筆'" icon="pi pi-trash" severity="danger" text rounded size="small" @click="removeApprover(i)" />
                 </div>
                 <div class="flex flex-col gap-1">
-                    <label class="text-xs font-medium"><i class="pi pi-id-card mr-1 text-muted-color"></i>角色</label>
-                    <InputGroup>
-                        <InputText
-                            :modelValue="a.ApproveRole ? roleLabel(a.ApproveRole) : ''"
-                            readonly
-                            :placeholder="a.ApproveUser_No ? '已指定人員（擇一）' : '點選以選擇角色'"
-                            :disabled="readonly || !!a.ApproveUser_No"
-                            :invalid="!a.ApproveRole && !a.ApproveUser_No"
-                            class="cursor-pointer"
-                            @click="openPicker(a, 'ROLE')"
-                        />
-                        <Button v-if="a.ApproveRole && !readonly" v-tooltip.bottom="'清除角色'" icon="pi pi-times" severity="secondary" outlined @click="a.ApproveRole = null" />
-                        <Button icon="pi pi-search" :disabled="readonly || !!a.ApproveUser_No" @click="openPicker(a, 'ROLE')" />
-                    </InputGroup>
+                    <label class="text-xs font-medium"><i class="pi pi-tag mr-1 text-muted-color"></i>對象類型</label>
+                    <Select v-model="a.ApproverType" :options="approverTypeOptions" optionLabel="label" optionValue="value" :disabled="readonly" @change="normalizeApprover(a)" />
+                    <small class="text-muted-color">{{ APPROVER_TYPES[a.ApproverType].hint }}</small>
                 </div>
-                <div class="text-center text-xs text-muted-color">— 或 —</div>
-                <div class="flex flex-col gap-1">
-                    <label class="text-xs font-medium"><i class="pi pi-user mr-1 text-muted-color"></i>人員</label>
+                <!-- USER：指定人員 -->
+                <div v-if="APPROVER_TYPES[a.ApproverType].needUser" class="flex flex-col gap-1">
+                    <label class="text-xs font-medium"><i class="pi pi-user mr-1 text-muted-color"></i>人員 <span class="text-red-500">*</span></label>
                     <InputGroup>
                         <InputText
                             :modelValue="a.ApproveUser_No ? userLabel(a.ApproveUser_No) : ''"
                             readonly
-                            :placeholder="a.ApproveRole ? '已指定角色（擇一）' : '點選以選擇人員'"
-                            :disabled="readonly || !!a.ApproveRole"
-                            :invalid="!a.ApproveRole && !a.ApproveUser_No"
+                            placeholder="點選以選擇人員"
+                            :disabled="readonly"
+                            :invalid="!a.ApproveUser_No"
                             class="cursor-pointer"
                             @click="openPicker(a, 'USER')"
                         />
-                        <Button v-if="a.ApproveUser_No && !readonly" v-tooltip.bottom="'清除人員'" icon="pi pi-times" severity="secondary" outlined @click="a.ApproveUser_No = null" />
-                        <Button icon="pi pi-search" :disabled="readonly || !!a.ApproveRole" @click="openPicker(a, 'USER')" />
+                        <Button icon="pi pi-search" :disabled="readonly" @click="openPicker(a, 'USER')" />
                     </InputGroup>
+                </div>
+                <!-- ORG_RANK／ORG_MGR／ORG_ALL：指定部門（不含下層單位） -->
+                <div v-if="APPROVER_TYPES[a.ApproverType].needOrg" class="flex flex-col gap-1">
+                    <label class="text-xs font-medium"><i class="pi pi-sitemap mr-1 text-muted-color"></i>部門 <span class="text-red-500">*</span></label>
+                    <InputGroup>
+                        <InputText
+                            :modelValue="a.ApproveOrg_id !== null ? orgLabel(a.ApproveOrg_id) : ''"
+                            readonly
+                            placeholder="點選以選擇部門"
+                            :disabled="readonly"
+                            :invalid="a.ApproveOrg_id === null"
+                            class="cursor-pointer"
+                            @click="openPicker(a, 'ORG')"
+                        />
+                        <Button icon="pi pi-search" :disabled="readonly" @click="openPicker(a, 'ORG')" />
+                    </InputGroup>
+                </div>
+                <!-- ORG_RANK：指定職級 -->
+                <div v-if="APPROVER_TYPES[a.ApproverType].needRank" class="flex flex-col gap-1">
+                    <label class="text-xs font-medium"><i class="pi pi-id-card mr-1 text-muted-color"></i>職級 <span class="text-red-500">*</span></label>
+                    <Select v-model="a.ApproveRank_id" :options="RANK_OPTIONS" optionLabel="label" optionValue="value" placeholder="選擇職級" :disabled="readonly" :invalid="a.ApproveRank_id === null" />
+                </div>
+                <!-- INITIATOR_UPPER_MGR：目標單位層級 -->
+                <div v-if="APPROVER_TYPES[a.ApproverType].needLevel" class="flex flex-col gap-1">
+                    <label class="text-xs font-medium"><i class="pi pi-sort-amount-up mr-1 text-muted-color"></i>單位層級 <span class="text-red-500">*</span></label>
+                    <Select v-model="a.ApproveOrgLevel" :options="ORG_LEVEL_OPTIONS" optionLabel="label" optionValue="value" placeholder="選擇往上尋找的單位層級" :disabled="readonly" :invalid="a.ApproveOrgLevel === null" />
                 </div>
             </div>
         </div>
         <Message v-else-if="isGateway" severity="secondary" size="small">
             <div v-if="splitGroup">分流 Gateway（{{ splitGroup.GatewayGroupCode }}）：通過後同時啟動各分支。</div>
+            <div v-else-if="joinGroup?.JoinMode === 'XOR'">
+                擇一合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：條件分歧 {{ nodeLabel(joinGroup.SplitNodeCode) }} 選取的分支完成即放行；未選取的分支已被跳過，不列入判斷（XOR）。等待節點：{{ joinWaitText || '（尚未設定）' }}
+            </div>
             <div v-else-if="joinGroup">合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：等待 {{ joinWaitText || '（尚未設定）' }} 全數完成後才放行（AND）。</div>
             <div v-else>尚未加入分流／合流群組。</div>
             <div class="mt-1">網關為純邏輯節點，不配置簽核人，也沒有退回關卡。</div>
@@ -302,7 +342,7 @@ function removeApprover(index: number) {
         <WfApproverPickerDialog
             v-model:visible="picker.visible"
             :kind="picker.kind"
-            :value="picker.kind === 'ROLE' ? (picker.target?.ApproveRole ?? null) : (picker.target?.ApproveUser_No ?? null)"
+            :value="pickerValue"
             @pick="onPick"
         />
     </div>

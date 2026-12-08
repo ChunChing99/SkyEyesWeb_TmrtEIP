@@ -361,7 +361,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(User_No, UserGroup_id)`，同一帳號不會重複加入同一群組。移出群組時直接刪除該列；群組成員異動歷程如需稽核，由操作日誌（`SYS_ttLog`）記錄。
 >
-> **權限聯集**：使用者的有效權限為其所屬**所有啟用群組**（`SYS_tbGroup.Enabled = true`）權限的聯集，任一群組具備某權限即視為具備，不設群組間的優先順序或拒絕規則。各模組以群組為授權對象的規則（如 `DOC_ttDocumentPermission`、`WF_tbDefineInitiatorPermission`、`KM_ttKnowledgeVersionPermission` 的 `TargetType = GROUP`，及 `CAL_tbCalendar` 的 `GROUP` 行事曆）皆以「使用者所屬任一啟用群組符合」判斷；後續建立的選單／功能權限對應表（舊專案 `Web_MenuGroupList`）亦同。未加入任何群組的帳號不具群組授權。
+> **權限聯集**：使用者的有效權限為其所屬**所有啟用群組**（`SYS_tbGroup.Enabled = true`）權限的聯集，任一群組具備某權限即視為具備，不設群組間的優先順序或拒絕規則。各模組以群組為授權對象的規則（如 `DOC_ttDocumentPermission`、`WF_tbDefineInitiatorPermission`、`KM_ttKnowledgeVersionPermission` 的 `TargetType = GROUP`，及 `CAL_tbCalendar` 的 `GROUP` 行事曆）皆以「使用者所屬任一啟用群組符合」判斷；後續建立的選單／功能權限對應表（舊專案 `Web_MenuGroupList`）亦同。未加入任何群組的帳號不具群組授權。使用者自訂群組（`CAL_tbCustomGroup`，成員記錄於 `CAL_tbCustomGroupMember`，及其 `CUSTOM` 行事曆）不屬於群組授權，不納入權限聯集。
 
 ## 自訂首頁資料表
 
@@ -465,42 +465,118 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ## 行事曆資料表
 
-行事曆模組（模組代碼 `CAL`）。目前僅建立行事曆主檔 `CAL_tbCalendar`；事件、與會者、分享權限、重複事件例外與提醒等資料表待後續需求確認後再補上。事件附件規劃沿用 `DOC_ttDocumentAttachment`（`BizTableName='CAL_tbEvent'`），代理人沿用 `SYS_tbDelegate`（`ModuleCode='CAL'`），提醒寄送沿用排程資料表，不另建表。
+行事曆模組（模組代碼 `CAL`）。目前已建立使用者自訂群組主檔 `CAL_tbCustomGroup`、自訂群組成員表 `CAL_tbCustomGroupMember`、行事曆主檔 `CAL_tbCalendar` 與使用者行事曆顯示設定表 `CAL_tbCalendarUserSetting`；事件、與會者、分享權限、重複事件例外與提醒等資料表待後續需求確認後再補上。事件附件規劃沿用 `DOC_ttDocumentAttachment`（`BizTableName='CAL_tbEvent'`），代理人沿用 `SYS_tbDelegate`（`ModuleCode='CAL'`），提醒寄送沿用排程資料表，不另建表。
 
 ### CAL_tbCalendar (行事曆主檔)
 
-每筆代表一本行事曆，依 `CalendarType` 區分個人、部門（組織）、群組、全公司與資源行事曆；事件將掛在行事曆底下，存取權限也以行事曆為單位設定，不逐筆事件設定。
+每筆代表一本行事曆，依 `CalendarType` 區分個人、部門（組織）、權限群組、使用者自訂群組、全公司與資源行事曆；事件將掛在行事曆底下，存取權限也以行事曆為單位設定，不逐筆事件設定。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | Id | integer | - | NO | identity | 流水號 (PK) |
 | Name | varchar | 50 | NO | - | 行事曆名稱，如「我的行事曆」、「資訊處行事曆」、「全公司行事曆」 |
 | Description | varchar | 200 | YES | - | 行事曆說明 |
-| CalendarType | varchar | 10 | NO | - | 行事曆類型：`PERSONAL`（個人）／`ORG`（組織）／`GROUP`（群組）／`PUBLIC`（全公司）／`RESOURCE`（資源，顯示資源被借用的時段） |
-| User_No | varchar | 20 | YES | - | `CalendarType=PERSONAL` 時的擁有者帳號 (FK: `SYS_tbUser.User_No`) |
+| CalendarType | varchar | 10 | NO | - | 行事曆類型：`PERSONAL`（個人）／`ORG`（組織）／`GROUP`（權限群組，成員依 `SYS_tbUserGroup`）／`CUSTOM`（使用者自訂群組，歸屬 `CAL_tbCustomGroup`，成員依 `CAL_tbCustomGroupMember`）／`PUBLIC`（全公司）／`RESOURCE`（資源，顯示資源被借用的時段） |
+| User_No | varchar | 20 | YES | - | `CalendarType=PERSONAL` 時的擁有者帳號 (FK: `SYS_tbUser.User_No`)；其他類型為 `NULL`（`CUSTOM` 的擁有者記錄於 `CAL_tbCustomGroup.Owner_User_No`） |
 | Org_id | integer | - | YES | - | `CalendarType=ORG` 時的所屬組織 id (FK: `SYS_tbOrg.Id`) |
-| UserGroup_id | integer | - | YES | - | `CalendarType=GROUP` 時的所屬群組 id (FK: `SYS_tbGroup.Id`) |
+| UserGroup_id | integer | - | YES | - | `CalendarType=GROUP` 時的所屬權限群組 id (FK: `SYS_tbGroup.Id`) |
+| CustomGroup_id | integer | - | YES | - | `CalendarType=CUSTOM` 時的所屬使用者自訂群組 id (FK: `CAL_tbCustomGroup.Id`)；一個自訂群組可有多本行事曆 |
 | Resource_id | integer | - | YES | - | `CalendarType=RESOURCE` 時對應的資源 id (FK: `RES_tbResource.Id`)；每項資源最多一本行事曆 |
-| Color | varchar | 7 | YES | - | 顯示顏色，格式 `#RRGGBB`；`NULL` 時由前端依類型給預設色 |
+| Color | varchar | 7 | YES | - | 預設顯示顏色，格式 `#RRGGBB`；使用者可於 `CAL_tbCalendarUserSetting` 自訂；皆為 `NULL` 時由前端依類型給預設色 |
 | IsDefault | boolean | - | NO | false | 是否為該使用者的預設個人行事曆（新增事件時預設寫入的行事曆）；僅 `PERSONAL` 可為 `true` |
-| Ord | integer | - | NO | 0 | 排序 |
+| Ord | integer | - | NO | 0 | 預設排序；使用者可於 `CAL_tbCalendarUserSetting` 自訂 |
 | Enabled | boolean | - | NO | true | 是否啟用；停用代替刪除，保留已掛載的事件 |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 | update_user | varchar | 20 | YES | - | 更新人員 |
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 
-> **歸屬約束**（`CHECK`）：比照 `DOC_ttDocumentPermission.TargetType` 的寫法，`CalendarType` 決定且限制唯一可填的歸屬欄位——`PERSONAL` 只填 `User_No`、`ORG` 只填 `Org_id`、`GROUP` 只填 `UserGroup_id`、`RESOURCE` 只填 `Resource_id`、`PUBLIC` 四者皆為 `NULL`。`IsDefault = true` 僅允許 `PERSONAL`，並以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設行事曆；`Color` 以 `CHECK` 限制為 `#` 加 6 碼十六進位。`RESOURCE` 行事曆以部分唯一索引 `(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本。
+> **歸屬約束**（`CHECK`）：比照 `DOC_ttDocumentPermission.TargetType` 的寫法，`CalendarType` 決定且限制唯一可填的歸屬欄位——`PERSONAL` 只填 `User_No`、`CUSTOM` 只填 `CustomGroup_id`、`ORG` 只填 `Org_id`、`GROUP` 只填 `UserGroup_id`、`RESOURCE` 只填 `Resource_id`、`PUBLIC` 五者皆為 `NULL`。`IsDefault = true` 僅允許 `PERSONAL`（`CUSTOM` 不可為預設行事曆），並以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設行事曆；`Color` 以 `CHECK` 限制為 `#` 加 6 碼十六進位。`RESOURCE` 行事曆以部分唯一索引 `(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本。
 >
-> **存取規則**（應用層，分享權限表建立前的暫行規則）：`PERSONAL` 僅擁有者可讀寫；`ORG` 由該組織及其下層組織成員讀取；`GROUP` 由該群組成員讀取（依 `SYS_tbUserGroup`，使用者所屬任一啟用群組符合即可）；`PUBLIC` 由所有已登入使用者讀取（不含未登入者，與文件的 `PUBLIC` 不同）。共用行事曆（`ORG`／`GROUP`／`PUBLIC`）的編輯權限暫由應用層依角色判斷，後續規劃以 `CAL_tbCalendarPermission`（`USER`／`GROUP`／`ORG` 對象、`READ`／`EDIT` 層級）補足個人行事曆分享與共用行事曆的編輯授權。`RESOURCE` 由所有已登入使用者讀取，供申請前查看資源占用時段；事件內容唯讀，不開放使用者直接編輯（詳見下方「資源行事曆」）。
+> **存取規則**（應用層，分享權限表建立前的暫行規則）：`PERSONAL` 僅擁有者可讀寫；`ORG` 由該組織及其下層組織成員讀取；`GROUP` 由該群組成員讀取（依 `SYS_tbUserGroup`，使用者所屬任一啟用群組符合即可）；`CUSTOM` 由所屬自訂群組的擁有者（`CAL_tbCustomGroup.Owner_User_No`）讀寫，群組成員依 `CAL_tbCustomGroupMember.Permission` 讀取或編輯（詳見下方「使用者自訂群組行事曆」）；`PUBLIC` 由所有已登入使用者讀取（不含未登入者，與文件的 `PUBLIC` 不同）。共用行事曆（`ORG`／`GROUP`／`PUBLIC`）的編輯權限暫由應用層依角色判斷，後續規劃以 `CAL_tbCalendarPermission`（`USER`／`GROUP`／`ORG` 對象、`READ`／`EDIT` 層級）補足個人行事曆分享與共用行事曆的編輯授權。`RESOURCE` 由所有已登入使用者讀取，供申請前查看資源占用時段；事件內容唯讀，不開放使用者直接編輯（詳見下方「資源行事曆」）。
 >
 > **生命週期**：使用者首次進入行事曆時，由應用層自動建立一本 `IsDefault = true` 的個人行事曆；行事曆不實體刪除，改以 `Enabled = false` 停用。組織或群組停用、使用者離職時不連動處理，由應用層決定是否停用對應行事曆。
+>
+> **使用者自訂群組行事曆（`CUSTOM`）**：使用者可自行建立群組（`CAL_tbCustomGroup`）並指定成員（`CAL_tbCustomGroupMember`），群組底下可建立多本 `CUSTOM` 行事曆（如「專案會議」、「專案里程碑」），成員名單只維護一份，群組內各本行事曆共用：
+> - **與權限群組區隔**：自訂群組不使用 `SYS_tbGroup`／`SYS_tbUserGroup`，不屬於群組授權，不參與「權限聯集」，也不會出現在其他模組以 `TargetType = GROUP` 授權的對象清單中。
+> - **擁有者**：記錄於 `CAL_tbCustomGroup.Owner_User_No`，對群組內所有行事曆可讀寫事件，並可修改群組與行事曆設定、加入或移除成員、在群組下新增或停用行事曆；擁有者不另列於 `CAL_tbCustomGroupMember`。
+> - **成員權限**：以群組為單位，`CAL_tbCustomGroupMember.Permission` 套用於群組內所有行事曆（`READ` 僅瀏覽、`EDIT` 可新增、修改事件）；同一成員在同群組不同行事曆有不同權限的需求目前不支援。`EDIT` 成員不可新增或停用行事曆。
+> - **建立**：建立自訂群組時，由應用層同時建立第一本 `CUSTOM` 行事曆（`Name` 預設為群組名稱）。
+> - **停用**：可個別停用群組內的行事曆（`CAL_tbCalendar.Enabled = false`）；停用群組（`CAL_tbCustomGroup.Enabled = false`）時，群組內所有行事曆對擁有者與成員皆不顯示，行事曆列不連動修改，重新啟用群組後恢復。
+> - **後續延伸**：事件與會者、分享權限等資料表建立時，可將自訂群組作為邀請或分享對象（本次不建立）。
 >
 > **資源行事曆（`RESOURCE`）**：資源被借用時需顯示在行事曆上，因此每項 `UsageMode = 'BOOKING'` 的資源（會議室、場地、公務車、設備）各對應一本 `RESOURCE` 行事曆：
 > - **建立**：總務新增預約類資源時，由應用層同時建立對應的行事曆（`Name` 預設為資源名稱）；`REQUISITION` 類資源（辦公用品）沒有占用時段，不建立行事曆。「`Resource_id` 須指向 `BOOKING` 類資源」為跨表條件，由應用層驗證。
 > - **事件來源**：行事曆上的事件由資源管理模組依預約申請紀錄與暫停借用設定（`RES_tbResourceUnavailable`，如車輛保養）自動寫入、異動與取消，使用者不可在行事曆上直接新增或修改；暫停借用期間同樣鎖定時段。
 > - **審核中即鎖定時段**：預約申請一送出（尚在主管審核或總務辦理中）就寫入資源行事曆並鎖定該時段，其他人不可再申請與之重疊的時段；行事曆上以狀態區分「審核中」與「已核准」（例如不同顏色）。申請被退回、駁回或取消時，由資源管理模組刪除或取消對應事件並釋放時段。重疊檢查以「審核中＋已核准」的預約為準，由 `RES_ttResourceRequest` 的 PostgreSQL `EXCLUDE` 約束（同一資源、時間區間重疊、狀態為審核中或已核准）在資料庫層防止重複占用，避免並發送出時兩筆同時通過應用層檢查。
 > - **停用**：資源停用時，由應用層一併停用對應的資源行事曆；已有的借用事件保留。
+
+### CAL_tbCustomGroup (使用者自訂群組主檔)
+
+每筆代表一個由使用者自行建立的群組。群組本身不是行事曆，底下可掛多本 `CalendarType = 'CUSTOM'` 的行事曆（`CAL_tbCalendar.CustomGroup_id`），成員記錄於 `CAL_tbCustomGroupMember`，由群組內各本行事曆共用。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Name | varchar | 50 | NO | - | 群組名稱，如「EIP 專案小組」 |
+| Description | varchar | 200 | YES | - | 群組說明 |
+| Owner_User_No | varchar | 20 | NO | - | 群組擁有者（建立者）帳號 (FK: `SYS_tbUser.User_No`) |
+| Enabled | boolean | - | NO | true | 是否啟用；停用代替刪除，停用時群組內所有行事曆皆不顯示 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> 擁有者固定為建立者，目前不提供移轉；擁有者離職時不連動處理，由應用層決定是否停用群組。群組不實體刪除，改以 `Enabled = false` 停用，成員與行事曆資料保留。自訂群組不屬於權限群組（`SYS_tbGroup`），詳見上方「使用者自訂群組行事曆」。
+
+### CAL_tbCustomGroupMember (使用者自訂群組成員表)
+
+每筆代表使用者自訂群組的一位成員。一個群組可有多位成員，一位使用者也可加入多個群組（多對多）；成員權限套用於該群組內所有 `CUSTOM` 行事曆。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| CustomGroup_id | integer | - | NO | - | 自訂群組 id (PK, FK: `CAL_tbCustomGroup.Id`) |
+| User_No | varchar | 20 | NO | - | 成員帳號 (PK, FK: `SYS_tbUser.User_No`) |
+| Permission | varchar | 10 | NO | 'READ' | 成員對群組內行事曆的權限：`READ`（僅瀏覽）／`EDIT`（可新增、修改事件） |
+| update_dt | timestamp | - | YES | - | 更新時間（如調整權限） |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 加入時間 |
+| insert_user | varchar | 20 | YES | - | 加入成員的操作人員 |
+
+> PK 為 `(CustomGroup_id, User_No)`，同一使用者不會重複加入同一群組。`Permission` 以 `CHECK` 限制為 `READ`／`EDIT`。「成員不得為該群組的擁有者」為跨表條件，由應用層驗證。
+>
+> 移出成員時直接刪除該列；成員異動歷程如需稽核，由操作日誌（`SYS_ttLog`）記錄（比照 `SYS_tbUserGroup`）。成員離職時不刪除，查詢可見行事曆時以 `SYS_tbUser.IsActive` 過濾。
+
+### CAL_tbCalendarUserSetting (使用者行事曆顯示設定表)
+
+每筆代表一位使用者對一本行事曆的個人顯示設定（是否顯示、顏色、排序），只影響該使用者自己的畫面，不影響其他人，也不影響存取權限。以「每本行事曆」為單位設定，因為一位使用者可見的行事曆數量依類型而不同：
+
+| CalendarType | 使用者可見的行事曆 |
+|---|---|
+| `PERSONAL` | 自己的個人行事曆（一對一，對自己的帳號） |
+| `PUBLIC` | 全公司行事曆（一對一，對整個公司） |
+| `GROUP` | 所屬各啟用權限群組的行事曆（一對多，依 `SYS_tbUserGroup`） |
+| `CUSTOM` | 擁有或加入的各自訂群組內的行事曆（一對多，依 `CAL_tbCustomGroup.Owner_User_No` 與 `CAL_tbCustomGroupMember`） |
+| `ORG` | 所屬組織及上層組織的行事曆（一對多） |
+| `RESOURCE` | 各預約類資源的行事曆（一對多） |
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| User_No | varchar | 20 | NO | - | 使用者帳號 (PK, FK: `SYS_tbUser.User_No`) |
+| Calendar_id | integer | - | NO | - | 行事曆 id (PK, FK: `CAL_tbCalendar.Id`) |
+| IsVisible | boolean | - | NO | true | 是否顯示在該使用者的行事曆畫面；`false` 時隱藏該行事曆的事件（仍可在清單中重新勾選） |
+| Color | varchar | 7 | YES | - | 使用者自訂顏色，格式 `#RRGGBB`；`NULL` 時沿用 `CAL_tbCalendar.Color` |
+| Ord | integer | - | YES | - | 使用者自訂排序；`NULL` 時沿用 `CAL_tbCalendar.Ord` |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(User_No, Calendar_id)`，每位使用者對每本行事曆最多一筆設定。`Color` 以 `CHECK` 限制為 `#` 加 6 碼十六進位（比照 `CAL_tbCalendar.Color`）。
+>
+> **未設定時的預設值**：沒有設定列時視為「顯示、沿用行事曆的 `Color` 與 `Ord`」；設定列只在使用者變更顯示設定時由應用層建立（upsert），不需為每位使用者預先建立所有可見行事曆的設定。顏色決定順序為 `CAL_tbCalendarUserSetting.Color` → `CAL_tbCalendar.Color` → 前端依 `CalendarType` 給的預設色；排序同理。
+>
+> **不代表存取權**：本表只記錄顯示偏好，使用者能看到哪些行事曆仍依 `CAL_tbCalendar` 的存取規則判斷。「使用者須有權讀取該行事曆」為跨表條件，由應用層在寫入時驗證；之後若失去存取權（如移出群組、異動組織），設定列不需刪除，查詢時依存取規則過濾即可，重新取得權限後沿用原設定。
 
 ## 資源管理資料表
 
@@ -760,7 +836,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DefineId, VersionNo, NodeCode)`，前兩欄整組對 `WF_tbDefineProcess` 建立實體 FK，確保關卡屬於指定流程版本。`PrevNodeCode`／`RejectNodeCode` 以 `(DefineId, VersionNo, NodeCode)` 對本表建立可延遲的複合自我 FK，確保節點只能連至同一版本。多個節點可以擁有相同的 `PrevNodeCode`，表示同一父節點展開多個平行分支。**會辦不是流程設計階段建立的節點**；流程發起後如需會辦，使用執行期動態節點 `COORDINATE` 加入。
 
-> `PrevNodeCode` 只能表示每個節點的一個直接父節點；平行分支以分流 `Gateway` 作為共同父節點，合流 `Gateway` 也指向該分流節點。`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode` 明確記錄分流 Gateway、合流 Gateway 及合流前必須完成的末端節點（例如 A2、B、C2），不依賴 `NodeSeq` 推測等待集合。Gateway 不配置簽核人。正式送出時，系統在同一交易將群組與等待節點清單複製至 `WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`；合流引擎依執行期快照判斷所有等待節點是否成功完成，並在同一交易更新 Gateway 與後續流程。多層分流以多筆群組表示，內層合流 Gateway 可作為外層群組的等待節點；群組結構與等待清單須於版本發行前驗證。
+> `PrevNodeCode` 只能表示每個節點的一個直接父節點；平行分支以分流 `Gateway` 作為共同父節點，合流 `Gateway` 也指向該分流節點。`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode` 明確記錄分流 Gateway、合流 Gateway 及合流前必須完成的末端節點（例如 A2、B、C2），不依賴 `NodeSeq` 推測等待集合。Gateway 不配置簽核人。正式送出時，系統在同一交易將群組與等待節點清單複製至 `WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`；合流引擎依執行期快照判斷等待節點是否成功完成（`AND` 須全部完成；`XOR` 只看條件分歧選取的分支），並在同一交易更新 Gateway 與後續流程。條件分歧也可作為群組的分流點（`JoinMode = 'XOR'`，擇一合流），讓各條件分支完成後收攏到同一個合流 Gateway，再共用後段關卡。多層分流以多筆群組表示，內層合流 Gateway 可作為外層群組的等待節點；群組結構與等待清單須於版本發行前驗證。
 >
 > **設計期節點行為／流程控制類型 (NodeType)**：`Start`（簽核發起）為流程起點，不配置簽核人，首次正式送出時隨發起人的 `SUBMIT` 通過；被退件退回時不自動通過，改為 `PENDING` 等待發起人修改後重新送出（`SUBMIT`）或撤回流程；`Approve`（審核）為阻塞式關卡，需完成才可推進；`Notify`（知會）為非阻塞分支，發出通知後主流程直接通過、不等待回覆；`Gateway`（網關）為純邏輯分流或合流點，無簽核人；`Condition`（條件分歧）為純邏輯判斷點，無簽核人，依 `ConditionJson` 與表單值擇一分支前進；`Initiator`（發起人處理）通常在正常流程中自動通過，但流程由其他節點退件至此時，改由發起人處理，可選擇修改後重送、取消流程或依系統提供的其他處置方式，完成後再進入其下一個節點；`End`（結案）為流程終點，由系統自動完成且不配置簽核人。本表以 `CHECK` 約束限制上述七種值；`Start`、`Gateway`、`Condition`、`Initiator`、`End` 不可於 `WF_tbDefineNodeApprover` 配置簽核人。會辦只能在簽核發起後以執行期動態節點 `COORDINATE` 加入，不是此處的流程定義節點。
 >
@@ -791,7 +867,8 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - `MultiSelect` 欄位（值為 JSON 陣列字串）僅可使用 `in`、`notIn`、`empty`、`notEmpty`：`in` 表示**已選項目包含 `value` 中任一選項**（交集不為空），`notIn` 表示已選項目與 `value` 完全沒有交集；`empty`／`notEmpty` 依是否有選取任何項目判斷。例：`{ "field": "Category", "op": "in", "value": ["HW", "SW"] }` 在選了 `["SW","OFF"]` 時成立。
 > - 比較方式：表單值以字串保存，兩側皆可轉為數值時以數值比較，否則以字串比較（`YYYY-MM-DD` 日期字串可直接比大小）；欄位為空時大小比較一律不成立（`ne` 例外視為成立）。
 > - 資料庫僅以 `CHECK` 限制「`Condition` 必須有 JSON 物件、其他節點必須為 `NULL`」；`rules`／`default` 結構、運算子、欄位存在與目標分支正確性由應用層於設計與發行前驗證，引擎執行時若無法決定走向（例如沒有 `default`）應視為流程設定錯誤。
-> - 條件分歧的各分支不經 Gateway 合流，每條分支須各自抵達 `End`；若條件分歧位於平行分流群組內，合流等待節點須排除可能被跳過的分支。
+> - **分支的收攏方式**有兩種：(1) **不合流**：各分支各自抵達 `End`；(2) **擇一合流**：以本節點為 `SplitNodeCode` 建立 `JoinMode = 'XOR'` 的 `WF_tbDefineGatewayGroup`，合流 Gateway 的 `PrevNodeCode` 同樣指向本節點（與平行分流群組結構相同），各條件分支的完成端點全數列為等待節點，合流後再接續共同的後段關卡。設定擇一合流時，合流 Gateway 雖然也是本節點的直接下一關，但**不是候選分支**，`rules[].to`／`default` 不得指向它。
+> - 條件分歧位於任何群組的分支內（分流與合流之間）時，**必須**自成擇一合流群組：群組內不得有 `End`（否則該分支結案時其他分支仍在進行），未選取的分支也不得作為外層群組的等待節點；先在內層擇一合流後，再由內層合流 Gateway 作為外層群組的等待節點。
 >
 > `NodeSeq` 是流程圖的拓撲排序快取：新增、刪除或調整分支時，應用層必須重新計算並回填；資料庫以 `UNIQUE (DefineId, VersionNo, NodeSeq)` 防止同一版本出現重複顯示排序值，但平行分支的先後不代表簽核依序。已發行版本的節點不得編輯或更新，相關版本控制由應用層負責；若需修改流程，必須建立新的 `VersionNo`。
 
@@ -799,22 +876,22 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ### WF_tbDefineGatewayGroup (流程定義 Gateway 群組表)
 
-每筆資料定義一個流程版本中的平行分流／合流群組：`SplitNodeCode` 是分流起點 X，`GatewayNodeCode` 是合流點 Y。兩者皆為 `Gateway` 節點；分支節點及 Y 的 `PrevNodeCode` 均指向 X。合流前各分支的完成端點另列於 `WF_tbDefineGatewayGroupNode`，例如 A→A2、B、C→C2 的等待節點為 A2、B、C2。
+每筆資料定義一個流程版本中的分流／合流群組：`SplitNodeCode` 是分流起點 X，`GatewayNodeCode` 是合流點 Y，分支節點及 Y 的 `PrevNodeCode` 均指向 X。依 `JoinMode` 分為兩種：`AND`（平行分流）的 X 為 `Gateway`，所有分支同時進行、全部完成才合流；`XOR`（擇一合流）的 X 為 `Condition`（條件分歧），只走被選取的一條分支，該分支完成即合流。Y 一律為 `Gateway`。合流前各分支的完成端點另列於 `WF_tbDefineGatewayGroupNode`，例如 A→A2、B、C→C2 的等待節點為 A2、B、C2。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DefineId | varchar | 40 | NO | - | 流程定義代碼 (PK，FK: `WF_tbDefineProcess.DefineId`) |
 | VersionNo | integer | - | NO | - | 流程版本號 (PK，FK: `WF_tbDefineProcess.VersionNo`) |
 | GatewayGroupCode | varchar | 20 | NO | - | Gateway 群組代碼 (PK)，同一流程版本下唯一 |
-| SplitNodeCode | varchar | 20 | NO | - | 分流開始節點 X (FK: `WF_tbDefineNode.(DefineId, VersionNo, NodeCode)`) |
+| SplitNodeCode | varchar | 20 | NO | - | 分流開始節點 X (FK: `WF_tbDefineNode.(DefineId, VersionNo, NodeCode)`)；`AND` 時為 `Gateway`，`XOR` 時為 `Condition` |
 | GatewayNodeCode | varchar | 20 | NO | - | 合流節點 Y (FK: `WF_tbDefineNode.(DefineId, VersionNo, NodeCode)`) |
-| JoinMode | varchar | 20 | NO | 'AND' | 合流規則；目前僅支援 `AND`（所有等待節點均成功完成） |
+| JoinMode | varchar | 20 | NO | 'AND' | 合流規則：`AND`(平行分流，所有等待節點均成功完成才合流)、`XOR`(擇一合流，條件分歧選取之分支的等待節點完成即合流，未選取分支的等待節點不列入判斷) |
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | insert_user | varchar | 20 | YES | - | 建立人員 |
 | update_dt | timestamp | - | YES | - | 最後修改時間 |
 | update_user | varchar | 20 | YES | - | 最後修改人員 |
 
-> PK 為 `(DefineId, VersionNo, GatewayGroupCode)`；同一分流 Gateway 或合流 Gateway 在同一流程版本中各只能屬於一個群組。分流與合流節點必須不同，且皆須為 `NodeType='Gateway'`；此跨表條件由應用層於發行前驗證。群組只描述一組 X→Y，等待端點不含 X、Y，且至少要有一筆；每個等待節點必須屬於該群組由 X 展開的分支，並且是該分支合流前的完成端點。分支內另有多節點時，記錄分支真正的完成端點；巢狀分流時，內層合流 Gateway 可列為外層等待節點。發行前須驗證每條分支可抵達 Y、等待節點沒有漏列或誤列、群組巢狀關係不會造成死鎖。已發行版本及其群組資料不得編輯；修改須建立新版本。
+> PK 為 `(DefineId, VersionNo, GatewayGroupCode)`；同一分流 Gateway 或合流 Gateway 在同一流程版本中各只能屬於一個群組。分流與合流節點必須不同；合流節點須為 `NodeType='Gateway'`，分流節點於 `JoinMode='AND'` 時須為 `Gateway`、於 `JoinMode='XOR'` 時須為 `Condition`；此跨表條件由應用層於發行前驗證。群組只描述一組 X→Y，等待端點不含 X、Y，且至少要有一筆；每個等待節點必須屬於該群組由 X 展開的分支，並且是該分支合流前的完成端點。分支內另有多節點時，記錄分支真正的完成端點；巢狀分流時，內層合流 Gateway 可列為外層等待節點。發行前須驗證每條分支可抵達 Y、等待節點沒有漏列或誤列、群組巢狀關係不會造成死鎖，且群組的分支內（X 與 Y 之間）不得有 `End`。`XOR` 群組的每一條條件分支都必須列出完成端點（任何一條都可能被選取），候選分支不含 Y（見 `WF_tbDefineNode`「條件分歧」）。已發行版本及其群組資料不得編輯；修改須建立新版本。
 
 ### WF_tbDefineGatewayGroupNode (流程定義 Gateway 等待節點表)
 
@@ -830,7 +907,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | insert_user | varchar | 20 | YES | - | 建立人員 |
 
-> PK 為 `(DefineId, VersionNo, GatewayGroupCode, NodeCode)`，並以 `(DefineId, VersionNo, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。`NodeCode` 必須是流程版本內的節點，不能是群組的 X 或 Y；此條件及節點確實為分支完成端點由應用層驗證。只有 `APPROVED` 可直接視為成功完成；若流程規則允許自動核准後的 `SKIPPED` 合流，應用層還須依簽核歷程確認該跳過事件代表核准，而不能只看狀態值。
+> PK 為 `(DefineId, VersionNo, GatewayGroupCode, NodeCode)`，並以 `(DefineId, VersionNo, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。`NodeCode` 必須是流程版本內的節點，不能是群組的 X 或 Y；此條件及節點確實為分支完成端點由應用層驗證。只有 `APPROVED` 可直接視為成功完成；若流程規則允許自動核准後的 `SKIPPED` 合流，應用層還須依簽核歷程確認該跳過事件代表核准，而不能只看狀態值。`XOR` 群組中，未被條件分歧選取之分支的等待節點會被設為 `SKIPPED`，這類節點**不列入**合流判斷（不是視為核准，而是本來就不需等待）。
 
 ### WF_tbDefineNodeApprover (流程定義關卡簽核人表)
 
@@ -1041,7 +1118,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > 本表**不**對 `WF_tbDefineNode` 建立實體 FK：`NodeName`/`NodeType`/`TimeoutDays`/`TimeoutAction`/`IsDigitalSignature`/`ConditionJson` 皆為簽核發起當下的**複製快照**，樣板日後若被修改或發行新版本，不應回溯影響已在執行/已完成的流程實例，比照 `SYS_ttIssuedSerialNumber.IssuedCode`「保留當時實際發出的樣子」的慣例。
 >
-> **節點行為／流程控制類型 (NodeType) 列舉範圍**：樣板複製而來的設計期關卡沿用 `WF_tbDefineNode` 的 `Start`(簽核發起)、`Approve`(審核)、`Notify`(知會)、`Gateway`(分流或合流)、`Condition`(條件分歧)、`Initiator`(發起人處理)、`End`(結案) 七種；其中 `Start`、`Gateway`、`Condition`、`Initiator`、`End` 不配置簽核人，`Condition` 由系統依 `ConditionJson` 擇一分支並將其餘分支設為 `SKIPPED`，`Initiator` 在正常流程通過時直接進入下一節點，但收到退件時則等待發起人處理、重送或取消。執行期動態插入的關卡另有 `PRE_ADD`(前加簽)、`COORDINATE`(會辦)、`TRANSFER`(轉簽) 三種（原「後加簽」與會辦行為相同，統一以會辦 `COORDINATE` 取代，不再有 `POST_ADD`）；會辦僅在簽核發起後以 `COORDINATE` 動態加入，本表就是這些動作實際發生、留下紀錄的地方，通常會同時將 `IsDynamicNode` 設為 `true`。**並行加簽不在此列舉中**：並行加簽不插入新的關卡列，只在既有關卡下的 `WF_ttProcessNodeApprover` 新增規則並將人員加入該輪 `WF_ttProcessNodeAssignee`、並將該關卡既有的 `ApproveMode` 改為會簽（`AndSign`），因此 `NodeType` 不會出現 `PARALLEL_ADD` 這個值。
+> **節點行為／流程控制類型 (NodeType) 列舉範圍**：樣板複製而來的設計期關卡沿用 `WF_tbDefineNode` 的 `Start`(簽核發起)、`Approve`(審核)、`Notify`(知會)、`Gateway`(分流或合流)、`Condition`(條件分歧)、`Initiator`(發起人處理)、`End`(結案) 七種；其中 `Start`、`Gateway`、`Condition`、`Initiator`、`End` 不配置簽核人，`Condition` 由系統依 `ConditionJson` 擇一分支並將其餘分支設為 `SKIPPED`（若為擇一合流群組的分流點，同時將合流 Gateway 設為 `PENDING`），`Initiator` 在正常流程通過時直接進入下一節點，但收到退件時則等待發起人處理、重送或取消。執行期動態插入的關卡另有 `PRE_ADD`(前加簽)、`COORDINATE`(會辦)、`TRANSFER`(轉簽) 三種（原「後加簽」與會辦行為相同，統一以會辦 `COORDINATE` 取代，不再有 `POST_ADD`）；會辦僅在簽核發起後以 `COORDINATE` 動態加入，本表就是這些動作實際發生、留下紀錄的地方，通常會同時將 `IsDynamicNode` 設為 `true`。**並行加簽不在此列舉中**：並行加簽不插入新的關卡列，只在既有關卡下的 `WF_ttProcessNodeApprover` 新增規則並將人員加入該輪 `WF_ttProcessNodeAssignee`、並將該關卡既有的 `ApproveMode` 改為會簽（`AndSign`），因此 `NodeType` 不會出現 `PARALLEL_ADD` 這個值。
 >
 > 本表刻意不含逐位簽核人員欄位：一個關卡節點對應多位簽核人（`或簽`/`會簽`）的名單，比照樣板端 `WF_tbDefineNode`→`WF_tbDefineNodeApprover` 的拆分方式，另建執行期子表：`WF_ttProcessNodeApprover`（執行期關卡簽核規則表，見下）存放「應該由誰簽」的規則，`WF_ttProcessNodeAssignee`（節點簽核人員表，見下）存放每一輪解析出的實際帳號。
 >
@@ -1103,7 +1180,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **撤回／取消**：流程進入 `WITHDRAWN` 時，同一交易中將所有 `PENDING`／`WAITING` 節點改為 `WITHDRAWN` 並寫入 `CompleteTime`；已 `APPROVED`／`SKIPPED` 的節點保留原狀，作為已完成紀錄。如此待辦查詢只需 `NodeStatus = 'PENDING'`，不會撈到已撤回流程的關卡。
 >
-> **其他**：前加簽節點插入後即因退回而為 `PENDING`；會辦／轉簽節點若插入後立即輪到處理則寫入 `PENDING`，否則寫入 `WAITING`。合流判斷只把 `APPROVED`（及經歷程證明為核准的 `SKIPPED`）視為成功，`WAITING`／`PENDING` 一律視為未完成。
+> **其他**：前加簽節點插入後即因退回而為 `PENDING`；會辦／轉簽節點若插入後立即輪到處理則寫入 `PENDING`，否則寫入 `WAITING`。合流判斷只把 `APPROVED`（及經歷程證明為核准的 `SKIPPED`）視為成功，`WAITING`／`PENDING` 一律視為未完成；`XOR` 群組中未被選取分支的等待節點不列入判斷（見 `WF_ttProcessGatewayGroup`「擇一合流執行規則」）。
 >
 > **分流時的關卡進度表示**：`WF_ttProcess.CurrentNodeCode` 只能存一個值，分流期間僅作為代表性位置；各分支的實際進度一律以本表 `NodeStatus` 表示，兩者分工如下：
 >
@@ -1134,19 +1211,19 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ### WF_ttProcessGatewayGroup (流程實例 Gateway 群組快照表)
 
-`WF_ttProcess` 的子表；正式送出時從對應流程版本的 `WF_tbDefineGatewayGroup` 複製群組、X 分流節點、Y 合流節點與合流規則。這是執行期快照，不直接 FK 至定義層；群組的合流端點及流程節點均以本流程實例的 `WF_ttProcessNode` 為準。
+`WF_ttProcess` 的子表；正式送出時從對應流程版本的 `WF_tbDefineGatewayGroup` 複製群組、X 分流節點、Y 合流節點與合流規則（`AND` 平行分流／`XOR` 擇一合流）。這是執行期快照，不直接 FK 至定義層；群組的合流端點及流程節點均以本流程實例的 `WF_ttProcessNode` 為準。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | Id | varchar | 40 | NO | - | 所屬流程實例鍵 (PK，FK: `WF_ttProcess.Id`) |
 | GatewayGroupCode | varchar | 20 | NO | - | Gateway 群組代碼 (PK)，複製自流程版本 |
-| SplitNodeCode | varchar | 20 | NO | - | 分流開始節點 X (FK: `WF_ttProcessNode.(Id, NodeCode)`) |
+| SplitNodeCode | varchar | 20 | NO | - | 分流開始節點 X (FK: `WF_ttProcessNode.(Id, NodeCode)`)；`AND` 時為 `Gateway`，`XOR` 時為 `Condition` |
 | GatewayNodeCode | varchar | 20 | NO | - | 合流節點 Y (FK: `WF_ttProcessNode.(Id, NodeCode)`) |
-| JoinMode | varchar | 20 | NO | - | 合流規則快照；目前為 `AND` |
+| JoinMode | varchar | 20 | NO | - | 合流規則快照：`AND`(平行分流)、`XOR`(擇一合流) |
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | insert_user | varchar | 20 | YES | - | 建立人員 |
 
-> PK 為 `(Id, GatewayGroupCode)`；同一流程實例的分流節點及合流節點各只能屬於一個群組。正式送出時，節點、群組及至少一筆等待節點快照須在同一交易建立；快照不對 `WF_tbDefineGatewayGroup` 建立 FK，確保已發起流程不受定義異動影響。X、Y 必須是本實例的 `Gateway` 節點，跨表型別驗證由應用層執行。合流判斷與狀態更新須在同一交易進行且具冪等性，避免不同分支同時完成時重複放行。
+> PK 為 `(Id, GatewayGroupCode)`；同一流程實例的分流節點及合流節點各只能屬於一個群組。正式送出時，節點、群組及至少一筆等待節點快照須在同一交易建立；快照不對 `WF_tbDefineGatewayGroup` 建立 FK，確保已發起流程不受定義異動影響。Y 必須是本實例的 `Gateway` 節點，X 於 `AND` 時為 `Gateway`、於 `XOR` 時為 `Condition`，跨表型別驗證由應用層執行。合流判斷與狀態更新須在同一交易進行且具冪等性，避免不同分支同時完成時重複放行。
 
 ### WF_ttProcessGatewayGroupNode (流程實例 Gateway 等待節點快照表)
 
@@ -1161,9 +1238,16 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_dt | timestamp | - | NO | now() | 建立時間 |
 | insert_user | varchar | 20 | YES | - | 建立人員 |
 
-> PK 為 `(Id, GatewayGroupCode, NodeCode)`，並以 `(Id, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。此表不對設計層建立 FK，是流程定義的執行期快照；節點 FK 僅確保等待節點屬於同一流程實例。若允許執行中新增平行會辦，應在同一交易新增執行期節點與等待列，且與合流放行互斥；Gateway 已放行後不得再修改該群組等待清單。正常合流要求所有等待節點 `APPROVED`；`SKIPPED` 僅在簽核歷程可證明是政策允許的自動核准時才可視為成功；`WAITING`／`PENDING` 為未完成，`WITHDRAWN` 表示流程已撤回，皆不得當作成功合流。分支內退件時，相關節點會改回 `WAITING`，合流自然繼續等待；合流後再退回分支內時，依 `WF_ttProcessNode` 的「退件」規則將合流 Gateway 改回 `PENDING`，以原等待清單重新判斷合流。
+> PK 為 `(Id, GatewayGroupCode, NodeCode)`，並以 `(Id, GatewayGroupCode, WaitNodeSeq)` 建立 `UNIQUE`。此表不對設計層建立 FK，是流程定義的執行期快照；節點 FK 僅確保等待節點屬於同一流程實例。若允許執行中新增平行會辦，應在同一交易新增執行期節點與等待列，且與合流放行互斥；Gateway 已放行後不得再修改該群組等待清單。`AND` 合流要求所有等待節點 `APPROVED`；`SKIPPED` 僅在簽核歷程可證明是政策允許的自動核准時才可視為成功；`XOR` 合流只判斷被選取分支的等待節點，未選取分支的等待節點（已由條件分歧設為 `SKIPPED`）不列入；`WAITING`／`PENDING` 為未完成，`WITHDRAWN` 表示流程已撤回，皆不得當作成功合流。分支內退件時，相關節點會改回 `WAITING`，合流自然繼續等待；合流後再退回分支內時，依 `WF_ttProcessNode` 的「退件」規則將合流 Gateway 改回 `PENDING`，以原等待清單重新判斷合流。
 
 > **Gateway 群組執行規則**：以 `P → X`、`X → {A, B, C, Y}`、`A → A2`、`C → C2`、`Y → Next` 為例，設計群組的 `SplitNodeCode=X`、`GatewayNodeCode=Y`，等待節點列為 A2、B、C2。X 通過後啟動分支，但 Y 不得因此立即通過；每個等待節點完成時，引擎在交易中重新檢查快照清單，全部成功才將 Y 設為 `APPROVED` 並推進至 Next。巢狀分流需先完成內層群組，並可將其合流 Gateway 列為外層等待節點。執行中新增分支須先同步更新執行期節點及等待清單，與合流判定互斥；合流成功後清單封存（清單內容不再變動；但退件退回該群組分支內時，合流 Gateway 可依退件規則改回 `PENDING` 重新等待合流）。待辦查詢依執行期節點狀態（`NodeStatus = 'PENDING'`）及簽核人資料，不依賴只有單值的 `CurrentNodeCode`；各時點的狀態變化見 `WF_ttProcessNode` 的「分流時的關卡進度表示」。
+
+> **擇一合流執行規則 (`JoinMode = 'XOR'`)**：以 `I → J`（`Condition`）、`J → {K, N, O}`、`O → Next` 為例，群組 `SplitNodeCode=J`、`GatewayNodeCode=O`，等待節點列為 K、N（各條件分支的完成端點）。
+>
+> 1. **抵達條件分歧**：同一交易中依 `ConditionJson` 選出分支（候選分支不含 O），將 J 設為 `APPROVED`、O 設為 `PENDING`、`CurrentNodeCode` 設為 O；未選取分支的節點設為 `SKIPPED` 並寫入系統 `SKIP` 事件；再推進選取分支的第一個節點。
+> 2. **合流判斷**：選取分支的等待節點成功完成（`APPROVED`，或簽核對象解析為零人的系統 `SKIP`）即放行 O；未選取分支的等待節點不列入判斷。判斷「選取分支」以條件分歧寫入的跳過事件區分，不可只看 `SKIPPED` 狀態值。放行時同 `AND`：O 設為 `APPROVED`、推進 Next、更新 `CurrentNodeCode`。
+> 3. **退件**：重設範圍與第 5 步「仍在進行中的分流區段」規則與 `AND` 相同（J 視同分流 Gateway）。退回目標位於選取分支內時，O 改回 `PENDING` 繼續等待同一分支；退回目標位於 J 上游時，J、各分支與 O 全部改回 `WAITING`，重走時依當下表單值重新判斷分支。
+> 4. **巢狀**：`XOR` 群組可位於 `AND` 群組的分支內（內層合流 Gateway O 作為外層等待節點），`AND` 群組也可位於某條件分支內；群組的分支內不得有 `End`。
 
 ### WF_ttProcessNodeApprover (執行期關卡簽核規則表)
 
@@ -1595,6 +1679,105 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **寫入原則**：本表為 append-only，資料庫 trigger 拒絕 `UPDATE`／`DELETE`；應用程式資料庫角色只授予 `INSERT`／`SELECT`。成功的資料庫修改及其紀錄應在同一交易提交（如 `PUBLISH` 與版本狀態更新同交易）；失敗或拒絕事件須在業務交易回滾後另行寫入。寫入失敗不得靜默忽略。
 
+## 書表報表資料表
+
+書表報表模組（模組代碼 `RPT`）保存產生報表用的原始資料（raw data），由應用層產生 HTML 書表（`RPT_tbReport`）後透過電子簽核送審。
+
+**命名規則**：raw data 資料表命名為 `RPT_tt{NNN}_{分類}`，其中 `NNN` 是 3 碼書表編號（001～999），`{分類}` 只保留書表所屬分類的英文縮寫（如人力資源為 `HR`），書表的區分完全由編號決定；同一張書表的多張資料表共用同一個編號，例如主檔和明細。編號一經分配就不再變動，書表廢止後編號也不回收。書表專用的代碼表則命名為 `RPT_tc{NNN}_{分類}`，使用和該書表相同的編號。
+
+**欄位命名**：鍵值欄位以外的資料欄位依序以 `A`～`Z` 命名，型別一律為 `varchar`。欄位代號和中文名稱的對照以本文件和資料庫 `COMMENT` 為準。
+
+| 書表編號 | 資料表 | 書表名稱 |
+|---|---|---|
+| 001 | `RPT_tt001_HR` | 人力資源月報 |
+
+### RPT_tbReportType (書表類型設定表)
+
+每列代表一種書表類型（如 `3-1`、`3-2`、`5-1`）及其專責單位，供 `RPT_tbReport.ReportType` 參照。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| ReportType | varchar | 10 | NO | - | 書表類型 (PK)，如 `3-1`、`3-2`、`5-1` |
+| Name | varchar | 100 | NO | - | 書表名稱 |
+| ResponsibleOrg_id | integer | - | NO | - | 專責單位 (FK: `SYS_tbOrg.Id`) |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用；停用後不可再產生新書表，既有書表保留 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> 每種書表類型只有一個專責單位。書表類型不實體刪除（已被 `RPT_tbReport` 參照），改以 `Enabled = false` 停用。專責單位可以產生、送簽哪些書表，由應用層依 `ResponsibleOrg_id` 與使用者的任職單位（`SYS_tbUserPosition`）判斷。
+
+### RPT_tbReport (書表主檔)
+
+每列代表一份依年月與書表類型產生的書表。書表內容是應用層從 raw data（`RPT_tt{NNN}_{分類}`）客製產生的 HTML，送出後以電子簽核審核。書表編號沿用 `SYS_ttIssuedSerialNumber`，`DocType` 固定為 `'RPT'`；`OrgCode` 自動帶入該書表類型專責單位的代碼；`ReportId` 為四欄複合 PK 串接而成的衍生唯一鍵（如 `RPT-HR-20261208-0001`）。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DocType | varchar | 4 | NO | 'RPT' | 書表類型碼 (PK)，固定為 `'RPT'` |
+| OrgCode | varchar | 10 | NO | - | 專責單位代碼 (PK)；產生書表時自動帶入 `RPT_tbReportType.ResponsibleOrg_id` 對應的 `SYS_tbOrg.Code`；無法參照時（代碼為空或超過 10 碼）改用全域字串 `'GLOBAL'`；不可為空字串 |
+| PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
+| Seq | integer | - | NO | - | 動態流水號 (PK) |
+| ReportId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `RPT-HR-20261208-0001`；Seq 補零 4 碼），並建立 `UNIQUE` 約束 |
+| DataYear | smallint | - | NO | - | 資料年度，西元年 |
+| DataMonth | smallint | - | NO | - | 資料月份，1～12（`CHECK`） |
+| ReportType | varchar | 10 | NO | - | 書表類型 (FK: `RPT_tbReportType.ReportType`)，如 `3-1`、`3-2`、`5-1`；產生新書表時應用層須確認該類型為啟用 |
+| SignStatus | varchar | 15 | NO | 'DRAFT' | 簽核狀態：`DRAFT`（未送簽）／`IN_PROGRESS`（簽核中）／`APPROVED`（簽核完成）／`WITHDRAWN`（已撤回），值與 `WF_ttProcess.ProcessStatus` 相同 |
+| Process_Id | varchar | 40 | YES | - | 送簽的電子簽核流程 (FK: `WF_ttProcess.Id`，`UNIQUE`)；`DRAFT` 必須為 `NULL`，其他狀態必填（`CHECK`） |
+| GenerateUser_No | varchar | 20 | NO | - | 書表生成的帳號 (FK: `SYS_tbUser.User_No`) |
+| Generate_dt | timestamp | - | NO | now() | 書表生成時間；重新生成時更新 |
+| ContentHtml | text | - | NO | - | 書表內容（HTML），由應用層從 raw data 客製產生 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DocType, OrgCode, PeriodKey, Seq)`，並以相同四欄參照 `SYS_ttIssuedSerialNumber`。
+>
+> **專責單位代碼（OrgCode）**：產生書表時，應用層先依 `ReportType` 查出專責單位的 `SYS_tbOrg.Code`，以 `DocType = 'RPT'`、該代碼向 `SYS_ttIssuedSerialNumber` 取號，再寫入本表。因為取號在寫入本表之前，代碼必須由應用層帶入，資料庫無法在寫入時自動補上；trigger `rpt_validate_report_orgcode` 於新增時檢查 `OrgCode` 必須等於當下專責單位的代碼，並禁止修改 `ReportType`／`OrgCode`。日後書表類型改由其他單位負責時，既有書表的編號維持原單位代碼不變。專責單位的 `SYS_tbOrg.Code` 為 `NULL`、空白或超過 10 碼（`OrgCode` 長度）而無法參照時，改用全域字串 `'GLOBAL'` 取號（如 `RPT-GLOBAL-20261208-0001`），應用層與 trigger 採相同判斷。
+>
+> **重複送簽限制**：同一 `(ReportType, DataYear, DataMonth)` 同時最多只能有一筆 `IN_PROGRESS`，由部分唯一索引 `uq_rpt_tbreport_inprogress`（`WHERE SignStatus = 'IN_PROGRESS'`）強制，並發送出時只有一筆能成功。簽核完成（`APPROVED`）、撤回（`WITHDRAWN`）或未送簽（`DRAFT`）的書表不受限制，同一年月可以再產生新的書表送簽。
+>
+> **狀態與內容規則**（應用層）：
+> - 書表在 `DRAFT` 時可以重新生成，覆寫 `ContentHtml`、`GenerateUser_No`、`Generate_dt`。
+> - 送簽時在同一交易內建立 `WF_ttProcess`（`BizTableName = 'RPT_tbReport'`、`BizDataId = ReportId`），寫入 `Process_Id`，並將狀態改為 `IN_PROGRESS`。
+> - 送出後 `ContentHtml` 即為送審版本，不得再修改；`SignStatus` 隨流程結果同步為 `APPROVED` 或 `WITHDRAWN`。
+> - 撤回後如需重送，產生一筆新的書表（新編號），原紀錄保留作為歷程。
+
+### RPT_tt001_HR (人力資源月報原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 在職人員預算員額 |
+| B | varchar | 20 | YES | - | 在職人員現有人力 |
+| C | varchar | 20 | YES | - | 用人率 |
+| D | varchar | 20 | YES | - | 身障法定應進用人數 |
+| E | varchar | 20 | YES | - | 身障實際進用人數 |
+| F | varchar | 20 | YES | - | 身障加權人數 |
+| G | varchar | 20 | YES | - | 身障比例(加權) |
+| H | varchar | 20 | YES | - | 原住民法定應進用人數 |
+| I | varchar | 20 | YES | - | 原住民實際進用人數 |
+| J | varchar | 20 | YES | - | 原住民比例 |
+| K | varchar | 20 | YES | - | 期初人數 |
+| L | varchar | 20 | YES | - | 進用人數 |
+| M | varchar | 20 | YES | - | 離職人數 |
+| N | varchar | 20 | YES | - | 離職率 |
+| O | varchar | 20 | YES | - | 加班人數 |
+| P | varchar | 20 | YES | - | 每人每月平均加班時數 |
+| Q | varchar | 20 | YES | - | 經管加班總時數 |
+| R | varchar | 20 | YES | - | 運務加班總時數 |
+| S | varchar | 20 | YES | - | 維修加班總時數 |
+| T | varchar | 20 | YES | - | 加班總時數合計 |
+| U | varchar | 20 | YES | - | 總經歷工時 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料。鍵值欄位不使用 `Year`／`Month`，以避開 SQL 關鍵字（見「命名規則」）。`A`～`U` 以文字保存原始資料，包含比例和率（例如用人率、離職率）；數值格式和計算由應用層負責。
+
 ## 系統交易/紀錄表
 
 ### SYS_ttLog (操作日誌表)
@@ -1750,10 +1933,18 @@ erDiagram
     %% 代理人設定：一位使用者可能是多筆代理設定的被代理人，也可能是多筆設定的代理人
     SYS_tbUser ||--o{ SYS_tbDelegate : "delegator-of"
     SYS_tbUser ||--o{ SYS_tbDelegate : "delegate-of"
-    %% 行事曆歸屬：依 CalendarType 擇一參照使用者／組織／群組（PUBLIC 皆不參照）
-    SYS_tbUser ||--o{ CAL_tbCalendar : "personal-calendar"
+    %% 行事曆歸屬：依 CalendarType 擇一參照使用者／自訂群組／組織／權限群組（PUBLIC 皆不參照）
+    SYS_tbUser ||--o{ CAL_tbCalendar : "personal-owner"
+    CAL_tbCustomGroup ||--o{ CAL_tbCalendar : "custom-calendar"
     SYS_tbOrg ||--o{ CAL_tbCalendar : "org-calendar"
     SYS_tbGroup ||--o{ CAL_tbCalendar : "group-calendar"
+    %% 使用者自訂群組：擁有者與成員（成員權限套用於群組內所有 CUSTOM 行事曆）
+    SYS_tbUser ||--o{ CAL_tbCustomGroup : "custom-group-owner"
+    CAL_tbCustomGroup ||--o{ CAL_tbCustomGroupMember : "has-member"
+    SYS_tbUser ||--o{ CAL_tbCustomGroupMember : "custom-group-member"
+    %% 使用者對各行事曆的個人顯示設定（是否顯示、顏色、排序）
+    SYS_tbUser ||--o{ CAL_tbCalendarUserSetting : "display-settings"
+    CAL_tbCalendar ||--o{ CAL_tbCalendarUserSetting : "user-display-settings"
     %% 預約類資源各對應一本資源行事曆，顯示借用時段
     RES_tbResource ||--o| CAL_tbCalendar : "resource-calendar"
     %% 資源暫停借用時段（保養、維修等）
@@ -1955,9 +2146,31 @@ erDiagram
         varchar User_No FK
         integer Org_id FK
         integer UserGroup_id FK
+        integer CustomGroup_id FK
         integer Resource_id FK
         boolean IsDefault
         boolean Enabled
+    }
+
+    CAL_tbCustomGroup {
+        integer Id PK
+        varchar Name
+        varchar Owner_User_No FK
+        boolean Enabled
+    }
+
+    CAL_tbCustomGroupMember {
+        integer CustomGroup_id PK, FK
+        varchar User_No PK, FK
+        varchar Permission
+    }
+
+    CAL_tbCalendarUserSetting {
+        varchar User_No PK, FK
+        integer Calendar_id PK, FK
+        boolean IsVisible
+        varchar Color
+        integer Ord
     }
 
     RES_tbResource {
@@ -2417,7 +2630,9 @@ erDiagram
 - `SYS_tbMenu` 透過 `ParentId` 自我參考，組成選單樹狀結構（`ParentId=0` 代表頂層節點）。
 - `SYS_ttIssuedSerialNumber` 以 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵識別每一次發行，`IssuedUser_No` 邏輯參照 `SYS_tbUser.User_No`（比照 `SYS_ttLog.User_No` 的處理方式，背景排程觸發時可為空，不建立強制 FK）。
 - `SYS_tbDelegate.Delegator_User_No`／`Delegate_User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（不像 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 有匿名/系統觸發的情況，代理雙方必為實際使用者，故直接建立約束）。
-- `CAL_tbCalendar.User_No`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位，`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（詳見 SQL 檔）。
+- `CAL_tbCalendar.User_No`／`CustomGroup_id`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`CAL_tbCustomGroup.Id`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位（`PERSONAL` 填 `User_No`、`CUSTOM` 填 `CustomGroup_id`），`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（詳見 SQL 檔）。
+- `CAL_tbCustomGroup.Owner_User_No` 為一般強制 FK 參照 `SYS_tbUser.User_No`。`CAL_tbCustomGroupMember.CustomGroup_id`／`User_No` 分別參照 `CAL_tbCustomGroup.Id`／`SYS_tbUser.User_No` 並組成 PK；成員掛在群組而非行事曆上，因此群組內新增行事曆時不需重建成員名單。
+- `CAL_tbCalendarUserSetting.User_No`／`Calendar_id` 分別參照 `SYS_tbUser.User_No`／`CAL_tbCalendar.Id`；不限 `CalendarType`，任一類型的行事曆皆可設定。「使用者須有權讀取該行事曆」為跨表條件，由應用層驗證。
 - `RES_tbResource` 不參照其他資料表（預約類資源的行事曆由 `CAL_tbCalendar.Resource_id`、暫停借用時段由 `RES_tbResourceUnavailable.Resource_id` 反向參照本表）：`ResourceType` 由程式碼定義；辦理流程為本模組獨立流程（不走電子簽核），審核人（申請人部門主管）與總務承辦人記錄於後續的申請紀錄，不存於主檔；`SUPPLY` 品項的 `ResourceCode` 對應客戶系統料號，屬外部資料。預約申請 `RES_ttResourceRequest` 與領用明細 `RES_ttResourceRequestItem` 皆以 `(Id, ResourceType, UsageMode)` 複合 FK 參照本表。
 - `RES_tbResourceUnavailable.Resource_id` 為一般強制 FK 參照 `RES_tbResource.Id`；「須為 `BOOKING` 類資源」及「不得與既有預約重疊」皆為跨表條件，由應用層驗證。
 - `RES_ttResourceRequest.(Resource_id, ResourceType, UsageMode)` 整組參照 `RES_tbResource.(Id, ResourceType, UsageMode)`（僅預約單有值）；`Applicant_User_No`／`Reviewer_User_No` 參照 `SYS_tbUser.User_No`，`Applicant_Org_id` 參照 `SYS_tbOrg.Id`，皆為送出當下的快照，之後人事異動不回寫。審核流程為本模組獨立流程，不參照任何 `WF_*` 資料表。
@@ -2439,7 +2654,7 @@ erDiagram
 - `WF_tbDefineInitiatorPermission.DefineId` 參照 `WF_tbDefine.DefineId`；`User_No`、`UserGroup_id`、`Org_id` 分別參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`。`TargetType` 決定且限制唯一可填的目標欄位；`ALL` 明確授權所有啟用使用者。多筆規則採 OR，零筆規則預設拒絕；群組依使用者所屬任一啟用群組比對（`SYS_tbUserGroup`，權限取聯集），組織授權包含指定組織及其下層組織。此表屬於定義層級的執行權限，不隨流程版本複製；變更只影響之後發起的流程，應用層必須在建立草稿及正式送出等發起入口執行伺服器端檢查。
 - `WF_tbDefineProcess.(DefineId, VersionNo)` 為流程定義的版本內容，`DefineId` 對 `WF_tbDefine.DefineId` 建立一般強制 FK。`Published_dt` 為 `NULL` 時可編輯；一旦 `Published_dt` 非 `NULL`，即代表版本曾被發行，已發行版本及其關聯資料不得編輯或更新，版本控制與發行規則一致由應用層處理，修改時須新增版本。`WF_tbDefine.VersionNo` 非 `NULL` 時，應由應用層驗證其指向同一 `DefineId` 下已存在且已發行的版本。
 - `WF_tbDefineNode.(DefineId, VersionNo)` 整組參照 `WF_tbDefineProcess` 的同名複合鍵，表示該關卡所屬的流程版本。`PrevNodeCode`／`RejectNodeCode` 皆以 `(DefineId, VersionNo, NodeCode)` 對本表建立複合自我 FK；多個節點可共用 `PrevNodeCode`，因此可表示平行分支。
-- `WF_tbDefineGatewayGroup.(DefineId, VersionNo)` 參照 `WF_tbDefineProcess`；`SplitNodeCode`／`GatewayNodeCode` 分別參照同一流程版本的 `WF_tbDefineNode`，由應用層驗證兩者皆為不同的 `Gateway` 節點。`WF_tbDefineGatewayGroupNode` 以群組複合 FK 參照群組表、以 `(DefineId, VersionNo, NodeCode)` 參照節點表，明確保存合流前應等待的末端節點。
+- `WF_tbDefineGatewayGroup.(DefineId, VersionNo)` 參照 `WF_tbDefineProcess`；`SplitNodeCode`／`GatewayNodeCode` 分別參照同一流程版本的 `WF_tbDefineNode`，由應用層驗證兩者為不同節點，且合流為 `Gateway`、分流依 `JoinMode` 為 `Gateway`（`AND`）或 `Condition`（`XOR`）。`WF_tbDefineGatewayGroupNode` 以群組複合 FK 參照群組表、以 `(DefineId, VersionNo, NodeCode)` 參照節點表，明確保存合流前應等待的末端節點。
 - `WF_tbDefineNodeApprover.(DefineId, VersionNo, NodeCode)` 整組參照 `WF_tbDefineNode` 的同名複合鍵。`Approve` 節點中，該表表示簽核對象設定；`Notify` 節點中，則表示被知會對象，系統發出通知後不等待回覆。`ApproveUser_No`、`ApproveOrg_id`、`ApproveRank_id` 為可為空 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`，依 `ApproverType` 擇用；`ApproveOrgLevel` 對應 `SYS_tbOrg.OrgLevel` 的層級數值（`CHECK` 1～7），不建立 FK。`Gateway` 節點由 trigger 禁止配置簽核人。
 - `WF_ttProcess.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'WF'`）。`(DefineId, DefineVersionNo)` 整組參照 `WF_tbDefineProcess.(DefineId, VersionNo)`，固定保存流程發起時採用的版本；正式送出時由應用層在同一交易內驗證該版本等於當時的 `WF_tbDefine.VersionNo` 且已發行。流程送出後不再要求該版本是目前版本，既有流程仍可依原版本完成或撤回。`InitiatorUser_No` 參照 `SYS_tbUser.User_No`；`InitiatorOrg_id` 參照 `SYS_tbOrg.Id`（發起部門）；`(Id, CurrentNodeCode)` 整組參照 `WF_ttProcessNode.(Id, NodeCode)`。
 - `WF_ttProcessNode.Id` 對 `WF_ttProcess.Id` 建立一般強制 FK，確保關卡節點必屬於指定的流程實例；`PrevNodeCode`／`RejectNodeCode` 皆以 `(Id, NodeCode)` 對本表建立複合自我 FK，比照 `WF_tbDefineNode` 的父子關係慣例。本表不對 `WF_tbDefineNode` 建立實體 FK（複製快照，避免樣板異動回溯影響已執行/已完成的流程實例）。
@@ -2461,7 +2676,10 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `SYS_tbPasswordValidationRules`：在 `IsActive` 上建立索引（查詢啟用中規則）
 - `SYS_ttIssuedSerialNumber`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK；另在 `IssuedCode`（唯一索引）、`IssuedUser_No`、`PeriodKey` 上建立索引
 - `SYS_tbDelegate`：在 `Delegator_User_No`、`Delegate_User_No` 上建立索引；`(Delegate_User_No, Enabled, StartDate, EndDate)` 建立複合索引，供「查目前正在代理我的人」這類高頻查詢使用
-- `CAL_tbCalendar`：在 `User_No`、`Org_id`、`UserGroup_id` 上建立索引，供依擁有者／組織／群組查詢可見行事曆；另以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設個人行事曆、`(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本資源行事曆（亦供依資源查找行事曆）
+- `CAL_tbCalendar`：在 `User_No`、`CustomGroup_id`、`Org_id`、`UserGroup_id` 上建立索引，供依擁有者（個人）／自訂群組／組織／權限群組查詢可見行事曆；另以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設個人行事曆、`(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本資源行事曆（亦供依資源查找行事曆）
+- `CAL_tbCustomGroup`：在 `Owner_User_No` 上建立索引，供查詢使用者建立的自訂群組
+- `CAL_tbCustomGroupMember`：`(CustomGroup_id, User_No)` 已是 PK（供依群組列出成員）；另在 `User_No` 上建立索引，供查詢使用者加入的自訂群組
+- `CAL_tbCalendarUserSetting`：`(User_No, Calendar_id)` 已是 PK（以 `User_No` 為前導欄，供載入使用者的所有顯示設定）；不另建索引
 - `RES_tbResource`：`(ResourceType, ResourceCode)` 為 `UNIQUE` 約束（自動具備索引，亦供 `SUPPLY` 申請時以客戶料號比對是否已建檔）；另在 `(ResourceType, Enabled)` 上建立索引，供依類別列出可用資源
 - `RES_tbResourceUnavailable`：在 `(Resource_id, StartTime, EndTime)` 上建立索引，供申請預約時檢查時段是否落在暫停借用期間、及依資源列出暫停設定
 - `RES_ttResourceRequest`：`EXCLUDE` 約束自動建立 `(Resource_id, tsrange(StartTime, EndTime))` 的 GiST 索引，兼供依資源查詢占用時段；另在 `(Applicant_User_No, insert_dt)`（我的申請）、`(Reviewer_User_No, Status)`（主管待審）、`(Status, UsageMode)`（總務待辦）上建立索引
@@ -2513,7 +2731,8 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbUserPosition`、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`）
 - **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttToken`、`SYS_ttScheduleLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`；規劃中的 `SYS_ttLoginLog` 亦同）
 - **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`）
-- **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
+- **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
+- **書表報表 raw data 表**：`RPT_tt{NNN}_{分類}`，`NNN` 為 3 碼書表編號，`{分類}` 為書表分類縮寫（如 `HR`）；鍵值以外的資料欄位以 `A`～`Z` 命名（詳見「書表報表資料表」）
 - 欄位命名不加資料表實體前綴（例如 `SYS_tbMenu` 用 `Name`/`Path` 而非 `Menu_Name`/`Menu_Path`），僅在下列情況加前綴：
   - 欲強調欄位所屬實體以避免歧義時（例如 FK 欄位視情況可用 `<實體>_id`，如舊專案 `TMS_ttTask_Master.Car_id`）
   - 欄位名稱與 SQL 保留字/型別關鍵字衝突時，改用語意更明確的名稱（例如 `Web_Token.[datetime]` 正名為 `SYS_ttToken.TokenTime`）
@@ -2524,10 +2743,11 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `SYS_ttImpersonation` 為新設計、尚未串接應用程式碼。
   - `DOC_ttDocumentLog` 為新設計、尚未串接應用程式碼。
   - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_tbCustomHomepageBlock` 為新增設計，組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；無額外操作記錄表
-  - `CAL_tbCalendar`（行事曆主檔）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
+  - `CAL_tbCustomGroup`（使用者自訂群組主檔）、`CAL_tbCustomGroupMember`（使用者自訂群組成員表）、`CAL_tbCalendar`（行事曆主檔）、`CAL_tbCalendarUserSetting`（使用者行事曆顯示設定表）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
-  - 目前資料表合計 54 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+  - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
+  - 目前資料表合計 60 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
     - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。

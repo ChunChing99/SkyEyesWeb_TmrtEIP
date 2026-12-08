@@ -136,6 +136,32 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 行事曆（DEMO，同上暫以靜態路由註冊）；CAL_tbCustomGroup／CAL_tbCustomGroupMember／CAL_tbCalendar／CAL_tbCalendarUserSetting。
+  {
+    path: '/CAL/Calendar',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'CAL_Calendar',
+        component: () => import('@/pages/CAL/Calendar/Calendar.vue'),
+        meta: { title: '行事曆' },
+      },
+    ],
+  },
+  // 書表管理 → 3-1 人力統計（DEMO，同上暫以靜態路由註冊）；RPT_tbReportType／RPT_tbReport／RPT_tt001_HR。
+  {
+    path: '/RPT/HrStat',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'RPT_HrStat',
+        component: () => import('@/pages/RPT/HrStat/HrStat.vue'),
+        meta: { title: '3-1人力統計' },
+      },
+    ],
+  },
   // Sakai 前端範本/模版（僅供參考、開發時瀏覽用），見 docs/client/README.md
   ...sakaiRoutes,
   // 其他路由配置（依 Menu 動態註冊，見下方 fetchDynamicRoutes）

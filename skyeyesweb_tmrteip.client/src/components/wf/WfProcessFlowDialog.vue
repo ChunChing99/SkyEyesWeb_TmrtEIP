@@ -43,7 +43,7 @@ function toDiagramNode(n: WfProcessNode): WfDefineNode {
         TimeoutAction: n.TimeoutAction,
         IsDigitalSignature: n.IsDigitalSignature,
         ConditionJson: n.ConditionJson,
-        Approvers: proc.Approvers.filter((a) => a.NodeCode === n.NodeCode && a.IsActive).map((a) => ({ ApproverSeq: a.ApproverSeq, ApproveRole: a.ApproveRole, ApproveUser_No: a.ApproveUser_No }))
+        Approvers: proc.Approvers.filter((a) => a.NodeCode === n.NodeCode && a.IsActive).map((a) => ({ ApproverSeq: a.ApproverSeq, ApproverType: a.ApproverType, ApproveUser_No: a.ApproveUser_No, ApproveOrg_id: a.ApproveOrg_id, ApproveRank_id: a.ApproveRank_id, ApproveOrgLevel: a.ApproveOrgLevel }))
     };
 }
 
@@ -76,11 +76,13 @@ function overlayText(n: WfProcessNode): string {
     const seats = WfRuntimeDemoService.nodeSeats(proc, n.NodeCode);
     if (n.NodeType === 'Gateway') {
         const g = proc.GatewayGroups.find((x) => x.SplitNodeCode === n.NodeCode || x.GatewayNodeCode === n.NodeCode);
-        const role = g ? (g.SplitNodeCode === n.NodeCode ? '分流' : '合流') : '網關';
+        const role = g ? (g.SplitNodeCode === n.NodeCode ? '分流' : g.JoinMode === 'XOR' ? '擇一合流' : '合流') : '網關';
         return n.NodeStatus === 'PENDING' ? `${role}：等待分支完成` : `${role}・${NODE_STATUS[n.NodeStatus].label}`;
     }
     if (n.NodeType === 'Condition') {
-        const chosen = proc.Nodes.find((c) => c.PrevNodeCode === n.NodeCode && c.NodeStatus !== 'SKIPPED' && c.NodeStatus !== 'WAITING');
+        // 擇一合流的合流 Gateway 上一關也指向條件分歧，不是候選分支
+        const join = proc.GatewayGroups.find((x) => x.SplitNodeCode === n.NodeCode)?.GatewayNodeCode;
+        const chosen = proc.Nodes.find((c) => c.PrevNodeCode === n.NodeCode && c.NodeCode !== join && c.NodeStatus !== 'SKIPPED' && c.NodeStatus !== 'WAITING');
         return chosen ? `已選：${chosen.NodeName}` : `條件分歧・${NODE_STATUS[n.NodeStatus].label}`;
     }
     if (n.NodeType === 'End') return n.NodeStatus === 'APPROVED' ? '已結案' : NODE_STATUS[n.NodeStatus].label;

@@ -5,14 +5,16 @@
 // - 灰色虛線：由 Gateway 群組明確設定的分支完成端點至合流 Gateway
 //   （合流 Gateway 的 PrevNodeCode 指向分流 Gateway，但畫面上排在所有分支下方，不畫分流 → 合流的實線）
 // - 紅色虛線：退回路徑（RejectNodeCode）；Gateway 為純邏輯節點，沒有退回關卡也不可作為退回目標
-// - 條件分歧（Condition）→ 各分支的連線標示對應規則（ConditionJson 的 rules／default），執行時只走其中一條
+// - 條件分歧（Condition）→ 各分支的連線標示對應規則（ConditionJson 的 rules／default），執行時只走其中一條；
+//   條件分歧可作為擇一合流（XOR）群組的分流點，各分支完成端點以虛線接到合流 Gateway（群組框為紫色）
 // 拖曳放置目標：
 // - 放在節點上：新節點／被拖曳的節點（連同其下游）成為該節點的下一關；已有下一關時即形成平行分支
 // - 放在連線中間的「＋」：插入兩關之間（拖曳既有節點時只移動該節點，其下游改接回原上一關）
 // - 從審核節點右側的紅色把手拖到另一節點：設定退回關卡
-// - 審核放在網關上或網關群組框內：加入該群組成為平行分支（單一網關由父層自動拆成分流＋合流並建立群組）
+// - 審核放在網關上或網關群組框內：加入該群組成為平行分支（單一網關由父層自動拆成分流＋合流並建立群組）；
+//   擇一合流群組的分支由條件規則決定，不接受直接放入
 // 唯讀檢視（簽核進度）時可傳入 nodeOverlay，依節點狀態覆寫外觀與說明文字。
-import { NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
+import { JOIN_MODES, NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
 import { computed, ref } from 'vue';
 import { endWfDrag, startWfDrag, wfDragging, type WfDragPayload } from './wfDrag';
 
@@ -189,7 +191,7 @@ const groupFrames = computed(() => {
         const y1 = Math.min(...inside.map((p) => p.y)) - M;
         const x2 = Math.max(...inside.map((p) => p.x)) + BOX_W + M;
         const y2 = Math.max(...inside.map((p) => p.y)) + BOX_H + M;
-        return [{ key: `g-${group.GatewayGroupCode}`, groupCode: group.GatewayGroupCode, split, style: { left: `${x1}px`, top: `${y1}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` } }];
+        return [{ key: `g-${group.GatewayGroupCode}`, groupCode: group.GatewayGroupCode, split, xor: group.JoinMode === 'XOR', style: { left: `${x1}px`, top: `${y1}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` } }];
     });
 });
 
@@ -228,9 +230,12 @@ function nodeStyle(code: string) {
 function subText(n: WfDefineNode): string {
     if (n.NodeType === 'Gateway') {
         const group = props.gatewayGroups.find((item) => item.SplitNodeCode === n.NodeCode || item.GatewayNodeCode === n.NodeCode);
-        if (group) return `${group.SplitNodeCode === n.NodeCode ? '分流' : '合流'} · ${group.GatewayGroupCode}`;
+        if (group) return `${group.SplitNodeCode === n.NodeCode ? '分流' : JOIN_MODES[group.JoinMode].short} · ${group.GatewayGroupCode}`;
     }
-    if (n.NodeType === 'Condition') return `條件 ${Array.isArray(n.ConditionJson?.rules) ? n.ConditionJson.rules.length : 0} 條＋預設`;
+    if (n.NodeType === 'Condition') {
+        const xor = props.gatewayGroups.find((g) => g.SplitNodeCode === n.NodeCode);
+        return `條件 ${Array.isArray(n.ConditionJson?.rules) ? n.ConditionJson.rules.length : 0} 條＋預設${xor ? ` · ${xor.GatewayGroupCode}` : ''}`;
+    }
     if (n.Approvers.length === 0) return NODE_TYPES[n.NodeType].hasApprover ? '尚未設定簽核人' : NODE_TYPES[n.NodeType].label;
     const first = approverText(n.Approvers[0]!);
     return n.Approvers.length > 1 ? `${first} 等 ${n.Approvers.length} 筆` : first;
@@ -252,19 +257,26 @@ const isApproveDrag = computed(() => {
     return p.kind === 'node' && byCode.value.get(p.code)?.NodeType === 'Approve';
 });
 
-/** 審核可否拖入此網關：已是該分流的直接分支時不需再放入 */
+/** 審核可否拖入此網關：已是該分流的直接分支時不需再放入；擇一合流群組的分支由條件規則決定，不可直接放入 */
 function canEnterGateway(gatewayCode: string): boolean {
     const p = wfDragging.value;
     if (!p || !isApproveDrag.value) return false;
-    if (p.kind !== 'node') return true;
     const group = props.gatewayGroups.find((g) => g.SplitNodeCode === gatewayCode || g.GatewayNodeCode === gatewayCode);
+    if (group?.JoinMode === 'XOR') return false;
+    if (p.kind !== 'node') return true;
     return byCode.value.get(p.code)!.PrevNodeCode !== (group?.SplitNodeCode ?? gatewayCode);
+}
+
+/** 審核放到網關上＝加入群組；擇一合流的合流 Gateway 則視為一般「接在其後」 */
+function entersGateway(target: WfDefineNode): boolean {
+    if (target.NodeType !== 'Gateway' || !isApproveDrag.value) return false;
+    return props.gatewayGroups.find((g) => g.GatewayNodeCode === target.NodeCode)?.JoinMode !== 'XOR';
 }
 
 function canDropOnNode(target: WfDefineNode): boolean {
     const p = wfDragging.value;
     if (!p || props.readonly) return false;
-    if (target.NodeType === 'Gateway' && isApproveDrag.value) return canEnterGateway(target.NodeCode);
+    if (entersGateway(target)) return canEnterGateway(target.NodeCode);
     // 簽核發起兼具發起人處理的性質（退件至此由發起人修改重送或取消），因此也可作為退回目標
     if (p.kind === 'reject') return p.code !== target.NodeCode && ['Start', 'Initiator', 'Approve'].includes(target.NodeType);
     // 結案之後不能再接關卡
@@ -291,7 +303,7 @@ function onNodeDragOver(e: DragEvent, n: WfDefineNode) {
 function onNodeDrop(n: WfDefineNode) {
     const p = wfDragging.value;
     const ok = canDropOnNode(n);
-    const enter = n.NodeType === 'Gateway' && isApproveDrag.value;
+    const enter = entersGateway(n);
     hoverTarget.value = null;
     endWfDrag();
     if (!p || !ok) return;
@@ -358,7 +370,9 @@ const dragHint = computed(() => {
                         ? 'border-primary bg-primary/10'
                         : isApproveDrag && canEnterGateway(f.split)
                           ? 'border-primary/60 bg-primary/5'
-                          : 'border-surface-300 dark:border-surface-600'
+                          : f.xor
+                            ? 'border-purple-300 dark:border-purple-700'
+                            : 'border-surface-300 dark:border-surface-600'
                 "
                 :style="f.style"
                 @click.self="emit('select', f.split)"
@@ -367,7 +381,7 @@ const dragHint = computed(() => {
                 @drop.prevent="onFrameDrop(f)"
             >
                 <span class="absolute -top-2.5 right-3 text-xs px-1 bg-surface-50 dark:bg-surface-950 pointer-events-none" :class="isApproveDrag ? 'text-primary' : 'text-muted-color'">
-                    {{ f.groupCode }}{{ isApproveDrag && canEnterGateway(f.split) ? '｜放入審核＝新增平行分支' : '' }}
+                    {{ f.groupCode }}{{ f.xor ? `｜${JOIN_MODES.XOR.label}` : '' }}{{ isApproveDrag && canEnterGateway(f.split) ? '｜放入審核＝新增平行分支' : '' }}
                 </span>
             </div>
 
@@ -437,11 +451,13 @@ const dragHint = computed(() => {
             >
                 <i :class="[NODE_TYPES[n.NodeType].icon, nodeOverlay?.[n.NodeCode]?.iconClass ?? NODE_TYPES[n.NodeType].iconClass]" class="text-xl!"></i>
                 <div class="min-w-0 flex-1 pointer-events-none">
-                    <div class="font-medium text-surface-900 dark:text-surface-0 truncate text-sm">{{ n.NodeName }}</div>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="shrink-0 text-xs font-mono font-semibold px-1 rounded bg-surface-0/80 dark:bg-surface-900/80 border border-surface-300 dark:border-surface-600 text-surface-700 dark:text-surface-200">{{ n.NodeCode }}</span>
+                        <span class="font-medium text-surface-900 dark:text-surface-0 truncate text-sm">{{ n.NodeName }}</span>
+                    </div>
                     <div v-if="nodeOverlay?.[n.NodeCode]" class="text-xs truncate text-muted-color">{{ nodeOverlay[n.NodeCode]!.text }}</div>
                     <div v-else class="text-xs truncate" :class="NODE_TYPES[n.NodeType].hasApprover && !n.Approvers.length ? 'text-red-500' : 'text-muted-color'">{{ subText(n) }}</div>
                 </div>
-                <span class="absolute -top-2.5 -left-2.5 text-xs font-mono bg-surface-0 dark:bg-surface-900 border border-surface-300 dark:border-surface-600 rounded px-1 pointer-events-none">{{ n.NodeCode }}</span>
                 <span
                     v-if="nodeOverlay?.[n.NodeCode]"
                     class="absolute -top-2.5 -right-2.5 w-6 h-6 flex items-center justify-center rounded-full text-white shadow pointer-events-none"

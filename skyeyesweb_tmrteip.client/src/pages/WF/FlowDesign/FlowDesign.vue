@@ -24,6 +24,7 @@ import {
     FIELD_TYPES,
     FlowDesignDemoService,
     GROUP_OPTIONS,
+    JOIN_MODES,
     NODE_TYPES,
     ORG_CODE_OPTIONS,
     ORG_OPTIONS,
@@ -177,11 +178,14 @@ const showReject = ref(true);
 const nodes = computed(() => version.value?.Nodes ?? []);
 const gatewayGroups = computed(() => version.value?.GatewayGroups ?? []);
 const gatewayNodes = computed(() => nodes.value.filter((node) => node.NodeType === 'Gateway'));
+const conditionNodes = computed(() => nodes.value.filter((node) => node.NodeType === 'Condition'));
 const issues = computed(() => analyzeFlow(nodes.value, gatewayGroups.value, version.value?.Fields ?? []));
 const issueCodes = computed(() => new Set(issues.value.map((i) => i.nodeCode).filter((c): c is string => !!c)));
 const selectedNode = computed(() => nodes.value.find((n) => n.NodeCode === selectedNodeCode.value) ?? null);
 /** 選取的分流或合流 Gateway 所屬的群組；未選取網關群組時不顯示群組設定 */
 const selectedGroups = computed(() => gatewayGroups.value.filter((g) => !!selectedNodeCode.value && (g.SplitNodeCode === selectedNodeCode.value || g.GatewayNodeCode === selectedNodeCode.value)));
+/** 選取尚未建立擇一合流的條件分歧時，顯示建立擇一合流的入口 */
+const canCreateXor = computed(() => selectedNode.value?.NodeType === 'Condition' && !selectedGroups.value.length);
 
 watch(selectedVersionNo, () => (selectedNodeCode.value = null));
 
@@ -192,7 +196,8 @@ function findNode(code: string) {
 function gatewayOptions(group: WfDefineGatewayGroup, side: 'split' | 'join') {
     const currentCode = side === 'split' ? group.SplitNodeCode : group.GatewayNodeCode;
     const otherCode = side === 'split' ? group.GatewayNodeCode : group.SplitNodeCode;
-    return gatewayNodes.value
+    // 擇一合流（XOR）的分流點為條件分歧；平行合流（AND）的分流點與兩種群組的合流點皆為 Gateway
+    return (side === 'split' && group.JoinMode === 'XOR' ? conditionNodes.value : gatewayNodes.value)
         .filter((node) => {
             if (node.NodeCode === otherCode) return false;
             if (node.NodeCode === currentCode) return true;
@@ -304,6 +309,22 @@ function onDropIntoGateway(p: WfDragPayload, gatewayCode: string) {
     recalcNodeSeq(list);
     autoWaitNodes(group);
     selectedNodeCode.value = code;
+}
+
+/**
+ * 為條件分歧建立擇一合流（XOR）群組：新增合流 Gateway（上一關指向條件分歧，與 AND 群組相同結構），
+ * 各分支末端由 autoWaitNodes 帶入為等待節點。分支原本接到的結案不會自動搬移，由流程檢查提示移到合流之後。
+ */
+function createXorGroup(conditionCode: string) {
+    const v = version.value!;
+    const join = createNode(v.Nodes, 'Gateway', conditionCode);
+    join.NodeName = '合流';
+    v.Nodes.push(join);
+    v.GatewayGroups.push({ GatewayGroupCode: nextGroupCode(), SplitNodeCode: conditionCode, GatewayNodeCode: join.NodeCode, JoinMode: 'XOR', WaitNodes: [] });
+    const group = v.GatewayGroups[v.GatewayGroups.length - 1]!;
+    recalcNodeSeq(v.Nodes);
+    autoWaitNodes(group);
+    toast.add({ severity: 'info', summary: '已建立擇一合流', detail: `${group.GatewayGroupCode}：${conditionCode} 條件分歧 → ${join.NodeCode} 合流；請將共同的後段關卡接在 ${join.NodeCode} 之後`, life: 4000 });
 }
 
 function deleteGatewayGroup(groupCode: string) {
@@ -548,7 +569,8 @@ function deletePermission(id: number) {
                 <!-- 關卡設計：元件盤｜流程圖｜屬性面板 -->
                 <TabPanel value="nodes">
                     <div class="grid grid-cols-12 gap-4">
-                        <div class="col-span-12 lg:col-span-2">
+                        <!-- 大螢幕時左右兩欄固定於視窗內（頂端讓出 4rem topbar），內容過長時欄內自行捲動 -->
+                        <div class="col-span-12 lg:col-span-2 wf-side-sticky">
                             <WfNodePalette :readonly="isReadonly" @delete="doDeleteNode" />
                         </div>
 
@@ -594,7 +616,7 @@ function deletePermission(id: number) {
                             </div>
                         </div>
 
-                        <div class="col-span-12 lg:col-span-3">
+                        <div class="col-span-12 lg:col-span-3 wf-side-sticky">
                             <WfNodeProperties v-if="selectedNode" :key="selectedNode.NodeCode" :node="selectedNode" :nodes="nodes" :gatewayGroups="gatewayGroups" :fields="version.Fields" :readonly="isReadonly" @relink="recalcNodeSeq(version.Nodes)" @delete="doDeleteNode" />
                             <div v-else class="text-muted-color text-sm flex flex-col gap-3">
                                 <div class="font-semibold text-surface-900 dark:text-surface-0 text-base">操作說明</div>
@@ -605,13 +627,21 @@ function deletePermission(id: number) {
                                 <div><i class="pi pi-reply mr-2 text-red-500"></i>拖曳審核右側的紅色把手到另一關卡，設定退回路徑</div>
                                 <div><i class="pi pi-pencil mr-2 text-primary"></i>點選關卡後在此編輯名稱、過關規則、簽核人與逾時設定</div>
                                 <div><i class="pi pi-share-alt mr-2 text-primary"></i>點選分流／合流網關或網關群組框，設定合流等待節點</div>
+                                <div><i class="pi pi-directions mr-2 text-purple-600"></i>點選條件分歧可建立擇一合流：各分支完成後收攏到同一個合流 Gateway，再共用後段關卡</div>
                             </div>
 
-                            <!-- 分流／合流群組（選取分流或合流 Gateway 時才顯示） -->
+                            <!-- 條件分歧尚未建立擇一合流 -->
+                            <section v-if="canCreateXor" class="mt-4 rounded-lg border border-purple-200 dark:border-purple-800 p-3">
+                                <div class="font-semibold"><i class="pi pi-directions mr-2 text-purple-600"></i>擇一合流（XOR）</div>
+                                <div class="text-xs text-muted-color mt-1 mb-3">建立後，條件分歧選取的分支完成即於合流 Gateway 收攏，未選取的分支已跳過、不列入判斷；共同的後段關卡接在合流之後，不必在每條分支重複設定。</div>
+                                <Button v-if="!isReadonly" label="建立擇一合流" icon="pi pi-plus" size="small" outlined @click="createXorGroup(selectedNode!.NodeCode)" />
+                            </section>
+
+                            <!-- 分流／合流群組（選取分流或合流節點時才顯示） -->
                             <section v-if="selectedGroups.length" class="mt-4 rounded-lg border border-surface-200 dark:border-surface-700 p-3">
                                 <div class="mb-3">
                                     <div class="font-semibold"><i class="pi pi-share-alt mr-2 text-primary"></i>分流／合流群組</div>
-                                    <div class="text-xs text-muted-color mt-1">指定分流 X、合流 Gateway Y，以及 Y 必須等待完成的各分支末端（例如 A2、B、C2）。</div>
+                                    <div class="text-xs text-muted-color mt-1">指定分流 X、合流 Gateway Y，以及 Y 必須等待完成的各分支末端（例如 A2、B、C2）。擇一合流（XOR）的 X 為條件分歧，等待節點須涵蓋每條條件分支。</div>
                                 </div>
 
                                 <div class="flex flex-col gap-3">
@@ -619,14 +649,14 @@ function deletePermission(id: number) {
                                         <div class="flex items-center justify-between gap-2 mb-3">
                                             <div class="flex items-center gap-2">
                                                 <Tag :value="group.GatewayGroupCode" severity="info" />
-                                                <span class="text-sm font-medium">全數完成後合流（AND）</span>
+                                                <span class="text-sm font-medium">{{ JOIN_MODES[group.JoinMode].label }}</span>
                                             </div>
                                             <Button v-if="!isReadonly" v-tooltip.bottom="'刪除 Gateway 群組'" icon="pi pi-trash" severity="danger" text rounded size="small" @click="deleteGatewayGroup(group.GatewayGroupCode)" />
                                         </div>
 
                                         <div class="flex flex-col gap-3">
                                             <div class="flex flex-col gap-1">
-                                                <label class="text-xs font-medium">分流開始 Gateway（X）</label>
+                                                <label class="text-xs font-medium">{{ JOIN_MODES[group.JoinMode].splitLabel }}</label>
                                                 <Select
                                                     :modelValue="group.SplitNodeCode"
                                                     :options="gatewayOptions(group, 'split')"
@@ -665,7 +695,9 @@ function deletePermission(id: number) {
                                                     :disabled="isReadonly"
                                                     @update:modelValue="setGatewayWaitNodes(group, $event)"
                                                 />
-                                                <small class="text-muted-color">引擎只依此清單判斷是否放行 Y；不要選分支起點或 Y 之後的節點。</small>
+                                                <small class="text-muted-color">{{
+                                                    group.JoinMode === 'XOR' ? '每條條件分支都須列出完成端點；執行時只等待被選取的分支，未選取分支的等待節點已跳過。' : '引擎只依此清單判斷是否放行 Y；不要選分支起點或 Y 之後的節點。'
+                                                }}</small>
                                             </div>
                                         </div>
 
@@ -797,3 +829,18 @@ function deletePermission(id: number) {
 
     <ConfirmDialog />
 </template>
+
+<style scoped>
+/* 關卡設計左右兩欄：桌面寬度（lg）固定於視窗可視範圍，整頁捲動時不被捲出畫面 */
+@media (min-width: 1024px) {
+    .wf-side-sticky {
+        position: sticky;
+        top: 5rem; /* topbar 4rem + 1rem 間距 */
+        align-self: start; /* grid 預設 stretch 會撐滿列高，sticky 便無作用 */
+        max-height: calc(100vh - 6rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding-right: 0.25rem;
+    }
+}
+</style>
