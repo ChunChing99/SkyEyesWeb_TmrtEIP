@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useLayout } from '@/sakai/layout/composables/layout';
-import { applyThemeConfig, buildPresetExtension, buildSurfacePalette, computeMenuHoverVars, isValidThemeConfig, PRESET_NAMES, PRESETS, type ThemeConfigFile } from '@/sakai/utils/themeConfig';
+import { applyHeaderVars, applyThemeConfig, buildPresetExtension, buildSurfacePalette, applyMenuVars, isValidThemeConfig, PRESET_NAMES, PRESETS, type ThemeConfigFile } from '@/sakai/utils/themeConfig';
 import { $t, updatePreset, updateSurfacePalette } from '@primeuix/themes';
 import { useToast } from 'primevue/usetoast';
 import { ref } from 'vue';
@@ -22,13 +22,6 @@ function toHex(value: string): string {
     return value.startsWith('#') ? value : `#${value}`;
 }
 
-function applyMenuHoverVars() {
-    const hover = computeMenuHoverVars(layoutConfig.menu);
-
-    document.documentElement.style.setProperty('--menu-hover-light', hover.light);
-    document.documentElement.style.setProperty('--menu-hover-dark', hover.dark);
-}
-
 function onPrimaryColorChange(value: string) {
     layoutConfig.primary = toHex(value);
     updatePreset(buildPresetExtension(layoutConfig));
@@ -47,14 +40,19 @@ function onContentColorChange(value: string) {
 function onMenuColorChange(value: string) {
     layoutConfig.menu = toHex(value);
     updatePreset(buildPresetExtension(layoutConfig));
-    applyMenuHoverVars();
+    applyMenuVars(layoutConfig.menu);
+}
+
+function onHeaderColorChange(value: string) {
+    layoutConfig.header = toHex(value);
+    applyHeaderVars(layoutConfig.header, layoutConfig.headerText);
 }
 
 function applyFullTheme() {
     const presetValue = PRESETS[layoutConfig.preset as keyof typeof PRESETS];
 
     $t().preset(presetValue).preset(buildPresetExtension(layoutConfig)).surfacePalette(buildSurfacePalette(layoutConfig.surface)).use({ useDefaultOptions: true });
-    applyMenuHoverVars();
+    applyMenuVars(layoutConfig.menu);
 }
 
 function onPresetChange() {
@@ -70,6 +68,9 @@ function exportConfig() {
         surface: layoutConfig.surface,
         content: layoutConfig.content,
         menu: layoutConfig.menu,
+        // 未自訂 Header 時不輸出，匯入後維持沿用 Content 色
+        ...(layoutConfig.header ? { header: layoutConfig.header } : {}),
+        ...(layoutConfig.headerText ? { headerText: layoutConfig.headerText } : {}),
         menuMode: layoutConfig.menuMode,
         darkTheme: layoutConfig.darkTheme
     };
@@ -142,7 +143,14 @@ async function onImportFileChange(event: Event) {
                 </div>
             </div>
             <div>
-                <span class="text-sm text-muted-color font-semibold">Header / Content</span>
+                <span class="text-sm text-muted-color font-semibold">Header</span>
+                <div class="pt-2 flex items-center gap-3">
+                    <ColorPicker :modelValue="layoutConfig.header || layoutConfig.content" format="hex" @update:modelValue="onHeaderColorChange" />
+                    <span class="text-sm text-muted-color">{{ layoutConfig.header || `${layoutConfig.content}（同 Content）` }}</span>
+                </div>
+            </div>
+            <div>
+                <span class="text-sm text-muted-color font-semibold">Content</span>
                 <div class="pt-2 flex items-center gap-3">
                     <ColorPicker :modelValue="layoutConfig.content" format="hex" @update:modelValue="onContentColorChange" />
                     <span class="text-sm text-muted-color">{{ layoutConfig.content }}</span>

@@ -92,7 +92,8 @@ const model = ref<MenuItem[]>([
 <template>
     <ul class="layout-menu">
         <template v-for="(item, i) in model" :key="i">
-            <AppMenuItem v-if="!item.separator" :item="item" :index="i" />
+            <!-- collapsibleRoot：點擊群組標題可收折其下的第二層選單 -->
+            <AppMenuItem v-if="!item.separator" :item="item" :index="i" collapsibleRoot />
             <li v-if="item.separator" class="menu-separator"></li>
         </template>
     </ul>

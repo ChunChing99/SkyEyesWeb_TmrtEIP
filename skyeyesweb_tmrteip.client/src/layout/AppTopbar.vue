@@ -17,6 +17,8 @@ const route = useRoute();
 const homeCustomize = useHomeCustomize();
 const toast = useToast();
 
+const logoSrc = `${import.meta.env.BASE_URL}images/logo_header.png`;
+
 const notifyPanel = ref<InstanceType<typeof Popover> | null>(null);
 const userMenu = ref<InstanceType<typeof Menu> | null>(null);
 
@@ -53,8 +55,8 @@ function showDemo(label: string) {
                 <i class="pi pi-bars"></i>
             </button>
             <router-link to="/home" class="layout-topbar-logo">
-                <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary text-primary-contrast text-lg! font-bold">T</span>
-                <span class="hidden sm:inline">台中捷運 EIP</span>
+                <!-- 圖檔放在 public/images；正式環境部署於子路徑，需加上 BASE_URL -->
+                <img :src="logoSrc" alt="台中捷運 EIP" class="h-20 w-auto" />
             </router-link>
         </div>
 

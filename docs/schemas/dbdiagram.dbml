@@ -45,7 +45,7 @@ Table SYS_tbMenu {
 
 Table SYS_ttIssuedSerialNumber {
   DocType varchar(4) [pk, note: '業務/單據類型碼，2~4碼，如 PA、DRAW、LEAVE']
-  OrgCode varchar(10) [pk, default: '', note: '發起組織/部門代碼，選填；不分部門時為空字串（哨兵值，非 NULL）']
+  OrgCode varchar(10) [pk, default: '', note: '發起組織/部門代碼，取自 SYS_tbOrg.SysCode，選填；不分部門時為空字串（哨兵值，非 NULL）']
   PeriodKey varchar(8) [pk, note: '日期序列碼，固定8碼，格式統一為 YYYYMMDD（每日歸零重新編號）']
   Seq integer [pk, note: '動態流水號，本次實際發出的號碼']
   IssuedCode varchar(50) [unique, not null, note: '完整編號字串，如 PA-RD-20260911-0042，保留當時實際發出的樣子']
@@ -83,6 +83,7 @@ Table SYS_tbPasswordValidationRules {
 Table SYS_tbOrg {
   Id integer [pk, increment, note: '流水號']
   Code varchar(20) [note: '組織代碼（可對應人事系統組織代碼）']
+  SysCode varchar(10) [unique, note: '系統代號：本系統自訂的單位代號，與人事 UnitNo (Code) 分開；有值時全表唯一；人事同步不得覆寫；各模組編號的 OrgCode 段取此值；下層單位可為 NULL，取號時沿用最近一個有值的上層單位 SysCode；不可為 GLOBAL（保留給書表全域編號，CHECK 約束）']
   Name varchar(50) [not null, note: '組織名稱']
   ParentId integer [not null, default: 0, note: '父組織id；0=頂層，邏輯參照 Id，未建立實體 FK']
   OrgLevel smallint [not null, note: '單位層級：1=董事長級、2=總經理級、3=副總經理級、4=處級（處／稽核室）、5=課級（課／廠／中心）、6=組級（組／段）、7=股級；數值越小層級越高，CHECK 1~7；由本系統維護，不直接等於人事系統 UnitLevel']
@@ -121,6 +122,7 @@ Table SYS_tbUserPosition [headercolor: #316896] {
   EndDate date [note: '任職迄日（含當日）；NULL 表示仍在任']
   Ord integer [not null, default: 0, note: '排序（同一人多筆任職的顯示順序）']
   Enabled boolean [not null, default: true, note: '是否有效；誤建或作廢設 false，正常卸任填 EndDate']
+  DataSource varchar(10) [not null, default: 'SYSTEM', note: '資料來源：SYSTEM（系統內人工建立）／SYNC（人事系統介接同步）；CHECK IN (SYSTEM, SYNC)；同步程序只異動 SYNC 的任職']
   update_dt timestamp [note: '更新時間']
   update_user varchar(20) [note: '更新人員']
   insert_dt timestamp [not null, default: `now()`, note: '新增時間']
@@ -476,7 +478,7 @@ Table SYS_tbCustomHomepageBlock [headercolor: #27ae60] {
 
 Table DOC_tbDocument [headercolor: #8e44ad] {
   DocType varchar(4) [pk, not null, default: 'DOC', note: '文件類型碼，固定為 DOC']
-  OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼；不分部門時為空字串']
+  OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼，取自 SYS_tbOrg.SysCode；不分部門時為空字串']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼，格式 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
   DocumentId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼、空 OrgCode 省略該段，如 DOC-RD-20260702-0001）']
@@ -598,7 +600,7 @@ Table DOC_ttDocumentPermission [headercolor: #8e44ad] {
 
 Table WF_tbDefine [headercolor: #16a085] {
   DocType varchar(4) [pk, not null, default: 'WFD', note: '樣板類型碼，固定為 WFD']
-  OrgCode varchar(10) [pk, not null, note: '歸屬組織代碼；必填不可為空字串（CHECK OrgCode <> ''），邏輯對應 SYS_tbOrg.Code；不代表使用範圍，發起權限見 WF_tbDefineInitiatorPermission']
+  OrgCode varchar(10) [pk, not null, note: '歸屬組織代碼；必填不可為空字串（CHECK OrgCode <> ''），取自 SYS_tbOrg.SysCode；不代表使用範圍，發起權限見 WF_tbDefineInitiatorPermission']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼，固定 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
   DefineId varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼，如 WFD-IT-20260702-0001）']
@@ -772,7 +774,7 @@ Table WF_tbDefineField [headercolor: #16a085] {
 
 Table WF_ttProcess [headercolor: #16a085] {
   DocType varchar(4) [pk, not null, default: 'WF', note: '業務／單據類型碼，固定為 WF']
-  OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼']
+  OrgCode varchar(10) [pk, not null, default: '', note: '組織／部門代碼，取自 SYS_tbOrg.SysCode']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼，格式 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
   Id varchar(40) [unique, not null, note: 'DocType-OrgCode-PeriodKey-Seq，由前四欄計算產生（Seq 補零 4 碼、空 OrgCode 省略該段，如 WF-IT-20260702-0001）；展示用衍生欄位，非本表 PK']
@@ -989,6 +991,20 @@ Table WF_tbUserCertBinding [headercolor: #16a085] {
   Note: '帳號與憑證綁定表；簽核人以自然人憑證簽署挑戰值並經人事資料比對後建立，實體/行動各自綁定；每次簽署比對簽章憑證的 CertIssuer + CertSerialNo 須與有效綁定相同；部分唯一索引確保一張憑證只綁定一個帳號、同帳號每種 CertType 只有一筆 ACTIVE；只停用不刪除（trigger 拒絕 DELETE 與修改識別欄位）；不保存身分證統一編號'
 }
 
+Table WF_tbAttachmentRule [headercolor: #16a085] {
+  Id integer [pk, increment, note: '流水號']
+  FileExtension varchar(10) [not null, unique, note: '允許的副檔名，小寫、不含點（如 pdf）']
+  MimeType varchar(100) [not null, note: '對應的 MIME 類型（如 application/pdf）']
+  MaxFileSize bigint [not null, default: 4194304, note: '單檔大小上限 (bytes)，預設 4MB；CHECK > 0']
+  Enabled boolean [not null, default: true, note: '是否啟用']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '電子簽核附檔上傳限制表；每筆為一種允許的檔案格式與單檔大小上限，全系統共用；初始資料只開放 PDF、4MB；後端上傳時驗證副檔名、實際類型與大小，無啟用設定時一律拒絕；異動不回溯已上傳附檔'
+}
+
 // ---------------------------------------------------------------------------
 // 知識管理資料表（模組代碼 KM）
 // ---------------------------------------------------------------------------
@@ -1016,7 +1032,7 @@ Table KM_tbCategory [headercolor: #2980b9] {
 
 Table KM_tbKnowledge [headercolor: #2980b9] {
   DocType varchar(4) [pk, not null, default: 'KM', note: '知識類型碼，固定為 KM']
-  OrgCode varchar(10) [pk, not null, default: '', note: '歸屬組織／部門代碼；不分部門時為空字串']
+  OrgCode varchar(10) [pk, not null, default: '', note: '歸屬組織／部門代碼，取自 SYS_tbOrg.SysCode；不分部門時為空字串']
   PeriodKey varchar(8) [pk, not null, note: '日期序列碼 YYYYMMDD']
   Seq integer [pk, not null, note: '動態流水號']
   KnowledgeId varchar(40) [unique, not null, note: '由前四欄計算產生，如 KM-RD-20261125-0001']
@@ -1150,7 +1166,7 @@ Table RPT_tbReportType [headercolor: #c0392b] {
 
 Table RPT_tbReport [headercolor: #c0392b] {
   DocType varchar(4) [not null, default: 'RPT', note: '書表類型碼，固定為 RPT']
-  OrgCode varchar(10) [not null, note: '專責單位代碼；自動帶入 RPT_tbReportType 專責單位的 SYS_tbOrg.Code；無法參照時為 GLOBAL']
+  OrgCode varchar(10) [not null, note: '專責單位代碼；自動帶入 RPT_tbReportType 專責單位的 SYS_tbOrg.SysCode（未設定時沿用最近有值的上層單位）；上溯至頂層仍無值時為 GLOBAL']
   PeriodKey varchar(8) [not null, note: '日期序列碼 YYYYMMDD']
   Seq integer [not null, note: '動態流水號']
   ReportId varchar(40) [not null, unique, note: '由 PK 四欄計算產生，如 RPT-HR-20261208-0001']
@@ -1520,6 +1536,7 @@ TableGroup 電子簽核資料表 {
   WF_ttProcessNodeAssignee
   WF_ttProcessSign
   WF_tbUserCertBinding
+  WF_tbAttachmentRule
 }
 
 TableGroup 知識管理資料表 {

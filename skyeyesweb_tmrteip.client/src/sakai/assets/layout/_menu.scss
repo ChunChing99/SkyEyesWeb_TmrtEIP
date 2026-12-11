@@ -12,7 +12,9 @@
     transition:
         transform var(--layout-section-transition-duration),
         left var(--layout-section-transition-duration);
-    background-color: var(--surface-overlay);
+    /* 使用設定的 Menu 色（不淡化）；文字色依底色亮度自動決定，見 themeConfig.ts 的 computeMenuVars */
+    --text-color: var(--menu-text);
+    background-color: var(--menu-bg);
     border-radius: var(--content-border-radius);
     padding: 0.5rem 1.5rem;
 }
@@ -33,6 +35,36 @@
 
         > a {
             display: none;
+        }
+
+        /* 可收折的群組標題（AppMenuItem 的 collapsibleRoot） */
+        > .layout-menuitem-root-toggle {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            font-family: inherit;
+            letter-spacing: inherit;
+            text-align: left;
+            cursor: pointer;
+            border-radius: var(--content-border-radius);
+
+            .layout-submenu-toggler {
+                font-size: 75%;
+                margin-left: auto;
+                transform: rotate(-180deg);
+                transition: transform var(--element-transition-duration);
+            }
+
+            &.layout-menuitem-root-collapsed .layout-submenu-toggler {
+                transform: rotate(0);
+            }
+
+            &:focus-visible {
+                @include focused-inset();
+            }
         }
     }
 

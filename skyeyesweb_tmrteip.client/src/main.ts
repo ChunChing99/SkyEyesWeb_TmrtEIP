@@ -52,7 +52,8 @@ async function bootstrap() {
   app.use(ToastService)
   app.use(ConfirmationService)
 
-  // 若有 Sakai 匯出的 /theme-config.json，套用其自訂主題（僅影響 Sakai 範本區）
+  // 套用全站主題：有 public/theme-config.json（可由 Sakai 主題設定面板匯出）時套用其設定；
+  // 沒有時不做任何覆寫，維持 Sakai 預設主題（Aura、emerald 主色、slate 中性色）。
   const sakaiThemeConfig = await fetchDefaultThemeConfig()
   if (sakaiThemeConfig) {
     const { layoutConfig: sakaiLayoutConfig, setDarkTheme: setSakaiDarkTheme } = useSakaiLayout()

@@ -6,6 +6,10 @@ export interface LayoutConfig {
     surface: string;
     content: string;
     menu: string;
+    /** Header（topbar）自訂色；空字串表示沿用 Content 色 */
+    header: string;
+    /** Header 字色；空字串表示依 Header 底色亮度自動決定 */
+    headerText: string;
     darkTheme: boolean;
     menuMode: string;
 }
@@ -29,6 +33,8 @@ const layoutConfig = reactive<LayoutConfig>({
     surface: '#64748b',
     content: '#64748b',
     menu: '#64748b',
+    header: '',
+    headerText: '',
     darkTheme: false,
     menuMode: 'static'
 });

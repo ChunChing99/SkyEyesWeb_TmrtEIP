@@ -297,7 +297,7 @@ function simulate(r: RptReport, action: 'approve' | 'withdraw') {
                         <span class="text-xs text-muted-color ml-auto">尚無資料的月份顯示為空白列，編輯儲存後即新增；一次只能編輯一列。</span>
                     </div>
 
-                    <DataTable :value="rawRows" :dataKey="rowKey" scrollable scrollHeight="60vh" stripedRows size="small" :rowClass="(r: RptHrRow) => (rowKey(r) === editKey ? 'rpt-editing' : '')">
+                    <DataTable :value="rawRows" :dataKey="rowKey" scrollable stripedRows size="small" :rowClass="(r: RptHrRow) => (rowKey(r) === editKey ? 'rpt-editing' : '')">
                         <template #empty>
                             <div class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>請選擇查詢年月</div>
                         </template>

@@ -59,6 +59,20 @@ function mix(base: Rgb, target: Rgb, ratio: number): Rgb {
 }
 
 /**
+ * WCAG relative luminance (0 = black, 1 = white), used to pick a readable text color on a background.
+ */
+export function relativeLuminance(hex: string): number {
+    const { r, g, b } = hexToRgb(hex);
+    const linear = (channel: number) => {
+        const c = channel / 255;
+
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+/**
  * Generates a Tailwind-style 50-950 shade scale from a single base color by
  * mixing it toward white (tints) or black (shades), keeping 500 as the base color itself.
  */

@@ -7,6 +7,8 @@
     --surface-card: var(--p-content-background);
     --surface-hover: var(--p-content-hover-background);
     --surface-overlay: var(--p-overlay-popover-background);
+    /* 未被 Header 範圍改寫的文字色，供 Header 內的浮層（手機版選單）還原使用 */
+    --overlay-text-color: var(--p-text-color);
     --transition-duration: var(--p-transition-duration);
     --maskbg: var(--p-mask-background);
     --content-border-radius: var(--p-content-border-radius);

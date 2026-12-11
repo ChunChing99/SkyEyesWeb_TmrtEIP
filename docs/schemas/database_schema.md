@@ -50,6 +50,7 @@
 > **編號字串格式**：`{DocType}-{OrgCode}-{YYYYMMDD}-{Seq}`，各模組共用以下規則：
 > - `Seq` 左補零至 **4 碼**（`1` → `0001`）；超過 `9999` 時依實際位數顯示（`10000`），不截斷。
 > - 允許不分部門的模組（如 `DOC`）`OrgCode` 為空字串時，**省略該段及其連字號**，不產生 `--`；`OrgCode` 為必要欄位的模組（如 `WFD` 流程定義的歸屬組織）則一律有此段。
+> - `OrgCode` 一律取自 `SYS_tbOrg.SysCode`（本系統自訂單位代號，最長 10 碼），不使用人事系統代碼 `SYS_tbOrg.Code`；下層單位的 `SysCode` 可為 `NULL`，此時沿 `ParentId` **往上找最近一個有設定 `SysCode` 的上層單位**，以其值作為 `OrgCode`（例：某組未設定、其所屬課為 `RD`，則該組發出的編號為 `RD`）；直到頂層（`ParentId = 0`）都找不到時，需要組織段的模組由發號服務**拒絕發號**並提示管理者先設定，不退回空字串。
 >
 > | DocType | OrgCode | PeriodKey | Seq | 編號 |
 > |---------|---------|-----------|-----|------|
@@ -67,7 +68,7 @@
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | - | 業務/單據類型碼 (PK)，2~4 碼，如 `PA`（採購單）、`DRAW`（工程圖紙）、`LEAVE`（請假單） |
-| OrgCode | varchar | 10 | NO | '' | 發起組織/部門代碼 (PK)，選填，如 `HQ`、`RD`、`TC`；不分部門的模組留空字串（哨兵值，比照 `SYS_tbMenu.ParentId=0` 慣例，非 NULL 以維持複合主鍵可用） |
+| OrgCode | varchar | 10 | NO | '' | 發起組織/部門代碼 (PK)，取自 `SYS_tbOrg.SysCode`，選填，如 `HQ`、`RD`、`TC`；不分部門的模組留空字串（哨兵值，比照 `SYS_tbMenu.ParentId=0` 慣例，非 NULL 以維持複合主鍵可用） |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，固定 8 碼，格式統一為 `YYYYMMDD`（每日歸零重新編號） |
 | Seq | integer | - | NO | - | 動態流水號 (PK)，本次實際發出的號碼 |
 | IssuedCode | varchar | 50 | NO | - | 完整編號字串，如 `PA-RD-20260911-0042`；保留當時實際發出的樣子，即使日後格式樣板改變也不影響已發行的歷史紀錄 |
@@ -102,7 +103,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | 'DOC' | 文件類型碼 (PK)，固定為 `'DOC'` |
-| OrgCode | varchar | 10 | NO | '' | 組織／部門代碼 (PK)，不分部門時為空字串 |
+| OrgCode | varchar | 10 | NO | '' | 組織／部門代碼 (PK)，取自 `SYS_tbOrg.SysCode`；不分部門時為空字串 |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
 | Seq | integer | - | NO | - | 動態流水號 (PK) |
 | DocumentId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `DOC-RD-20260702-0001`；Seq 補零 4 碼、空 OrgCode 省略該段），並建立 `UNIQUE` 約束 |
@@ -228,6 +229,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 |---------|---------|------|---------|-------|------|
 | Id | integer | - | NO | - | 流水號 (PK) |
 | Code | varchar | 20 | YES | - | 組織代碼（可對應人事系統組織代碼） |
+| SysCode | varchar | 10 | YES | - | 系統代號：本系統自訂的單位代號，與人事系統 `UnitNo`（`Code`）分開；有值時全表 `UNIQUE`；由本系統維護，人事同步不得覆寫；各模組編號的 `OrgCode` 段即取此值（長度配合 `OrgCode` 為 10 碼）；下層單位可為 `NULL`，取號時沿用最近一個有值的上層單位 `SysCode`；不可為 `GLOBAL`（不分大小寫，保留給書表全域編號，CHECK 約束 `ck_sys_tborg_syscode_not_global`） |
 | Name | varchar | 50 | NO | - | 組織名稱 |
 | ParentId | integer | - | NO | 0 | 父組織id (邏輯上參照 SYS_tbOrg.Id；0 代表頂層組織，比照 SYS_tbMenu.ParentId 慣例，不建立強制 FK) |
 | OrgLevel | smallint | - | NO | - | 單位層級：1=董事長級、2=總經理級、3=副總經理級、4=處級（處／稽核室）、5=課級（課／廠／中心）、6=組級（組／段）、7=股級；數值越小層級越高，`CHECK (OrgLevel BETWEEN 1 AND 7)`；由人事系統 `UnitLevel` 換算，見下方說明 |
@@ -248,6 +250,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > | `UnitName`（如 `維修處/車輛廠/檢修組`） | `Name` | 單位名稱 |
 > | `UpUnit` | `ParentId` | 以上層單位編號找到對應的 `Id`；無上層（如董事長室）為 `0` |
 > | `UnitLevel` | `OrgLevel` | 換算規則見下表 |
+> | （無） | `SysCode` | 本系統自訂代號，不由人事系統帶入；同步新增時為 `NULL`，由管理者設定，之後同步不得覆寫 |
 > | `UnitManager` | `SYS_tbUserPosition.IsManager` | 主管寫為該單位一筆 `IsManager = true` 的任職；同一人主管多個單位（如一人兼任處長與其下某課課長）時各寫一筆 |
 >
 > **`OrgLevel` 分級與換算規則**：人事系統的 `UnitLevel` 將處與董事長室、總經理室、副總經理室同列為 1，簽核設定無法區分處長、副總經理與總經理，因此本系統另行分為 7 級（層級名稱由應用程式以常數定義，如設定畫面顯示「處級主管」；日後增加層級須同步修改 `CHECK` 約束與程式常數）：
@@ -297,6 +300,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | EndDate | date | - | YES | - | 任職迄日（含當日）；`NULL` 表示仍在任 |
 | Ord | integer | - | NO | 0 | 排序（同一人多筆任職的顯示順序） |
 | Enabled | boolean | - | NO | true | 是否有效；誤建或作廢時設為 `false`。正常卸任請填 `EndDate` 並保留 `Enabled = true` 以留存歷史 |
+| DataSource | varchar | 10 | NO | 'SYSTEM' | 資料來源：`SYSTEM`（系統內人工建立／維護）／`SYNC`（人事系統介接同步寫入）；`CHECK (DataSource IN ('SYSTEM', 'SYNC'))` |
 | update_dt | timestamp | - | YES | - | 更新時間 |
 | update_user | varchar | 20 | YES | - | 更新人員 |
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
@@ -308,6 +312,8 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - 同一單位僅能有一位主管：`(Org_id =, 期間 &&) WHERE (IsManager AND Enabled)`
 >
 > 「每位在職人員至少有一筆主要任職」為跨列條件，由應用層（或人事同步程序）維護。
+>
+> **資料來源（`DataSource`）**：人事系統介接同步寫入的任職為 `SYNC`，於本系統畫面人工建立的任職為 `SYSTEM`（預設值，同步程序寫入時須明確指定 `SYNC`）。同步程序只新增、異動或結束 `DataSource = 'SYNC'` 的任職，不覆寫 `SYSTEM` 的任職。
 >
 > **主管認定**：單位主管查詢方式為 `SELECT User_No FROM SYS_tbUserPosition WHERE Org_id = @Org AND IsManager AND Enabled AND (StartDate IS NULL OR StartDate <= CURRENT_DATE) AND (EndDate IS NULL OR EndDate >= CURRENT_DATE)`。某人的上級主管依「該筆任職所屬單位」的主管認定；若本人即為該單位主管，或該單位未設主管，則沿 `SYS_tbOrg.ParentId` 往上層單位尋找，由應用層處理。原主管在任但暫時無法簽核（請假等）時，以 `SYS_tbDelegate` 代理機制處理，不變更 `IsManager`；主管出缺由他人實際代理時，才將代理人的任職列設為 `IsManager = true`。
 >
@@ -758,7 +764,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | 'WFD' | 樣板類型碼 (PK)，固定為 `'WFD'` |
-| OrgCode | varchar | 10 | NO | - | 歸屬組織代碼 (PK)，**必填、不可為空字串**；邏輯對應 `SYS_tbOrg.Code`，表示負責維護此流程定義的組織，不代表使用範圍 |
+| OrgCode | varchar | 10 | NO | - | 歸屬組織代碼 (PK)，**必填、不可為空字串**；取自 `SYS_tbOrg.SysCode`，表示負責維護此流程定義的組織，不代表使用範圍 |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，依歸零週期產生：`YYYYMMDD` |
 | Seq | integer | - | NO | - | 動態流水號 (PK) |
 | DefineId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `WFD-IT-20260702-0001`；Seq 補零 4 碼），並建立 `UNIQUE` 約束 |
@@ -1010,7 +1016,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **前端對應（PrimeVue 4.5.5）**：`InputText`→`<InputText>`；`InputNumber`→`<InputNumber>`；`Select`→`<Select :options>`、`MultiSelect`→`<MultiSelect :options display="chip">`（選項來源二擇一：`OptionTable` 由後端查詢，需限定為白名單內的資料表；`OptionItems` 直接使用 JSON 內的 `value`／`label`）；`Textarea`→`<Textarea>`；`DatePicker` 依 `DateMode`：`Date`→`<DatePicker dateFormat="yy/mm/dd">`、`DateTime`→`<DatePicker showTime hourFormat="24">`、`Time`→`<DatePicker timeOnly hourFormat="24">`；`FileUpload`→`<FileUpload mode="basic" chooseLabel="選擇檔案" uploadLabel="上傳" customUpload @uploader="handleUpload">`。寬度以 `col-span-{ColSpan}` 搭配 `grid grid-cols-12`（Tailwind／PrimeFlex 皆可，依專案 UI 規範），`ColSpanMd`／`ColSpanSm` 對應 `md:`／`sm:` 斷點。
 >
-> **表單資料保存**：每個欄位值皆限 200 字元，以字串保存；日期格式 `Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`，`InputNumber` 以字串存十進位數值，`MultiSelect` 以 JSON 陣列字串存選項值（如 `["A","B"]`）；`FileUpload` 保存上傳檔案的 `DocumentId`（`DOC_tbDocument.DocumentId`）及 `VersionNo`（`DOC_ttDocumentVersion.VersionNo`），以 JSON 格式 `{"DocumentId":"DOC-...-0001","VersionNo":1}` 存放，或多檔案時為 `[{...}, {...}]`，於流程發起時由 `DOC_ttDocumentAttachment` 建立附件關聯至該流程實例（`BizTableName`=`'WF_ttProcess'`）。流程實例的填寫值由 `WF_ttProcessFormValue` 以 key／value 保存，`Id` FK 至 `WF_ttProcess.Id`，並於送出時依本表定義驗證（必填、長度、數值範圍、Select／MultiSelect 選項、`FileUpload` 文件存在性）。
+> **表單資料保存**：每個欄位值皆限 200 字元，以字串保存；日期格式 `Date`＝`YYYY-MM-DD`、`DateTime`＝`YYYY-MM-DD HH:mm`、`Time`＝`HH:mm`，`InputNumber` 以字串存十進位數值，`MultiSelect` 以 JSON 陣列字串存選項值（如 `["A","B"]`）；`FileUpload` 保存上傳檔案的 `DocumentId`（`DOC_tbDocument.DocumentId`）及 `VersionNo`（`DOC_ttDocumentVersion.VersionNo`），以 JSON 格式 `{"DocumentId":"DOC-...-0001","VersionNo":1}` 存放，或多檔案時為 `[{...}, {...}]`，於流程發起時由 `DOC_ttDocumentAttachment` 建立附件關聯至該流程實例（`BizTableName`=`'WF_ttProcess'`）。流程實例的填寫值由 `WF_ttProcessFormValue` 以 key／value 保存，`Id` FK 至 `WF_ttProcess.Id`，並於送出時依本表定義驗證（必填、長度、數值範圍、Select／MultiSelect 選項、`FileUpload` 文件存在性；檔案格式與大小於上傳時依 `WF_tbAttachmentRule` 驗證）。
 >
 > **CHECK 規則**：`DateMode` 與 `FieldType` 互斥一致；`MinValue`／`MaxValue` 僅限 `InputNumber`；`Select`／`MultiSelect` 必須在 `OptionTable` 與 `OptionItems` 中**恰好填寫一個**（`num_nonnulls(OptionTable, OptionItems) = 1`），其他類型兩者皆須為 `NULL`；`OptionItems` 必須為非空 JSON 陣列；`MinValue <= MaxValue`。陣列元素須含字串 `value`、`label` 且 `value` 不重複，屬結構細節，由應用層驗證。
 
@@ -1021,7 +1027,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | 'WF' | 業務／單據類型碼 (PK)，固定為 `'WF'`，與樣板的 `'WFD'` 區分 |
-| OrgCode | varchar | 10 | NO | '' | 組織／部門代碼 (PK) |
+| OrgCode | varchar | 10 | NO | '' | 組織／部門代碼 (PK)，取自 `SYS_tbOrg.SysCode` |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
 | Seq | integer | - | NO | - | 動態流水號 (PK) |
 | Id | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `WF-IT-20260702-0001`；Seq 補零 4 碼、空 OrgCode 省略該段），並建立 `UNIQUE` 約束；展示用衍生欄位，非本表 PK |
@@ -1429,6 +1435,28 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **每次簽署時比對（應用層）**：簽署前確認帳號有所選 `CertType` 的 `ACTIVE` 綁定（沒有則引導先完成綁定）；簽署後比對簽章所附憑證的 `CertIssuer` + `CertSerialNo` 與該綁定完全相同，不以姓名比對取代；行動自然人憑證結果回來時再確認綁定仍為 `ACTIVE`。代理人簽署時比對的是代理人自己的帳號與綁定憑證。比對所使用的綁定紀錄 `Id` 與比對時間應一併寫入簽章紀錄；目前 `WF_ttProcessSign` 僅有 `Signature` 欄位，簽章紀錄（主雜湊值、憑證、時戳、使用的綁定紀錄等）的完整欄位設計待後續補充。
 
+### WF_tbAttachmentRule (電子簽核附檔上傳限制表)
+
+電子簽核附檔上傳時允許的檔案格式與大小上限；每筆代表一種允許的格式，全系統的電子簽核附檔共用同一份設定（不分流程定義）。初始資料只開放 PDF、單檔上限 4MB（4194304 bytes），由管理者視需要新增其他格式或調整上限。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | - | 流水號 (PK) |
+| FileExtension | varchar | 10 | NO | - | 允許的副檔名，小寫、不含 `.`（如 `pdf`）；`UNIQUE`，`CHECK (FileExtension ~ '^[a-z0-9]{1,10}$')` |
+| MimeType | varchar | 100 | NO | - | 對應的 MIME 類型（如 `application/pdf`），供後端比對上傳檔案的實際類型 |
+| MaxFileSize | bigint | - | NO | 4194304 | 單檔大小上限 (bytes)，預設 4MB；`CHECK (MaxFileSize > 0)` |
+| Enabled | boolean | - | NO | true | 是否啟用；停用後該格式不可再上傳 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **初始資料**：`('pdf', 'application/pdf', 4194304)`。
+>
+> **上傳驗證（應用層）**：電子簽核附檔（`WF_tbDefineField` 的 `FileUpload` 欄位）上傳時，後端須依本表 `Enabled = true` 的設定驗證：副檔名須在清單內、檔案實際類型（MIME 及檔頭特徵）須與該筆 `MimeType` 相符、檔案大小不得超過該筆 `MaxFileSize`；不符者拒絕上傳。沒有任何啟用設定時，一律拒絕上傳。前端可依本表設定 `<FileUpload>` 的 `accept` 與 `maxFileSize` 作為提示，但不能取代後端檢查。
+>
+> **異動不回溯**：調整或停用設定只影響之後的上傳，已上傳並關聯至流程實例的附檔不受影響。
+
 ## 知識管理資料表
 
 知識管理模組（模組代碼 `KM`），提供知識的分類、版本控管、簽核發行與查詢。目前建立：
@@ -1524,7 +1552,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | 'KM' | 知識類型碼 (PK)，固定為 `'KM'` |
-| OrgCode | varchar | 10 | NO | '' | 歸屬組織／部門代碼 (PK)，建立時依建立人主要任職單位帶入（兼任者可改選其他有效任職單位）；不分部門時為空字串 |
+| OrgCode | varchar | 10 | NO | '' | 歸屬組織／部門代碼 (PK)，建立時依建立人主要任職單位的 `SYS_tbOrg.SysCode` 帶入（兼任者可改選其他有效任職單位）；不分部門時為空字串 |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
 | Seq | integer | - | NO | - | 動態流水號 (PK) |
 | KnowledgeId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `KM-RD-20261125-0001`；Seq 補零 4 碼、空 OrgCode 省略該段），並建立 `UNIQUE` 約束 |
@@ -1716,7 +1744,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | DocType | varchar | 4 | NO | 'RPT' | 書表類型碼 (PK)，固定為 `'RPT'` |
-| OrgCode | varchar | 10 | NO | - | 專責單位代碼 (PK)；產生書表時自動帶入 `RPT_tbReportType.ResponsibleOrg_id` 對應的 `SYS_tbOrg.Code`；無法參照時（代碼為空或超過 10 碼）改用全域字串 `'GLOBAL'`；不可為空字串 |
+| OrgCode | varchar | 10 | NO | - | 專責單位代碼 (PK)；產生書表時自動帶入 `RPT_tbReportType.ResponsibleOrg_id` 對應的 `SYS_tbOrg.SysCode`（該單位未設定時沿用最近一個有值的上層單位 `SysCode`）；上溯至頂層仍無值時改用全域字串 `'GLOBAL'`；不可為空字串 |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
 | Seq | integer | - | NO | - | 動態流水號 (PK) |
 | ReportId | varchar | 40 | NO | (計算欄位) | 由前四欄依「編號字串格式」自動計算產生（如 `RPT-HR-20261208-0001`；Seq 補零 4 碼），並建立 `UNIQUE` 約束 |
@@ -1735,7 +1763,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DocType, OrgCode, PeriodKey, Seq)`，並以相同四欄參照 `SYS_ttIssuedSerialNumber`。
 >
-> **專責單位代碼（OrgCode）**：產生書表時，應用層先依 `ReportType` 查出專責單位的 `SYS_tbOrg.Code`，以 `DocType = 'RPT'`、該代碼向 `SYS_ttIssuedSerialNumber` 取號，再寫入本表。因為取號在寫入本表之前，代碼必須由應用層帶入，資料庫無法在寫入時自動補上；trigger `rpt_validate_report_orgcode` 於新增時檢查 `OrgCode` 必須等於當下專責單位的代碼，並禁止修改 `ReportType`／`OrgCode`。日後書表類型改由其他單位負責時，既有書表的編號維持原單位代碼不變。專責單位的 `SYS_tbOrg.Code` 為 `NULL`、空白或超過 10 碼（`OrgCode` 長度）而無法參照時，改用全域字串 `'GLOBAL'` 取號（如 `RPT-GLOBAL-20261208-0001`），應用層與 trigger 採相同判斷。
+> **專責單位代碼（OrgCode）**：產生書表時，應用層先依 `ReportType` 查出專責單位的 `SYS_tbOrg.SysCode`（未設定時沿 `ParentId` 往上取最近一個有值的上層單位 `SysCode`），以 `DocType = 'RPT'`、該代碼向 `SYS_ttIssuedSerialNumber` 取號，再寫入本表。因為取號在寫入本表之前，代碼必須由應用層帶入，資料庫無法在寫入時自動補上；trigger `rpt_validate_report_orgcode` 於新增時檢查 `OrgCode` 必須等於當下專責單位的代碼，並禁止修改 `ReportType`／`OrgCode`。日後書表類型改由其他單位負責時，既有書表的編號維持原單位代碼不變。專責單位及其所有上層單位的 `SYS_tbOrg.SysCode` 皆為 `NULL` 或空白而無法參照時，改用全域字串 `'GLOBAL'` 取號（此為書表模組的例外，其他模組一律拒絕發號；如 `RPT-GLOBAL-20261208-0001`），應用層與 trigger 採相同判斷。
 >
 > **重複送簽限制**：同一 `(ReportType, DataYear, DataMonth)` 同時最多只能有一筆 `IN_PROGRESS`，由部分唯一索引 `uq_rpt_tbreport_inprogress`（`WHERE SignStatus = 'IN_PROGRESS'`）強制，並發送出時只有一筆能成功。簽核完成（`APPROVED`）、撤回（`WITHDRAWN`）或未送簽（`DRAFT`）的書表不受限制，同一年月可以再產生新的書表送簽。
 >
@@ -2072,6 +2100,7 @@ erDiagram
     SYS_tbOrg {
         integer Id PK
         varchar Code
+        varchar SysCode
         varchar Name
         integer ParentId FK
         smallint OrgLevel
@@ -2096,6 +2125,7 @@ erDiagram
         date StartDate
         date EndDate
         boolean Enabled
+        varchar DataSource
     }
 
     SYS_tbGroup {
@@ -2475,6 +2505,14 @@ erDiagram
         varchar EndUser_No FK
     }
 
+    WF_tbAttachmentRule {
+        integer Id PK
+        varchar FileExtension
+        varchar MimeType
+        bigint MaxFileSize
+        boolean Enabled
+    }
+
     KM_tbCategory {
         integer Id PK
         varchar Code
@@ -2663,6 +2701,7 @@ erDiagram
 - `WF_ttProcessNodeAssignee.(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，表示該筆簽核人設定所屬的執行期關卡；`RoundId` 為輪次編號（關卡到達時產生的時間戳記字串），區分同一關卡的不同輪次（同一輪所有人員同值）；`ApproveUser_No` 參照 `SYS_tbUser.User_No`。本表沒有目前狀態欄位，也不作為逐人狀態投影；與樣板端 `WF_tbDefineNodeApprover` 不同，本表無角色欄位、也無需 `ApproverSeq` 序號——每一列都是引擎解析完成的確定帳號。
 - `WF_ttProcessSign.Id` 參照 `WF_ttProcess.Id`；`(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，確保簽核紀錄所屬的關卡存在。`(Id, NodeCode, RoundId, OriginalApproveUser_No)` 另整組參照 `WF_ttProcessNodeAssignee.(Id, NodeCode, RoundId, ApproveUser_No)`，確保原簽核人（席位）是該關卡該輪的指派簽核人之一；`ApproveUser_No` 參照 `SYS_tbUser.User_No`，記錄實際執行人（代理簽核時為代理人）；`(Id, NodeCode, RoundId, PendingSignSeq, OriginalApproveUser_No)` 自我參照 `(Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No)`，確保回應的是同一輪、同一席位的 `PENDING` 待簽列。`(Id, RejectToNodeCode)` 整組參照 `WF_ttProcessNode.(Id, NodeCode)`，記錄退件／逾時退回的最終目標關卡。`ActorType` 區分使用者、系統與後台處置（`ADMIN`）事件，並須與 `ApproveUser_No` 是否為 NULL 一致（系統事件為 NULL，使用者與後台處置事件必填）。每筆事件的 `FormSnapshot` 保存當下表單內容，`ClientIp`、`UserAgent`、`RequestId` 提供請求稽核線索；逐人簽核狀態以本表歷程為準，應用層分析後更新 `WF_ttProcess.CurrentNodeCode`。`OriginalApproveUser_No` 為 `NULL`（關卡／流程層級系統事件）時，複合 FK 依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過檢查。
 - `WF_tbUserCertBinding.User_No` 為一般強制 FK 參照 `SYS_tbUser.User_No`（綁定對象必為實際使用者）；`EndUser_No` 為可為空 FK 參照 `SYS_tbUser.User_No`，系統自動結束綁定時為 `NULL`。憑證以 `(CertIssuer, CertSerialNo)` 識別，屬外部憑證資料，不對應任何資料表。
+- `WF_tbAttachmentRule` 為獨立設定表，不參照其他資料表，也不被其他資料表參照；上傳驗證由應用層讀取。
 - `KM_tbCategory` 透過 `ParentId` 自我參考，組成知識分類樹狀結構，慣例與 `SYS_tbOrg.ParentId` 相同（`ParentId=0` 代表頂層分類，不建立強制 FK）；父節點存在與不可形成循環由應用層驗證。`KM_ttKnowledgeVersion.Category_id` 以一般強制 FK 參照本表。
 - `KM_tbKnowledge.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'KM'`）；`KnowledgeId` 為該複合鍵衍生的 `UNIQUE` 欄位。`KM_ttKnowledgeVersion.KnowledgeId` 參照主檔；主檔的 `(KnowledgeId, PublishedVersionNo)` 參照版本表 `(KnowledgeId, VersionNo)`（`DEFERRABLE INITIALLY DEFERRED`），確保上架版本屬於該知識。
 - `KM_ttKnowledgeVersionTag`、`KM_ttKnowledgeVersionPermission` 皆以 `(KnowledgeId, VersionNo)` 複合 FK 參照 `KM_ttKnowledgeVersion`，使標籤與權限設定隨版本控管；權限表的 `User_No`、`UserGroup_id`、`Org_id` 分別參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`。
@@ -2685,7 +2724,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `RES_ttResourceRequest`：`EXCLUDE` 約束自動建立 `(Resource_id, tsrange(StartTime, EndTime))` 的 GiST 索引，兼供依資源查詢占用時段；另在 `(Applicant_User_No, insert_dt)`（我的申請）、`(Reviewer_User_No, Status)`（主管待審）、`(Status, UsageMode)`（總務待辦）上建立索引
 - `RES_ttResourceRequestItem`：`(Request_id, Resource_id)` 為 `UNIQUE` 約束（自動具備索引，供依申請單列出明細）；另在 `Resource_id` 上建立索引，供依品項統計領用量
 - `RES_ttResourceRequestReview`：在 `(Request_id, Action_dt)` 上建立索引，供查詢單筆申請的審核歷程；在 `(Actor_User_No, Action_dt)` 上建立索引，供查詢「我審核過的申請」
-- `SYS_tbOrg`：在 `ParentId`、`Enabled`、`OrgLevel` 上建立索引
+- `SYS_tbOrg`：`SysCode` 為 `UNIQUE` 約束（自動具備索引，`NULL` 不受限），並以 CHECK 約束禁止值為 `GLOBAL`；另在 `ParentId`、`Enabled`、`OrgLevel` 上建立索引
 - `SYS_tcRank`：`Code` 為 `UNIQUE` 約束（自動具備索引，供人事同步比對）；另在 `Enabled` 上建立索引
 - `SYS_tbUserPosition`：三個 `EXCLUDE` 約束自動建立 GiST 索引，其中 `(Org_id, 期間) WHERE IsManager AND Enabled` 兼供查詢單位主管；另在 `User_No`（查某人的所有任職）、`Org_id`（查單位成員）、`Rank_id` 上建立索引
 - `SYS_tbGroup`：在 `Enabled` 上建立索引
@@ -2714,6 +2753,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `WF_ttProcessNodeAssignee`：`(Id, NodeCode, RoundId, ApproveUser_No)` 已是 PK；另在 `ApproveUser_No` 上建立索引，供查詢「某人目前有哪些待簽關卡」使用
 - `WF_ttProcessSign`：`(Id, NodeCode, RoundId, SignSeq)` 已是 PK；`UNIQUE (Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No)` 供 `PendingSignSeq` 自我參照 FK 使用；另以部分唯一索引 `(Id, NodeCode, RoundId, PendingSignSeq) WHERE PendingSignSeq IS NOT NULL` 限制每筆 `PENDING` 只能被回應一次、`(Id, NodeCode, RoundId) WHERE SignStatus = 'SUBMIT'` 限制同一關卡每輪最多一筆送出，並在 `ApproveUser_No`、`OriginalApproveUser_No`、`SignStatus` 上建立索引，供查詢「某人簽過哪些單」／「某人（含被代理）有哪些待簽」／依狀態統計使用
 - `WF_tbUserCertBinding`：以部分唯一索引 `(CertIssuer, CertSerialNo) WHERE BindStatus = 'ACTIVE'` 確保一張憑證只綁定一個帳號、`(User_No, CertType) WHERE BindStatus = 'ACTIVE'` 確保同一帳號每種憑證類型只有一筆有效綁定；另在 `User_No`、`(CertIssuer, CertSerialNo)` 上建立一般索引，供查詢帳號綁定歷程及驗章時依憑證反查綁定紀錄
+- `WF_tbAttachmentRule`：`FileExtension` 為 `UNIQUE` 約束（自動具備索引），資料量極少，不另建索引
 - `KM_tbCategory`：`Code` 為 `UNIQUE` 約束、`(ParentId, Name)` 為 `UNIQUE` 約束（皆自動具備索引）；另在 `(ParentId, Ord)` 上建立索引，供依父節點依序列出子分類及遞迴查詢子樹
 - `KM_tbKnowledge`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK，`KnowledgeId` 已是 `UNIQUE` 約束；另在 `Enabled` 上建立索引
 - `KM_ttKnowledgeVersion`：`(KnowledgeId, VersionNo)` 已是 PK；部分唯一索引 `(KnowledgeId) WHERE VersionStatus IN ('DRAFT','REVIEWING')`（每則知識最多一個進行中版本）、`(KnowledgeId) WHERE VersionStatus = 'PUBLISHED'`（每則知識最多一個上架版本）、`(Process_Id) WHERE Process_Id IS NOT NULL`（一個流程只綁定一個版本）；另以部分索引 `(Category_id) WHERE VersionStatus = 'PUBLISHED'` 供依分類列出上架知識，`(insert_user, VersionStatus)` 供查詢「我的草稿／送審中」；`EXCLUDE` 約束自動建立 `(TmrtProjectCode, KnowledgeId)` 的 GiST 索引，兼供依中捷專案編碼查詢；另在 `DocumentId` 上建立索引，供依文件反查引用的知識版本
@@ -2748,7 +2788,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
   - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
   - 目前資料表合計 60 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
-    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。

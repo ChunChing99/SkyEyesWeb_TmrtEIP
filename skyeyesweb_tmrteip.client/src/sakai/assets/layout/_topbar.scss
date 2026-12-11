@@ -8,7 +8,17 @@
     top: 0;
     width: 100%;
     padding: 0 2rem;
-    background-color: var(--surface-card);
+    background-color: var(--topbar-bg);
+    /*
+     * 在 Header 範圍內改寫文字與 hover 變數，讓 .layout-topbar-action、Tailwind text-color / bg-emphasis 跟著 Header 色。
+     * --topbar-* 定義在 :root（_light/_dark.scss），此處只引用、不回頭參照被改寫的變數，避免循環。
+     * Popover / Menu 會掛到 body，不受影響，維持全站 overlay 樣式。
+     */
+    --text-color: var(--topbar-text);
+    --p-text-color: var(--topbar-text);
+    --p-content-hover-color: var(--topbar-text);
+    --surface-hover: var(--topbar-hover);
+    --p-content-hover-background: var(--topbar-hover);
     transition: left var(--layout-section-transition-duration);
     display: flex;
     align-items: center;
@@ -114,8 +124,14 @@
         }
 
         .layout-topbar-menu {
+            /* 浮層底色是 Menu 色（不淡化），文字與 hover 色改用 Menu 的設定，不沿用 Header 的設定 */
+            --text-color: var(--menu-text);
+            --p-text-color: var(--menu-text);
+            --p-content-hover-color: var(--menu-text);
+            --surface-hover: var(--menu-hover);
+            --p-content-hover-background: var(--menu-hover);
             position: absolute;
-            background-color: var(--surface-overlay);
+            background-color: var(--menu-bg);
             transform-origin: top;
             box-shadow:
                 0px 3px 5px rgba(0, 0, 0, 0.02),

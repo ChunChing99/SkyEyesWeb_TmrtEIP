@@ -2,5 +2,10 @@
     --surface-ground: var(--p-surface-950);
     --code-background: var(--p-surface-800);
     --code-color: var(--p-surface-100);
+    --menu-bg: var(--menu-bg-dark, var(--surface-overlay));
     --menu-hover: var(--menu-hover-dark, var(--p-content-hover-background));
+    --menu-text: var(--menu-text-dark, var(--overlay-text-color));
+    --topbar-bg: var(--topbar-bg-dark, var(--p-content-background));
+    --topbar-hover: var(--topbar-hover-dark, var(--p-content-hover-background));
+    --topbar-text: var(--topbar-text-dark, var(--p-text-color));
 }
