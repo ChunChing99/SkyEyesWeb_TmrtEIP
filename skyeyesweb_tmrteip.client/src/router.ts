@@ -162,6 +162,19 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 系統管理 → 排程管理（DEMO，同上暫以靜態路由註冊）；SYS_tbSchedule／SYS_tbScheduleTrigger／SYS_ttScheduleLog。
+  {
+    path: '/SYS/Schedule',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'SYS_Schedule',
+        component: () => import('@/pages/SYS/Schedule/Schedule.vue'),
+        meta: { title: '排程管理' },
+      },
+    ],
+  },
   // Sakai 前端範本/模版（僅供參考、開發時瀏覽用），見 docs/client/README.md
   ...sakaiRoutes,
   // 其他路由配置（依 Menu 動態註冊，見下方 fetchDynamicRoutes）

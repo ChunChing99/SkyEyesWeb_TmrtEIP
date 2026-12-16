@@ -82,7 +82,8 @@ const model = ref<MenuItem[]>([
                 path: '/setting',
                 items: [demoItem('選單管理', 'pi-bars'), demoItem('權限群組', 'pi-lock'), demoItem('密碼規則', 'pi-key')]
             },
-            demoItem('排程管理', 'pi-stopwatch'),
+            // 排程管理：SYS_tbSchedule／SYS_tbScheduleTrigger／SYS_ttScheduleLog（DEMO，含模擬 BackgroundWorker）
+            { label: '排程管理', icon: 'pi pi-fw pi-stopwatch', to: '/SYS/Schedule' },
             demoItem('操作日誌', 'pi-list')
         ]
     }

@@ -41,11 +41,41 @@
 | insert_dt | timestamp | - | YES | now() | 新增時間 |
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 
+### SYS_tcModule (模組代碼表)
+
+系統各模組／單據類型的英文代碼清單，供畫面下拉選單與顯示中文名稱使用。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | - | 流水號 (PK) |
+| Code | varchar | 10 | NO | - | 模組／單據類型英文代碼（UNIQUE），2~10 碼大寫英數字（如：`DOC`、`WF`、`WFD`） |
+| Name | varchar | 50 | NO | - | 中文名稱（如：文件、電子簽核、電子簽核設計） |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **初始資料**：
+>
+> | Code | Name | Ord |
+> |------|------|-----|
+> | `DOC` | 文件 | 10 |
+> | `WF` | 電子簽核 | 20 |
+> | `WFD` | 電子簽核設計 | 30 |
+> | `CAL` | 行事曆 | 40 |
+> | `RES` | 資源管理 | 50 |
+> | `KM` | 知識管理 | 60 |
+> | `RPT` | 書表報表 | 70 |
+>
+> 模組代碼（如 `SYS_tbDelegate.ModuleCode` 的 `WF`）與單據類型碼（如 `SYS_ttIssuedSerialNumber.DocType` 的 `WFD`）共用同一份清單，不另分類。本表**只作為清單**，其他資料表的 `DocType`、`ModuleCode` 欄位**不建立實體 FK** 參照本表，值的合法性仍由應用層驗證；新增模組或單據類型時，除程式碼外也應同步新增本表資料。`Code` 以 `CHECK` 約束限制為 2~10 碼大寫英數字。
+
 ## 編碼/序號管理資料表
 
 各模組（表單、電子簽核、知識管理…）產生單據編號、圖檔編號時，統一透過此紀錄表發號，而非各模組自行 `DateTime.Now.ToString()` 拼字串；對應的發號服務規劃放在 `Application/Common` 底下（介面命名 `ICodeGeneratorService`，尚未實作）。
 
-編碼格式樣板（如 `{DocType}-{OrgCode}-{Date}-{Seq}`）、補零位數等「規則」**不做成資料庫可配置項目，改由程式碼（常數/小型 enum 或 dictionary）定義**，理由：新增一個模組/單據類型本來就得改程式碼，格式規則沒有理由脫離程式碼獨立存在；目前也沒有規劃對應的後台設定畫面，做成 DB 配置只是多一張沒人會用的表，還多一處「DB 配置 vs 程式碼常數」的真相來源風險。`PeriodKey` 的歸零週期統一固定為「日」，格式固定為 `YYYYMMDD`，不再依模組彈性調整為 `YYYY`/`YYYYMM`，避免同一欄位長度隨模組不同而變動。
+編碼格式樣板（如 `{DocType}-{OrgCode}-{Date}-{Seq}`）、補零位數等「規則」**不做成資料庫可配置項目，改由程式碼（常數/小型 enum 或 dictionary）定義**，理由：新增一個模組/單據類型本來就得改程式碼，格式規則沒有理由脫離程式碼獨立存在；目前也沒有規劃對應的後台設定畫面，做成 DB 配置只是多一張沒人會用的表，還多一處「DB 配置 vs 程式碼常數」的真相來源風險。（`DocType` 的代碼與中文名稱清單另見 `SYS_tcModule`，僅供畫面顯示，不含格式規則、也不以 FK 約束本表。）`PeriodKey` 的歸零週期統一固定為「日」，格式固定為 `YYYYMMDD`，不再依模組彈性調整為 `YYYY`/`YYYYMM`，避免同一欄位長度隨模組不同而變動。
 
 > **編號字串格式**：`{DocType}-{OrgCode}-{YYYYMMDD}-{Seq}`，各模組共用以下規則：
 > - `Seq` 左補零至 **4 碼**（`1` → `0001`）；超過 `9999` 時依實際位數顯示（`10000`），不截斷。
@@ -67,7 +97,7 @@
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
-| DocType | varchar | 4 | NO | - | 業務/單據類型碼 (PK)，2~4 碼，如 `PA`（採購單）、`DRAW`（工程圖紙）、`LEAVE`（請假單） |
+| DocType | varchar | 10 | NO | - | 業務/單據類型碼 (PK)，2~10 碼，如 `PA`（採購單）、`DRAW`（工程圖紙）、`LEAVE`（請假單）；代碼清單見 `SYS_tcModule`（不建立 FK） |
 | OrgCode | varchar | 10 | NO | '' | 發起組織/部門代碼 (PK)，取自 `SYS_tbOrg.SysCode`，選填，如 `HQ`、`RD`、`TC`；不分部門的模組留空字串（哨兵值，比照 `SYS_tbMenu.ParentId=0` 慣例，非 NULL 以維持複合主鍵可用） |
 | PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，固定 8 碼，格式統一為 `YYYYMMDD`（每日歸零重新編號） |
 | Seq | integer | - | NO | - | 動態流水號 (PK)，本次實際發出的號碼 |
@@ -457,7 +487,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Id | integer | - | NO | - | 流水號 (PK) |
 | Delegator_User_No | varchar | 20 | NO | - | 被代理人（委任人）帳號 (FK: SYS_tbUser.User_No) |
 | Delegate_User_No | varchar | 20 | NO | - | 代理人帳號 (FK: SYS_tbUser.User_No) |
-| ModuleCode | varchar | 10 | YES | - | 代理範圍模組代碼；空值代表全模組皆代理，非空則只代理該模組（如電子簽核 `WF`）。模組清單由程式碼定義，非資料庫 FK |
+| ModuleCode | varchar | 10 | YES | - | 代理範圍模組代碼；空值代表全模組皆代理，非空則只代理該模組（如電子簽核 `WF`）。代碼清單見 `SYS_tcModule`，非資料庫 FK，由應用層驗證 |
 | StartDate | timestamp | - | NO | - | 代理生效時間 |
 | EndDate | timestamp | - | NO | - | 代理結束時間；提前結束代理時直接更新此欄位，不另設狀態機 |
 | Reason | varchar | 100 | YES | - | 代理原因（如：請假、出差、其他） |
@@ -624,7 +654,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > **約束**：`(ResourceType, ResourceCode)` 為 `UNIQUE`——辦公用品使用客戶系統料號，可能與內部建立的會議室、設備代碼相同，故唯一性以類別區分。另設 `UNIQUE (Id, ResourceType, UsageMode)`，供 `RES_ttResourceRequest`（預約）與 `RES_ttResourceRequestItem`（領用明細）以複合 FK 確保申請的資源類別、使用方式與資源一致；因此已被申請過的資源不可再變更 `ResourceType`／`UsageMode`。`CHECK`：`UsageMode` 限 `BOOKING`／`REQUISITION`；`Capacity` 有值時須大於 0；`UsageMode = 'REQUISITION'` 時 `Unit` 必填。`ResourceType` 與 `UsageMode` 的對應（`SUPPLY` 為 `REQUISITION`、其餘為 `BOOKING`）由應用層驗證，不在資料庫寫死。
 >
-> **類別清單由程式碼定義**：比照 `SYS_tbDelegate.ModuleCode` 的作法，`ResourceType` 不另建代碼表——新增類別通常伴隨不同的預約／領用畫面與欄位（如公務車需記錄里程），本來就要改程式碼；若日後需由管理者在後台自行維護類別，再拆出 `RES_tcResourceType` 代碼表。
+> **類別清單由程式碼定義**：`ResourceType` 不另建代碼表——新增類別通常伴隨不同的預約／領用畫面與欄位（如公務車需記錄里程），本來就要改程式碼；若日後需由管理者在後台自行維護類別，再拆出 `RES_tcResourceType` 代碼表。
 >
 > **辦公用品（`SUPPLY`）不主動建檔**：消耗品品項以介接客戶 API 為主，系統不預先建立辦公用品資料。使用者提出領用申請時，由客戶 API 查詢品項；若本表尚無該料號，才新增一筆（`ResourceType='SUPPLY'`、`UsageMode='REQUISITION'`，`ResourceCode` 為客戶料號，`Name`／`Unit` 取自 API），供申請紀錄關聯；已存在則直接沿用，並可依 API 回傳值更新 `Name`／`Unit`。庫存數量以客戶系統為準，本系統不保存庫存，也不建立庫存異動紀錄；品名、單位日後於客戶端異動時，申請紀錄應自行保存申請當下的快照。
 
@@ -2087,6 +2117,14 @@ erDiagram
         boolean IsActive
     }
 
+    SYS_tcModule {
+        integer Id PK
+        varchar Code UK
+        varchar Name
+        integer Ord
+        boolean Enabled
+    }
+
     SYS_ttIssuedSerialNumber {
         varchar DocType PK
         varchar OrgCode PK
@@ -2666,6 +2704,7 @@ erDiagram
 - `SYS_ttScheduleLog.TaskName` 為一般強制 FK 參照 `SYS_tbSchedule.TaskName`（一個工作對應多筆執行紀錄）；`SYS_tbScheduleTrigger.TaskName` 亦為 FK（`ON DELETE CASCADE`，刪除工作時連同觸發程序刪除）。`SYS_ttScheduleLog.TriggerSeq` 僅為邏輯參照（`MANUAL`／`RETRY` 無觸發程序，且觸發程序被刪除後歷程仍須保留）。排程資料表與其他業務資料表無關聯。
 
 - `SYS_tbMenu` 透過 `ParentId` 自我參考，組成選單樹狀結構（`ParentId=0` 代表頂層節點）。
+- `SYS_tcModule` 為獨立的代碼清單，不參照其他資料表，也不被任何資料表以實體 FK 參照；`SYS_ttIssuedSerialNumber.DocType`、各模組主檔的 `DocType`、`SYS_tbDelegate.ModuleCode` 與其代碼對應僅為邏輯關係，由應用層驗證。
 - `SYS_ttIssuedSerialNumber` 以 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵識別每一次發行，`IssuedUser_No` 邏輯參照 `SYS_tbUser.User_No`（比照 `SYS_ttLog.User_No` 的處理方式，背景排程觸發時可為空，不建立強制 FK）。
 - `SYS_tbDelegate.Delegator_User_No`／`Delegate_User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（不像 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 有匿名/系統觸發的情況，代理雙方必為實際使用者，故直接建立約束）。
 - `CAL_tbCalendar.User_No`／`CustomGroup_id`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`CAL_tbCustomGroup.Id`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位（`PERSONAL` 填 `User_No`、`CUSTOM` 填 `CustomGroup_id`），`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（詳見 SQL 檔）。
@@ -2713,6 +2752,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 
 - `SYS_tbMenu`：在 `ParentId`、`Type`、`Enabled` 上建立索引
 - `SYS_tbPasswordValidationRules`：在 `IsActive` 上建立索引（查詢啟用中規則）
+- `SYS_tcModule`：`Code` 為 `UNIQUE` 約束（自動具備索引）；另在 `Enabled` 上建立索引
 - `SYS_ttIssuedSerialNumber`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK；另在 `IssuedCode`（唯一索引）、`IssuedUser_No`、`PeriodKey` 上建立索引
 - `SYS_tbDelegate`：在 `Delegator_User_No`、`Delegate_User_No` 上建立索引；`(Delegate_User_No, Enabled, StartDate, EndDate)` 建立複合索引，供「查目前正在代理我的人」這類高頻查詢使用
 - `CAL_tbCalendar`：在 `User_No`、`CustomGroup_id`、`Org_id`、`UserGroup_id` 上建立索引，供依擁有者（個人）／自訂群組／組織／權限群組查詢可見行事曆；另以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設個人行事曆、`(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本資源行事曆（亦供依資源查找行事曆）
@@ -2770,7 +2810,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 ## 命名規則
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbUserPosition`、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`）
 - **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttToken`、`SYS_ttScheduleLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`；規劃中的 `SYS_ttLoginLog` 亦同）
-- **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`）
+- **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`、`SYS_tcModule`）
 - **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
 - **書表報表 raw data 表**：`RPT_tt{NNN}_{分類}`，`NNN` 為 3 碼書表編號，`{分類}` 為書表分類縮寫（如 `HR`）；鍵值以外的資料欄位以 `A`～`Z` 命名（詳見「書表報表資料表」）
 - 欄位命名不加資料表實體前綴（例如 `SYS_tbMenu` 用 `Name`/`Path` 而非 `Menu_Name`/`Menu_Path`），僅在下列情況加前綴：
@@ -2787,8 +2827,8 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
   - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
-  - 目前資料表合計 60 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
-    - 新設計、尚未串接應用程式碼：`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+  - 目前資料表合計 61 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+    - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。

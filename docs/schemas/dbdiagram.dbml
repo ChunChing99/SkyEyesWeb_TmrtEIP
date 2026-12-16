@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 60 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 61 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -44,7 +44,7 @@ Table SYS_tbMenu {
 // ---------------------------------------------------------------------------
 
 Table SYS_ttIssuedSerialNumber {
-  DocType varchar(4) [pk, note: '業務/單據類型碼，2~4碼，如 PA、DRAW、LEAVE']
+  DocType varchar(10) [pk, note: '業務/單據類型碼，2~10碼，如 PA、DRAW、LEAVE；代碼清單見 SYS_tcModule（不建立 FK）']
   OrgCode varchar(10) [pk, default: '', note: '發起組織/部門代碼，取自 SYS_tbOrg.SysCode，選填；不分部門時為空字串（哨兵值，非 NULL）']
   PeriodKey varchar(8) [pk, note: '日期序列碼，固定8碼，格式統一為 YYYYMMDD（每日歸零重新編號）']
   Seq integer [pk, note: '動態流水號，本次實際發出的號碼']
@@ -74,6 +74,20 @@ Table SYS_tbPasswordValidationRules {
   insert_user varchar(20) [note: '新增人員']
 
   Note: '密碼驗證規則表'
+}
+
+Table SYS_tcModule {
+  Id integer [pk, increment, note: '流水號']
+  Code varchar(10) [unique, not null, note: '模組／單據類型英文代碼，2~10 碼大寫英數字（如：DOC、WF、WFD）']
+  Name varchar(50) [not null, note: '中文名稱（如：文件、電子簽核、電子簽核設計）']
+  Ord integer [not null, default: 0, note: '排序']
+  Enabled boolean [not null, default: true, note: '是否啟用']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '模組代碼表；系統各模組／單據類型的英文代碼清單，僅供畫面下拉與顯示，不被其他資料表以實體 FK 參照'
 }
 
 // ---------------------------------------------------------------------------
@@ -1469,6 +1483,7 @@ Ref: KM_ttKnowledgeVersionPermission.Org_id > SYS_tbOrg.Id // 指定授權組織
 TableGroup 系統資料表 {
   SYS_tbMenu
   SYS_tbPasswordValidationRules
+  SYS_tcModule
 }
 
 TableGroup 編碼序號管理 {
