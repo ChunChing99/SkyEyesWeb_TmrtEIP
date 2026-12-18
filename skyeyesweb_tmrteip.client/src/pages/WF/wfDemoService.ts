@@ -1,23 +1,23 @@
 // 電子簽核樣板（WF/FlowList、WF/FlowDesign）DEMO 假資料與流程圖工具函式。
 // 型別欄位名稱直接對應 docs/schemas/database_schema.md「電子簽核資料表」中的
 // WF_tbDefine / WF_tbDefineProcess / WF_tbDefineNode / WF_tbDefineNodeApprover /
-// WF_tbDefineField / WF_tbDefineInitiatorPermission，之後接上 API 時回傳型別維持不變即可。
+// WF_tbDefineField / WF_tbDefineNodeField / WF_tbDefineInitiatorPermission，之後接上 API 時回傳型別維持不變即可。
 // 目前不串接後端，所有異動只存在前端記憶體中，重新整理頁面即還原。
 
 import { reactive } from 'vue';
 
 //#region 列舉（對應資料表 CHECK 約束）
 
-export type NodeType = 'Start' | 'Approve' | 'Notify' | 'Gateway' | 'Condition' | 'Initiator' | 'End';
+export type NodeType = 'Start' | 'Approve' | 'Notify' | 'Gateway' | 'Condition' | 'Initiator' | 'RejectNotify' | 'End';
 export type ApproveMode = 'Single' | 'AndSign' | 'OrSign';
 /** 逾時處理類型；資料表欄位允許 NULL，NULL 代表「不動作」（見 TIMEOUT_ACTION_NONE_LABEL） */
 export type TimeoutAction = 'RETURN_TO_INITIATOR' | 'FORWARD_TO_SUPERIOR' | 'AUTO_APPROVE_NEXT';
-export type FieldType = 'InputText' | 'InputNumber' | 'Select' | 'MultiSelect' | 'Textarea' | 'DatePicker' | 'FileUpload';
+export type FieldType = 'InputText' | 'InputNumber' | 'Select' | 'MultiSelect' | 'Textarea' | 'DatePicker' | 'FileUpload' | 'Divider';
 export type DateMode = 'Date' | 'DateTime' | 'Time';
 export type InitiatorTargetType = 'ALL' | 'USER' | 'GROUP' | 'ORG';
 /** WF_tbDefineGatewayGroup.JoinMode：AND＝平行分流全數完成後合流；XOR＝條件分歧擇一分支，選取的分支完成即合流 */
 export type JoinMode = 'AND' | 'XOR';
-/** WF_tbDefineNodeApprover.ApproverType：簽核（Notify 時為被知會）對象類型 */
+/** WF_tbDefineNodeApprover.ApproverType：簽核（Notify／RejectNotify 時為被知會）對象類型 */
 export type ApproverType = 'USER' | 'INITIATOR_MGR' | 'INITIATOR_UPPER_MGR' | 'ORG_RANK' | 'ORG_MGR' | 'ORG_ALL';
 
 export interface NodeTypeInfo {
@@ -39,6 +39,7 @@ export const NODE_TYPES: Record<NodeType, NodeTypeInfo> = {
     Notify: { label: '知會', icon: 'pi pi-bell', boxClass: 'border-amber-500 bg-amber-50 dark:bg-amber-400/10', iconClass: 'text-amber-600', hasApprover: true, hasApproveMode: false },
     Gateway: { label: '網關', icon: 'pi pi-share-alt', boxClass: 'border-surface-400 bg-surface-100 dark:bg-surface-800', iconClass: 'text-surface-500', hasApprover: false, hasApproveMode: false },
     Condition: { label: '條件分歧', icon: 'pi pi-directions', boxClass: 'border-purple-500 bg-purple-50 dark:bg-purple-400/10', iconClass: 'text-purple-600', hasApprover: false, hasApproveMode: false },
+    RejectNotify: { label: '退回知會', icon: 'pi pi-replay', boxClass: 'border-orange-500 bg-orange-50 dark:bg-orange-400/10', iconClass: 'text-orange-600', hasApprover: true, hasApproveMode: false },
     End: { label: '結案', icon: 'pi pi-flag-fill', boxClass: 'border-red-500 bg-red-50 dark:bg-red-400/10', iconClass: 'text-red-600', hasApprover: false, hasApproveMode: false }
 };
 
@@ -55,6 +56,11 @@ export const JOIN_MODES: Record<JoinMode, { label: string; short: string; splitL
 };
 
 export const TIMEOUT_ACTION_NONE_LABEL = '不動作';
+
+/** 逾時設定是否適用：Start／Initiator 由發起人處理、RejectNotify 不會停在 PENDING，TimeoutAction 必須為 NULL（CHECK ck_wf_tbdefinenode_initiator_timeout） */
+export function timeoutApplies(t: NodeType): boolean {
+    return t !== 'Start' && t !== 'Initiator' && t !== 'RejectNotify';
+}
 
 export interface ApproverTypeInfo {
     label: string;
@@ -106,7 +112,8 @@ export const FIELD_TYPES: Record<FieldType, string> = {
     MultiSelect: '下拉多選',
     Textarea: '多行文字',
     DatePicker: '日期／時間',
-    FileUpload: '檔案上傳'
+    FileUpload: '檔案上傳',
+    Divider: '分割線'
 };
 
 export const FIELD_TYPE_ICONS: Record<FieldType, string> = {
@@ -116,7 +123,8 @@ export const FIELD_TYPE_ICONS: Record<FieldType, string> = {
     MultiSelect: 'pi pi-list-check',
     Textarea: 'pi pi-align-left',
     DatePicker: 'pi pi-calendar',
-    FileUpload: 'pi pi-upload'
+    FileUpload: 'pi pi-upload',
+    Divider: 'pi pi-minus'
 };
 
 export const DATE_MODES: Record<DateMode, string> = {
@@ -180,6 +188,14 @@ export interface WfDefineNode {
     ConditionJson: WfNodeCondition | null;
     /** WF_tbDefineNodeApprover（前端以子陣列呈現，ApproverSeq 由 1 起算） */
     Approvers: WfDefineNodeApprover[];
+    /** WF_tbDefineNodeField：本關卡簽核人可修改的表單欄位（僅 Approve 可設定；未列出的欄位唯讀） */
+    EditableFields: WfDefineNodeField[];
+}
+
+/** WF_tbDefineNodeField：關卡 × 欄位對照；IsRequired 為本關卡同意（APPROVE／COORDINATE）時須有值，與欄位本身的 IsRequired 各自獨立 */
+export interface WfDefineNodeField {
+    FieldCode: string;
+    IsRequired: boolean;
 }
 
 /** ConditionJson 單一比較條件：以表單欄位 FieldCode 的值（WF_ttProcessFormValue）比較 value */
@@ -480,12 +496,33 @@ export function formatMultiValue(arr: string[] | null | undefined): string | nul
     return arr && arr.length ? JSON.stringify(arr) : null;
 }
 
-/** 變更元件類型時清除不適用的屬性（對應資料表 CHECK：DateMode／Min/Max／選項來源僅限特定類型） */
+/** 分割線（Divider）：僅供版面分段，以 FieldLabel 為標題；不收集資料、不入快照與條件判斷、不可設為關卡可編輯欄位 */
+export function isDivider(f: Pick<WfDefineField, 'FieldType'>): boolean {
+    return f.FieldType === 'Divider';
+}
+
+/** 會收集資料的欄位（排除分割線） */
+export function dataFields<T extends Pick<WfDefineField, 'FieldType'>>(fields: T[]): T[] {
+    return fields.filter((f) => !isDivider(f));
+}
+
+/** 分割線固定整列寬、非必填、無提示文字與預設值（對應 CHECK ck_wf_tbdefinefield_divider） */
+function applyDividerRules(f: WfDefineField) {
+    if (!isDivider(f)) return;
+    f.ColSpan = 12;
+    f.ColSpanMd = f.ColSpanSm = null;
+    f.IsRequired = false;
+    f.Placeholder = null;
+    f.DefaultValue = null;
+}
+
+/** 變更元件類型時清除不適用的屬性（對應資料表 CHECK：DateMode／Min/Max／選項來源僅限特定類型，分割線固定版面） */
 export function applyFieldTypeChange(f: WfDefineField) {
     f.DateMode = f.FieldType === 'DatePicker' ? (f.DateMode ?? 'Date') : null;
     if (f.FieldType !== 'InputNumber') f.MinValue = f.MaxValue = null;
     if (!isOptionField(f.FieldType)) f.OptionTable = f.OptionItems = null;
     f.DefaultValue = null;
+    applyDividerRules(f);
 }
 
 /** OptionItems 檢查：至少一筆、value／label 不可空白、value 不可重複 */
@@ -509,7 +546,7 @@ export function fieldErrors(f: WfDefineField, fields: WfDefineField[]): Record<s
     if (!f.FieldCode) e.FieldCode = '請輸入欄位代碼';
     else if (!/^[A-Za-z0-9_]+$/.test(f.FieldCode)) e.FieldCode = '僅限英數與底線';
     else if (fields.some((x) => x !== f && x.FieldCode === f.FieldCode)) e.FieldCode = '欄位代碼已存在';
-    if (!f.FieldLabel.trim()) e.FieldLabel = '請輸入顯示名稱';
+    if (!f.FieldLabel.trim()) e.FieldLabel = isDivider(f) ? '請輸入分割線標題' : '請輸入顯示名稱';
     if (f.FieldType === 'DatePicker' && !f.DateMode) e.DateMode = '請選擇日期模式';
     if (isOptionField(f.FieldType)) {
         if (f.OptionTable && f.OptionItems) e.OptionTable = '資料表與自訂選項只能擇一';
@@ -551,12 +588,13 @@ export function nextNodeCode(nodes: WfDefineNode[]): string {
 
 /** 拖曳元件盤的說明文字（Start 每個流程只有一個，不提供拖曳新增） */
 export const NODE_TYPE_DESC: Record<NodeType, string> = {
-    Start: '流程起點，系統自動通過；被退件至此時同發起人處理',
-    Initiator: '平時自動通過；被退件時由發起人修改重送或取消',
+    Start: '流程起點，發起人送出即通過；被退件至此時由發起人修改重送或取消',
+    Initiator: '到達時由發起人修改表單後送出才往下走，也可取消；被退件時處理方式相同',
     Approve: '阻塞式關卡，需完成才可推進',
     Notify: '發出通知後直接通過，不等待回覆',
     Gateway: '純邏輯分流／合流點，無簽核人；拖入審核即自動拆成分流＋合流',
     Condition: '依表單欄位條件（JSON）擇一分支前進，其餘分支跳過',
+    RejectNotify: '平時直接通過；被指為退回關卡時，退件會知會其對象，再從下一關重走',
     End: '流程終點，系統自動結案'
 };
 
@@ -573,10 +611,12 @@ export function createNode(nodes: WfDefineNode[], type: NodeType, prevNodeCode: 
         NodeType: type,
         ApproveMode: info.hasApproveMode ? 'Single' : null,
         TimeoutDays: 7,
-        TimeoutAction: 'RETURN_TO_INITIATOR',
+        // 發起人關卡與退回知會不適用逾時設定
+        TimeoutAction: timeoutApplies(type) ? 'RETURN_TO_INITIATOR' : null,
         IsDigitalSignature: false,
         ConditionJson: type === 'Condition' ? { rules: [], default: null } : null,
-        Approvers: []
+        Approvers: [],
+        EditableFields: []
     };
 }
 
@@ -592,6 +632,26 @@ function compareValues(a: string, b: string | number): number {
 
 /** MultiSelect 欄位可用的運算子：in（包含任一選項）、notIn（皆不包含）、empty、notEmpty */
 export const MULTI_SELECT_OPS: ConditionOp[] = ['in', 'notIn', 'empty', 'notEmpty'];
+
+/** 各欄位類型可用的條件運算子（條件設定畫面依此提供選項，conditionErrors 依此檢查） */
+export function conditionOpsFor(type: FieldType): ConditionOp[] {
+    switch (type) {
+        case 'MultiSelect':
+            return MULTI_SELECT_OPS;
+        case 'Select':
+            return ['eq', 'ne', 'in', 'notIn', 'empty', 'notEmpty'];
+        case 'InputNumber':
+            return ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'empty', 'notEmpty'];
+        case 'DatePicker':
+            return ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty'];
+        case 'FileUpload':
+            return ['empty', 'notEmpty'];
+        case 'Divider':
+            return [];
+        default:
+            return ['eq', 'ne', 'contains', 'in', 'notIn', 'empty', 'notEmpty'];
+    }
+}
 
 function evalClause(c: WfConditionClause, values: Record<string, string | null | undefined>, fields: WfDefineField[]): boolean {
     const raw = values[c.field];
@@ -685,7 +745,7 @@ export function conditionRuleText(rule: WfConditionRule, fields: WfDefineField[]
 }
 
 /**
- * ConditionJson 結構與內容檢查（JSON 由使用者直接編輯，型別不可信任）：
+ * ConditionJson 結構與內容檢查（設計畫面產生，但資料可能來自舊版或匯入，型別不可信任）：
  * rules／default 結構、運算子、目標必須是本節點的直接下一關、欄位必須存在於表單（fields 有提供時），
  * 以及每個直接下一關都必須被某規則或 default 指到（否則該分支永遠不會被選取）。
  */
@@ -703,7 +763,7 @@ export function conditionErrors(node: WfDefineNode, nodes: WfDefineNode[], field
     if (!Array.isArray(rules)) return ['條件缺少 rules 陣列'];
     const children = new Set(conditionBranches(node, nodes, gatewayGroups).map((n) => n.NodeCode));
     const targets = new Set<string>();
-    const fieldCodes = fields ? new Set(fields.map((f) => f.FieldCode)) : null;
+    const fieldCodes = fields ? new Set(dataFields(fields).map((f) => f.FieldCode)) : null;
     rules.forEach((r: unknown, i) => {
         const no = `規則 ${i + 1}`;
         if (!r || typeof r !== 'object') return e.push(`${no} 格式錯誤`);
@@ -717,10 +777,12 @@ export function conditionErrors(node: WfDefineNode, nodes: WfDefineNode[], field
             const at = `${no} 條件 ${j + 1}`;
             const clause = (c ?? {}) as Partial<WfConditionClause>;
             if (typeof clause.field !== 'string' || !clause.field) e.push(`${at} 未指定欄位 field`);
-            else if (fieldCodes && !fieldCodes.has(clause.field)) e.push(`${at} 的欄位 ${clause.field} 不存在於表單`);
-            const isMulti = fields?.find((f) => f.FieldCode === clause.field)?.FieldType === 'MultiSelect';
+            else if (fieldCodes && !fieldCodes.has(clause.field)) e.push(fields!.some((f) => f.FieldCode === clause.field) ? `${at} 的欄位 ${clause.field} 是分割線，不能作為條件` : `${at} 的欄位 ${clause.field} 不存在於表單`);
+            const fieldType = fields?.find((f) => f.FieldCode === clause.field)?.FieldType;
+            const isMulti = fieldType === 'MultiSelect';
             if (!clause.op || !(clause.op in CONDITION_OPS)) e.push(`${at} 的運算子 op 無效`);
             else if (isMulti && !MULTI_SELECT_OPS.includes(clause.op)) e.push(`${at} 的欄位 ${clause.field} 為多選，僅可使用 in（包含任一選項）、notIn、empty、notEmpty`);
+            else if (fieldType && !conditionOpsFor(fieldType).includes(clause.op)) e.push(`${at} 的欄位 ${clause.field}（${FIELD_TYPES[fieldType]}）不可使用「${CONDITION_OPS[clause.op]}」`);
             else if ((clause.op === 'in' || clause.op === 'notIn') && !Array.isArray(clause.value)) e.push(`${at} 的 ${clause.op} 需以陣列提供 value`);
             else if (!['in', 'notIn', 'empty', 'notEmpty'].includes(clause.op) && (clause.value === undefined || clause.value === null || Array.isArray(clause.value))) e.push(`${at} 需提供單一 value`);
         });
@@ -749,6 +811,46 @@ export function isDescendantOrSelf(nodes: WfDefineNode[], code: string, ancestor
     }
     return false;
 }
+
+//#region 關卡可編輯欄位（WF_tbDefineNodeField）
+
+/**
+ * 兩個關卡是否可能同時待簽：彼此不是上下游，且最近的共同上游為分流 Gateway，
+ * 並且沒有任何一個位於該分流群組的合流之後（合流之後的關卡與分支內關卡為先後關係）。
+ * 條件分歧的分支只會走一條，不算同時待簽。
+ */
+export function mayRunInParallel(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewayGroup[], a: string, b: string): boolean {
+    if (a === b || isDescendantOrSelf(nodes, a, b) || isDescendantOrSelf(nodes, b, a)) return false;
+    const byCode = new Map(nodes.map((n) => [n.NodeCode, n]));
+    const seen = new Set<string>();
+    let cur: string | null = byCode.get(a)?.PrevNodeCode ?? null;
+    while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        if (isDescendantOrSelf(nodes, b, cur)) break;
+        cur = byCode.get(cur)?.PrevNodeCode ?? null;
+    }
+    const lca = cur ? byCode.get(cur) : undefined;
+    if (!lca || lca.NodeType !== 'Gateway') return false;
+    const join = gatewayGroups.find((g) => g.SplitNodeCode === lca.NodeCode)?.GatewayNodeCode;
+    return !join || (!isDescendantOrSelf(nodes, a, join) && !isDescendantOrSelf(nodes, b, join));
+}
+
+/** 同一欄位在可能同時待簽的兩個關卡都可編輯（後同意者會覆蓋前者）：發行前警示 */
+export function nodeFieldParallelConflicts(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewayGroup[], fieldCode: string): [WfDefineNode, WfDefineNode][] {
+    const list = nodes.filter((n) => n.NodeType === 'Approve' && n.EditableFields.some((e) => e.FieldCode === fieldCode));
+    const pairs: [WfDefineNode, WfDefineNode][] = [];
+    list.forEach((x, i) => list.slice(i + 1).forEach((y) => mayRunInParallel(nodes, gatewayGroups, x.NodeCode, y.NodeCode) && pairs.push([x, y])));
+    return pairs;
+}
+
+/** 設定／取消某關卡的可編輯欄位 */
+export function setNodeFieldEditable(node: WfDefineNode, fieldCode: string, on: boolean) {
+    const exists = node.EditableFields.some((e) => e.FieldCode === fieldCode);
+    if (on && !exists) node.EditableFields.push({ FieldCode: fieldCode, IsRequired: false });
+    if (!on && exists) node.EditableFields = node.EditableFields.filter((e) => e.FieldCode !== fieldCode);
+}
+
+//#endregion
 
 /**
  * 依流程圖推算分流群組的合流等待端點：由分流 Gateway 的每條分支往下走到分支末端（例如 A→A2、B、C→C2 得 A2、B、C2）。
@@ -799,6 +901,29 @@ export function recalcNodeSeq(nodes: WfDefineNode[]): void {
     nodes.sort((a, b) => a.NodeSeq - b.NodeSeq);
 }
 
+/** 知會類節點（Notify／RejectNotify）：WF_tbDefineNodeApprover 表示被知會對象 */
+export function isNotifyType(t: NodeType): boolean {
+    return t === 'Notify' || t === 'RejectNotify';
+}
+
+/** 由 from 沿 PrevNodeCode 往下到 to 的路徑上（不含兩端）是否有簽核關卡；from 須為 to 的上游 */
+function hasSignerBetween(nodes: WfDefineNode[], from: string, to: string): boolean {
+    const byCode = new Map(nodes.map((n) => [n.NodeCode, n]));
+    let cur = byCode.get(to)?.PrevNodeCode ?? null;
+    const seen = new Set<string>();
+    while (cur && cur !== from && !seen.has(cur)) {
+        seen.add(cur);
+        const n = byCode.get(cur);
+        if (!n) return false;
+        if (n.NodeType === 'Approve' || n.NodeType === 'Initiator') return true;
+        // 合流 Gateway 的上一關指向分流點，分支上的關卡不在這條路徑上：有簽核關卡的分支即視為有
+        const g = n.NodeType === 'Gateway' ? nodes.filter((x) => x.PrevNodeCode === n.PrevNodeCode && x.NodeCode !== n.NodeCode) : [];
+        if (g.some((b) => nodes.some((x) => (x.NodeType === 'Approve' || x.NodeType === 'Initiator') && isDescendantOrSelf(nodes, x.NodeCode, b.NodeCode) && !isDescendantOrSelf(nodes, x.NodeCode, n.NodeCode)))) return true;
+        cur = n.PrevNodeCode;
+    }
+    return false;
+}
+
 export interface FlowIssue {
     severity: 'error' | 'warn';
     nodeCode: string | null;
@@ -841,10 +966,23 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
                 issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `條件分歧「${n.NodeName}」位於群組 ${outer.GatewayGroupCode} 內，須建立擇一合流（XOR）群組，讓各分支先合流再回到 ${outer.GatewayGroupCode}` });
             }
         } else if (n.ConditionJson) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」不是條件分歧節點，不可設定條件` });
+        if (n.NodeType === 'RejectNotify') {
+            // 退回知會本身沒有簽核人，不會退件；只在被其他關卡指為退回關卡時作用
+            if (n.RejectNodeCode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `退回知會「${n.NodeName}」不可設定退回關卡` });
+            const rejecters = nodes.filter((x) => x.RejectNodeCode === n.NodeCode);
+            if (!rejecters.length) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `退回知會「${n.NodeName}」沒有被任何關卡指為退回關卡，永遠不會作用` });
+            rejecters
+                .filter((x) => isDescendantOrSelf(nodes, x.NodeCode, n.NodeCode) && !hasSignerBetween(nodes, n.NodeCode, x.NodeCode))
+                .forEach((x) => issues.push({ severity: 'warn', nodeCode: x.NodeCode, message: `「${x.NodeName}」退回「${n.NodeName}」時，兩者之間沒有其他簽核關卡，退件後由「${x.NodeName}」自己重新簽核` }));
+        }
+        if (n.RejectNodeCode && byCode.get(n.RejectNodeCode)?.NodeType === 'RejectNotify' && !isDescendantOrSelf(nodes, n.NodeCode, n.RejectNodeCode)) {
+            issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的退回關卡「${byCode.get(n.RejectNodeCode)!.NodeName}」是退回知會，必須位於本關卡的上游` });
+        }
         if (n.RejectNodeCode && byCode.get(n.RejectNodeCode)?.NodeType === 'Condition') issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的退回關卡不可為條件分歧` });
+        if (!timeoutApplies(n.NodeType) && n.TimeoutAction) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」（${info.label}）不適用逾時處理，請設為「${TIMEOUT_ACTION_NONE_LABEL}」` });
         if (n.NodeType === 'Start' && n.PrevNodeCode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: '簽核發起節點不可設定上一關卡' });
         if (info.hasApproveMode && !n.ApproveMode) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」未指定過關規則` });
-        if (info.hasApprover && n.Approvers.length === 0) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」尚未設定${n.NodeType === 'Notify' ? '知會對象' : '簽核人'}` });
+        if (info.hasApprover && n.Approvers.length === 0) issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」尚未設定${isNotifyType(n.NodeType) ? '知會對象' : '簽核人'}` });
         if (n.ApproveMode === 'Single' && n.Approvers.length > 1) issues.push({ severity: 'warn', nodeCode: n.NodeCode, message: `「${n.NodeName}」為單人關卡，但設定了 ${n.Approvers.length} 筆簽核人` });
         if (n.NodeType === 'End') {
             const g = gatewayGroups.find((group) => insideGroup(n.NodeCode, group));
@@ -955,6 +1093,18 @@ export function analyzeFlow(nodes: WfDefineNode[], gatewayGroups: WfDefineGatewa
         }
     }
 
+    // 關卡可編輯欄位：僅審核關卡可設定、須指向本版本欄位；平行分支同時可編輯同一欄位時警示
+    for (const n of nodes) {
+        if (n.EditableFields.length && n.NodeType !== 'Approve') issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」不是審核關卡，不可設定可編輯欄位` });
+        if (fields) n.EditableFields.filter((e) => fields.some((f) => f.FieldCode === e.FieldCode && isDivider(f))).forEach((e) => issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的可編輯欄位 ${e.FieldCode} 是分割線，不可編輯` }));
+        if (fields) n.EditableFields.filter((e) => !fields.some((f) => f.FieldCode === e.FieldCode)).forEach((e) => issues.push({ severity: 'error', nodeCode: n.NodeCode, message: `「${n.NodeName}」的可編輯欄位 ${e.FieldCode} 不存在於表單` }));
+    }
+    for (const f of fields ?? []) {
+        for (const [x, y] of nodeFieldParallelConflicts(nodes, gatewayGroups, f.FieldCode)) {
+            issues.push({ severity: 'warn', nodeCode: y.NodeCode, message: `欄位「${f.FieldLabel}」在平行分支「${x.NodeName}」與「${y.NodeName}」都可編輯，兩邊同意時會互相覆蓋（以後同意者為準）` });
+        }
+    }
+
     return issues;
 }
 
@@ -992,17 +1142,18 @@ function buildNodes(seeds: NodeSeed[]): WfDefineNode[] {
         NodeType: type,
         ApproveMode: mode,
         TimeoutDays: 7,
-        TimeoutAction: 'RETURN_TO_INITIATOR',
+        TimeoutAction: timeoutApplies(type) ? 'RETURN_TO_INITIATOR' : null,
         IsDigitalSignature: false,
         ConditionJson: condition ?? null,
-        Approvers: approvers.map((a, i) => ({ ...newApprover(i + 1), ...a }))
+        Approvers: approvers.map((a, i) => ({ ...newApprover(i + 1), ...a })),
+        EditableFields: []
     }));
     recalcNodeSeq(nodes);
     return nodes;
 }
 
 function field(seq: number, code: string, label: string, type: FieldType, extra: Partial<WfDefineField> = {}): WfDefineField {
-    return {
+    const f: WfDefineField = {
         FieldCode: code,
         FieldLabel: label,
         FieldType: type,
@@ -1021,10 +1172,29 @@ function field(seq: number, code: string, label: string, type: FieldType, extra:
         SortSeq: seq,
         ...extra
     };
+    applyDividerRules(f);
+    return f;
+}
+
+/** DEMO 分割線欄位（SortSeq 由 renumber 重新編號） */
+function divider(code: string, title: string): WfDefineField {
+    return field(0, code, title, 'Divider');
+}
+
+/** 依陣列順序重新編號 SortSeq（由 1 起算） */
+function renumber(fields: WfDefineField[]): WfDefineField[] {
+    fields.forEach((f, i) => (f.SortSeq = i + 1));
+    return fields;
+}
+
+/** 設定關卡可編輯欄位（WF_tbDefineNodeField） */
+function setEditable(nodes: WfDefineNode[], code: string, items: [fieldCode: string, required: boolean][]): WfDefineNode[] {
+    nodes.find((n) => n.NodeCode === code)!.EditableFields = items.map(([FieldCode, IsRequired]) => ({ FieldCode, IsRequired }));
+    return nodes;
 }
 
 function purchaseNodes(): WfDefineNode[] {
-    return buildNodes([
+    const nodes = buildNodes([
         ['A', '簽核發起', 'Start', null, null, null, []],
         ['B', '發起人處理', 'Initiator', 'A', null, null, []],
         ['C', '課長審核', 'Approve', 'B', 'B', 'Single', [{ ApproverType: 'ORG_RANK', ApproveOrg_id: 30, ApproveRank_id: 4 }]],
@@ -1062,14 +1232,29 @@ function purchaseNodes(): WfDefineNode[] {
         ['L', '結案', 'End', 'K', null, null, []],
         ['M', '結案', 'End', 'J', null, null, []]
     ]);
+    // 關卡可編輯欄位：課長可修正金額與需求日期；資訊處須填規格審查結果；經理須填核定金額
+    setEditable(nodes, 'C', [
+        ['Amount', false],
+        ['NeedDate', false]
+    ]);
+    setEditable(nodes, 'F', [
+        ['ItSpecCheck', true],
+        ['ItSpecNote', false]
+    ]);
+    setEditable(nodes, 'I', [['ApprovedAmount', true]]);
+    return nodes;
 }
 
 /** 採購申請單 v2 草稿：金額判斷改為擇一合流（XOR），兩條分支完成後於合流 Gateway 收攏，共用後段關卡 */
 function purchaseNodesV2(): WfDefineNode[] {
     const nodes = purchaseNodes().filter((n) => !['L', 'M'].includes(n.NodeCode));
     nodes.find((n) => n.NodeCode === 'J')!.ConditionJson!.default = 'N';
+    // 退回知會：經理核決退件時知會課長，再從分流重新會簽財務處／資訊處（正常前進經過 R 不發通知）
+    nodes.find((n) => n.NodeCode === 'D')!.PrevNodeCode = 'R';
+    nodes.find((n) => n.NodeCode === 'I')!.RejectNodeCode = 'R';
     nodes.push(
         ...buildNodes([
+            ['R', '退件知會課長', 'RejectNotify', 'C', null, null, [{ ApproverType: 'ORG_RANK', ApproveOrg_id: 30, ApproveRank_id: 4 }]],
             ['N', '財務處覆核', 'Approve', 'J', 'C', 'OrSign', [{ ApproverType: 'ORG_ALL', ApproveOrg_id: 50 }]],
             ['O', '合流', 'Gateway', 'J', null, null, []],
             ['P', '知會申請單位主管', 'Notify', 'O', null, null, [{ ApproverType: 'INITIATOR_MGR' }]],
@@ -1081,7 +1266,8 @@ function purchaseNodesV2(): WfDefineNode[] {
 }
 
 function purchaseFields(): WfDefineField[] {
-    return [
+    return renumber([
+        divider('SecApply', '申請內容'),
         field(1, 'Subject', '採購主旨', 'InputText', { ColSpan: 8, IsRequired: true, Placeholder: '請輸入採購主旨', MaxLength: 100 }),
         field(2, 'Urgency', '緩急', 'Select', { ColSpan: 4, IsRequired: true, OptionTable: 'SYS_tbCode_Urgency', DefaultValue: 'N' }),
         field(3, 'Amount', '預估金額', 'InputNumber', { ColSpan: 4, IsRequired: true, MinValue: 1, MaxValue: 10000000 }),
@@ -1098,8 +1284,21 @@ function purchaseFields(): WfDefineField[] {
             ],
             DefaultValue: '["HW"]'
         }),
-        field(8, 'Attachment', '採購附件', 'FileUpload', { ColSpan: 12, IsRequired: true, Placeholder: '上傳採購相關文件（規格書、報價單等）' })
-    ];
+        field(8, 'Attachment', '採購附件', 'FileUpload', { ColSpan: 12, IsRequired: true, Placeholder: '上傳採購相關文件（規格書、報價單等）' }),
+        // 以下由簽核關卡填寫（WF_tbDefineNodeField），發起時非必填
+        divider('SecReview', '審核填寫（由簽核關卡填寫）'),
+        field(9, 'ItSpecCheck', '資訊規格審查', 'Select', {
+            ColSpan: 4,
+            Placeholder: '由資訊處審核時填寫',
+            OptionItems: [
+                { value: 'STD', label: '符合標準機型' },
+                { value: 'ADJ', label: '需調整規格' },
+                { value: 'NA', label: '非資訊類採購' }
+            ]
+        }),
+        field(10, 'ItSpecNote', '資訊處審查說明', 'InputText', { ColSpan: 8, MaxLength: 100, Placeholder: '由資訊處審核時填寫' }),
+        field(11, 'ApprovedAmount', '核定金額', 'InputNumber', { ColSpan: 4, MinValue: 0, MaxValue: 10000000, Placeholder: '由經理核決時填寫' })
+    ]);
 }
 
 function leaveNodes(withNotify: boolean): WfDefineNode[] {
@@ -1110,7 +1309,11 @@ function leaveNodes(withNotify: boolean): WfDefineNode[] {
         ['D', '結案', 'End', 'C', null, null, []]
     ];
     if (withNotify) seeds.push(['E', '知會人資', 'Notify', 'C', null, null, [{ ApproverType: 'ORG_ALL', ApproveOrg_id: 20 }]]);
-    return buildNodes(seeds);
+    // 直屬主管可修正請假時數與職務代理人
+    return setEditable(buildNodes(seeds), 'C', [
+        ['Hours', false],
+        ['Agent', false]
+    ]);
 }
 
 function leaveFields(): WfDefineField[] {
@@ -1191,7 +1394,7 @@ function seedDefines(): WfDefineDetail[] {
                 version(1, '採購申請單', '一般採購申請；經課長審核後，財務處與資訊處平行審核並知會總務處，合流後由經理核決；金額 ≥ 100 萬或特急件再由總經理核決。', 45, purchaseNodes(), purchaseFields(), [
                     { GatewayGroupCode: 'G1', SplitNodeCode: 'D', GatewayNodeCode: 'H', JoinMode: 'AND', WaitNodes: [{ NodeCode: 'E', WaitNodeSeq: 1 }, { NodeCode: 'F', WaitNodeSeq: 2 }] }
                 ]),
-                version(2, '採購申請單', '草稿：金額判斷改為擇一合流（XOR）；≥ 100 萬或特急由總經理核決，其餘由財務處覆核，兩條分支合流後知會申請單位主管並結案。', null, purchaseNodesV2(), purchaseFields(), [
+                version(2, '採購申請單', '草稿：金額判斷改為擇一合流（XOR）；≥ 100 萬或特急由總經理核決，其餘由財務處覆核，兩條分支合流後知會申請單位主管並結案；課長審核後加入退回知會，經理核決退件時知會課長，再從分流重新審核。', null, purchaseNodesV2(), purchaseFields(), [
                     { GatewayGroupCode: 'G1', SplitNodeCode: 'D', GatewayNodeCode: 'H', JoinMode: 'AND', WaitNodes: [{ NodeCode: 'E', WaitNodeSeq: 1 }, { NodeCode: 'F', WaitNodeSeq: 2 }] },
                     { GatewayGroupCode: 'G2', SplitNodeCode: 'J', GatewayNodeCode: 'O', JoinMode: 'XOR', WaitNodes: [{ NodeCode: 'K', WaitNodeSeq: 1 }, { NodeCode: 'N', WaitNodeSeq: 2 }] }
                 ])

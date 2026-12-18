@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // 書表管理 → 3-1 人力統計（DEMO）：依 docs/schemas/database_schema.md「書表報表資料表」建置。
 //   資料維護：查詢／修改 RPT_tt001_HR（依起迄年月列出每個月，一次編輯一列）。
-//   書表編輯：由 RPT_tt001_HR 客製產生 HTML 書表，可再以 HTML 編輯器調整；儲存為草稿或送出簽核（RPT_tbReport）。
-//   送簽歷史：RPT_tbReport 清單，可瀏覽內容、編輯草稿、將草稿送簽；簽核中者可模擬簽核完成／撤回。
+//   報表送呈：由 RPT_tt001_HR 客製產生 HTML 書表，可再以 HTML 編輯器調整；儲存為草稿或送出簽核（RPT_tbReport）。
+//   歷史書表：RPT_tbReport 清單，可瀏覽內容、編輯草稿、將草稿送簽；簽核中者可模擬簽核完成／撤回。
 // 規則：同一書表類型＋年月同時只能有一份簽核中；送簽後內容不得修改；書表編號 OrgCode 為專責單位代碼。
 // 資料來自 rptDemoService.ts，不串接後端，重新整理頁面即還原。
 import RptHtmlEditor from '@/components/rpt/RptHtmlEditor.vue';
@@ -98,7 +98,7 @@ queryRaw();
 
 //#endregion
 
-//#region 書表編輯（RPT_tbReport 草稿／送簽）
+//#region 報表送呈（RPT_tbReport 草稿／送簽）
 
 const edMonth = ref<Date>(monthStart(today.getFullYear(), today.getMonth() === 0 ? 12 : today.getMonth()));
 const edReportId = ref<string | null>(null);
@@ -219,7 +219,7 @@ newReport();
 
 //#endregion
 
-//#region 送簽歷史
+  //#region 歷史書表
 
 const statusFilter = ref<'all' | SignStatus>('all');
 const statusOptions = [{ label: '全部', value: 'all' }, ...(Object.keys(SIGN_STATUS) as SignStatus[]).map((k) => ({ label: SIGN_STATUS[k].label, value: k }))];
@@ -278,163 +278,167 @@ function simulate(r: RptReport, action: 'approve' | 'withdraw') {
         <Tabs v-model:value="tab">
             <TabList>
                 <Tab value="raw"><i class="pi pi-table mr-2"></i>資料維護</Tab>
-                <Tab value="editor"><i class="pi pi-file-edit mr-2"></i>書表編輯</Tab>
-                <Tab value="history"><i class="pi pi-history mr-2"></i>送簽歷史</Tab>
+                <Tab value="editor"><i class="pi pi-file-edit mr-2"></i>報表送呈</Tab>
+                <Tab value="history"><i class="pi pi-history mr-2"></i>歷史書表</Tab>
             </TabList>
             <TabPanels class="px-0!">
-                <!-- 資料維護：RPT_tt001_HR -->
-                <TabPanel value="raw">
-                    <div class="flex flex-wrap items-end gap-3 mb-4">
-                        <div class="flex flex-col gap-1">
-                            <label class="text-sm text-muted-color">起始年月</label>
-                            <DatePicker v-model="rawFrom" view="month" dateFormat="yy/mm" showIcon :manualInput="false" class="w-40" />
-                        </div>
-                        <div class="flex flex-col gap-1">
-                            <label class="text-sm text-muted-color">結束年月</label>
-                            <DatePicker v-model="rawTo" view="month" dateFormat="yy/mm" showIcon :manualInput="false" :minDate="rawFrom" class="w-40" />
-                        </div>
-                        <Button label="查詢" icon="pi pi-search" @click="queryRaw" />
-                        <span class="text-xs text-muted-color ml-auto">尚無資料的月份顯示為空白列，編輯儲存後即新增；一次只能編輯一列。</span>
-                    </div>
+              <!-- 資料維護：RPT_tt001_HR -->
+              <TabPanel value="raw">
+                <div class="flex flex-wrap items-end gap-3 mb-4">
+                  <div class="flex flex-col gap-1">
+                    <label class="text-sm text-muted-color">起始年月</label>
+                    <DatePicker v-model="rawFrom" view="month" dateFormat="yy/mm" showIcon :manualInput="false" class="w-40" />
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <label class="text-sm text-muted-color">結束年月</label>
+                    <DatePicker v-model="rawTo" view="month" dateFormat="yy/mm" showIcon :manualInput="false" :minDate="rawFrom" class="w-40" />
+                  </div>
+                  <Button label="查詢" icon="pi pi-search" @click="queryRaw" />
+                  <span class="text-xs text-muted-color ml-auto">尚無資料的月份顯示為空白列，編輯儲存後即新增；一次只能編輯一列。</span>
+                </div>
 
-                    <DataTable :value="rawRows" :dataKey="rowKey" scrollable stripedRows size="small" :rowClass="(r: RptHrRow) => (rowKey(r) === editKey ? 'rpt-editing' : '')">
-                        <template #empty>
-                            <div class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>請選擇查詢年月</div>
+                <DataTable :value="rawRows" :dataKey="rowKey" scrollable stripedRows size="small" :rowClass="(r: RptHrRow) => (rowKey(r) === editKey ? 'rpt-editing' : '')">
+                  <template #empty>
+                    <div class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>請選擇查詢年月</div>
+                  </template>
+                  <Column header="年月" frozen style="min-width: 7rem">
+                    <template #body="{ data }">
+                      <div class="font-medium">{{ data.DataYear }}/{{ String(data.DataMonth).padStart(2, '0') }}</div>
+                      <div class="text-xs text-muted-color">{{ rocYm(data.DataYear, data.DataMonth) }}</div>
+                    </template>
+                  </Column>
+                  <Column v-for="f in HR_FIELDS" :key="f" style="min-width: 8.5rem">
+                    <template #header>
+                      <div class="leading-tight">
+                        <div class="text-sm">{{ HR_FIELD_LABELS[f] }}</div>
+                        <div class="text-xs text-muted-color font-mono font-normal">{{ f }}</div>
+                      </div>
+                    </template>
+                    <template #body="{ data }">
+                      <InputText v-if="editBuf && rowKey(data) === editKey" v-model="editBuf[f]" size="small" maxlength="20" class="w-full" @keyup.enter="saveEdit" @keyup.esc="cancelEdit" />
+                      <span v-else-if="data[f]" class="font-mono text-sm">{{ data[f] }}</span>
+                      <span v-else class="text-muted-color">-</span>
+                    </template>
+                  </Column>
+                  <Column header="操作" frozen alignFrozen="right" style="min-width: 6rem">
+                    <template #body="{ data }">
+                      <div v-if="rowKey(data) === editKey" class="flex gap-1">
+                        <Button v-tooltip.top="'儲存'" icon="pi pi-check" size="small" rounded @click="saveEdit" />
+                        <Button v-tooltip.top="'取消'" icon="pi pi-times" size="small" rounded severity="secondary" outlined @click="cancelEdit" />
+                      </div>
+                      <div v-else class="flex gap-1">
+                        <Button v-tooltip.top="'編輯此列'" icon="pi pi-pencil" size="small" rounded text :disabled="!!editKey" @click="startEdit(data)" />
+                      </div>
+                    </template>
+                  </Column>
+                </DataTable>
+              </TabPanel>
+
+              <!-- 報表送呈：RPT_tbReport 草稿／送簽 -->
+              <TabPanel value="editor">
+                <div class="flex flex-wrap items-end gap-3 mb-4">
+                  <div class="flex flex-col gap-1">
+                    <label class="text-sm text-muted-color">資料年月</label>
+                    <DatePicker v-model="edMonth" view="month" dateFormat="yy/mm" showIcon :manualInput="false" :disabled="!!edReportId" class="w-40" />
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <label class="text-sm text-muted-color">書表編號</label>
+                    <div class="flex items-center gap-2 h-10">
+                      <span class="font-mono">{{ edReportId ?? edNewIdPreview }}</span>
+                      <Tag v-if="edReport" :value="SIGN_STATUS[edReport.SignStatus].label" :severity="SIGN_STATUS[edReport.SignStatus].severity" />
+                      <Tag v-else value="新書表" severity="secondary" />
+                      <Tag v-if="edHtml.trim() && edDirty" value="未儲存" severity="danger" />
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-2 ml-auto">
+                    <Button label="新書表" icon="pi pi-plus" severity="secondary" outlined @click="confirmDiscard(() => newReport())" />
+                    <Button label="從資料產生" icon="pi pi-bolt" severity="secondary" :disabled="!edHasData" @click="generate()" />
+                    <Button label="儲存草稿" icon="pi pi-save" severity="secondary" :disabled="!edHtml.trim() || (!!edReportId && !edDirty)" @click="saveDraft" />
+                    <Button label="送出簽核" icon="pi pi-send" :disabled="!edHtml.trim() || !!edBusy" @click="submitFromEditor" />
+                  </div>
+                </div>
+
+                <Message v-if="edBusy" severity="warn" class="mb-3">
+                  {{ rocYm(edY, edM) }} 已有一份簽核中的書表（<span class="font-mono">{{ edBusy.ReportId }}</span>），需待簽核完成後才能再送簽；仍可先儲存為草稿。
+                </Message>
+                <Message v-if="!edHasData" severity="info" class="mb-3">
+                  {{ rocYm(edY, edM) }} 尚無人力統計資料，請先至「資料維護」輸入後再產生書表。
+                </Message>
+                <Message v-if="edReportId" severity="secondary" class="mb-3">編輯既有草稿時不可變更資料年月；如需其他月份，請按「新書表」。</Message>
+
+                <RptHtmlEditor v-model="edHtml" />
+                <div class="text-xs text-muted-color mt-2">
+                  「從資料產生」會依 RPT_tt001_HR 客製產生 HTML 書表；可再以編輯器或 HTML 模式調整。不送簽則儲存為草稿，日後可於「送簽歷史」繼續編輯或送簽。
+                </div>
+              </TabPanel>
+
+              <!-- 歷史書表：RPT_tbReport -->
+              <TabPanel value="history">
+                <div class="flex flex-wrap items-center gap-3 mb-4">
+                  <SelectButton v-model="statusFilter" :options="statusOptions" optionLabel="label" optionValue="value" :allowEmpty="false" size="small" />
+                  <span class="text-xs text-muted-color ml-auto">同一年月同一書表類型只能有一份簽核中；撤回後需重送時請另產生新書表。</span>
+                </div>
+
+                <DataTable :value="filteredReports" dataKey="ReportId" stripedRows paginator :rows="10" scrollable @rowDblclick="(e: { data: RptReport }) => openView(e.data)">
+                  <template #empty>
+                    <div class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>查無書表</div>
+                  </template>
+                  <Column header="書表編號" style="min-width: 13rem">
+                    <template #body="{ data }">
+                      <a class="font-mono text-primary cursor-pointer hover:underline" @click="openView(data)">{{ data.ReportId }}</a>
+                    </template>
+                  </Column>
+                  <Column header="資料年月" style="min-width: 7rem">
+                    <template #body="{ data }">
+                      {{ rocYm(data.DataYear, data.DataMonth) }}
+                    </template>
+                  </Column>
+                  <Column header="書表類型" style="min-width: 7rem">
+                    <template #body="{ data }">
+                      {{ data.ReportType }} {{ RptDemoService.getReportType(data.ReportType)?.Name }}
+                    </template>
+                  </Column>
+                  <Column header="簽核狀態" style="min-width: 6rem">
+                    <template #body="{ data }">
+                      <Tag :value="SIGN_STATUS[data.SignStatus as SignStatus].label" :severity="SIGN_STATUS[data.SignStatus as SignStatus].severity" />
+                    </template>
+                  </Column>
+                  <Column header="簽核流程" style="min-width: 12rem">
+                    <template #body="{ data }">
+                      <span v-if="data.Process_Id" class="font-mono text-sm">{{ data.Process_Id }}</span>
+                      <span v-else class="text-muted-color">-</span>
+                      <div v-if="RptDemoService.getProcess(data.Process_Id)?.EndTime" class="text-xs text-muted-color">結束 {{ RptDemoService.getProcess(data.Process_Id)?.EndTime }}</div>
+                    </template>
+                  </Column>
+                  <Column header="生成" style="min-width: 11rem">
+                    <template #body="{ data }">
+                      <div class="text-sm">{{ userLabel(data.GenerateUser_No) }}</div>
+                      <div class="text-xs text-muted-color">{{ data.Generate_dt }}</div>
+                    </template>
+                  </Column>
+                  <Column header="操作" style="min-width: 15rem">
+                    <template #body="{ data }">
+                      <div class="flex flex-wrap gap-1">
+                        <Button label="瀏覽" icon="pi pi-eye" size="small" text @click="openView(data)" />
+                        <template v-if="data.SignStatus === 'DRAFT'">
+                          <Button label="編輯" icon="pi pi-pencil" size="small" text severity="secondary" @click="openDraft(data)" />
+                          <Button v-tooltip.top="canSubmit(data) ? '' : '該年月已有簽核中書表'"
+                                  label="送簽"
+                                  icon="pi pi-send"
+                                  size="small"
+                                  text
+                                  :disabled="!canSubmit(data)"
+                                  @click="submitDraft(data)" />
                         </template>
-                        <Column header="年月" frozen style="min-width: 7rem">
-                            <template #body="{ data }">
-                                <div class="font-medium">{{ data.DataYear }}/{{ String(data.DataMonth).padStart(2, '0') }}</div>
-                                <div class="text-xs text-muted-color">{{ rocYm(data.DataYear, data.DataMonth) }}</div>
-                            </template>
-                        </Column>
-                        <Column v-for="f in HR_FIELDS" :key="f" style="min-width: 8.5rem">
-                            <template #header>
-                                <div class="leading-tight">
-                                    <div class="text-sm">{{ HR_FIELD_LABELS[f] }}</div>
-                                    <div class="text-xs text-muted-color font-mono font-normal">{{ f }}</div>
-                                </div>
-                            </template>
-                            <template #body="{ data }">
-                                <InputText v-if="editBuf && rowKey(data) === editKey" v-model="editBuf[f]" size="small" maxlength="20" class="w-full" @keyup.enter="saveEdit" @keyup.esc="cancelEdit" />
-                                <span v-else-if="data[f]" class="font-mono text-sm">{{ data[f] }}</span>
-                                <span v-else class="text-muted-color">-</span>
-                            </template>
-                        </Column>
-                        <Column header="操作" frozen alignFrozen="right" style="min-width: 6rem">
-                            <template #body="{ data }">
-                                <div v-if="rowKey(data) === editKey" class="flex gap-1">
-                                    <Button v-tooltip.top="'儲存'" icon="pi pi-check" size="small" rounded @click="saveEdit" />
-                                    <Button v-tooltip.top="'取消'" icon="pi pi-times" size="small" rounded severity="secondary" outlined @click="cancelEdit" />
-                                </div>
-                                <div v-else class="flex gap-1">
-                                    <Button v-tooltip.top="'編輯此列'" icon="pi pi-pencil" size="small" rounded text :disabled="!!editKey" @click="startEdit(data)" />
-                                </div>
-                            </template>
-                        </Column>
-                    </DataTable>
-                </TabPanel>
-
-                <!-- 書表編輯：RPT_tbReport 草稿／送簽 -->
-                <TabPanel value="editor">
-                    <div class="flex flex-wrap items-end gap-3 mb-4">
-                        <div class="flex flex-col gap-1">
-                            <label class="text-sm text-muted-color">資料年月</label>
-                            <DatePicker v-model="edMonth" view="month" dateFormat="yy/mm" showIcon :manualInput="false" :disabled="!!edReportId" class="w-40" />
-                        </div>
-                        <div class="flex flex-col gap-1">
-                            <label class="text-sm text-muted-color">書表編號</label>
-                            <div class="flex items-center gap-2 h-10">
-                                <span class="font-mono">{{ edReportId ?? edNewIdPreview }}</span>
-                                <Tag v-if="edReport" :value="SIGN_STATUS[edReport.SignStatus].label" :severity="SIGN_STATUS[edReport.SignStatus].severity" />
-                                <Tag v-else value="新書表" severity="secondary" />
-                                <Tag v-if="edHtml.trim() && edDirty" value="未儲存" severity="danger" />
-                            </div>
-                        </div>
-                        <div class="flex flex-wrap gap-2 ml-auto">
-                            <Button label="新書表" icon="pi pi-plus" severity="secondary" outlined @click="confirmDiscard(() => newReport())" />
-                            <Button label="從資料產生" icon="pi pi-bolt" severity="secondary" :disabled="!edHasData" @click="generate()" />
-                            <Button label="儲存草稿" icon="pi pi-save" severity="secondary" :disabled="!edHtml.trim() || (!!edReportId && !edDirty)" @click="saveDraft" />
-                            <Button label="送出簽核" icon="pi pi-send" :disabled="!edHtml.trim() || !!edBusy" @click="submitFromEditor" />
-                        </div>
-                    </div>
-
-                    <Message v-if="edBusy" severity="warn" class="mb-3">
-                        {{ rocYm(edY, edM) }} 已有一份簽核中的書表（<span class="font-mono">{{ edBusy.ReportId }}</span>），需待簽核完成後才能再送簽；仍可先儲存為草稿。
-                    </Message>
-                    <Message v-if="!edHasData" severity="info" class="mb-3">
-                        {{ rocYm(edY, edM) }} 尚無人力統計資料，請先至「資料維護」輸入後再產生書表。
-                    </Message>
-                    <Message v-if="edReportId" severity="secondary" class="mb-3">編輯既有草稿時不可變更資料年月；如需其他月份，請按「新書表」。</Message>
-
-                    <RptHtmlEditor v-model="edHtml" />
-                    <div class="text-xs text-muted-color mt-2">
-                        「從資料產生」會依 RPT_tt001_HR 客製產生 HTML 書表；可再以編輯器或 HTML 模式調整。不送簽則儲存為草稿，日後可於「送簽歷史」繼續編輯或送簽。
-                    </div>
-                </TabPanel>
-
-                <!-- 送簽歷史：RPT_tbReport -->
-                <TabPanel value="history">
-                    <div class="flex flex-wrap items-center gap-3 mb-4">
-                        <SelectButton v-model="statusFilter" :options="statusOptions" optionLabel="label" optionValue="value" :allowEmpty="false" size="small" />
-                        <span class="text-xs text-muted-color ml-auto">同一年月同一書表類型只能有一份簽核中；撤回後需重送時請另產生新書表。</span>
-                    </div>
-
-                    <DataTable :value="filteredReports" dataKey="ReportId" stripedRows paginator :rows="10" scrollable @rowDblclick="(e: { data: RptReport }) => openView(e.data)">
-                        <template #empty>
-                            <div class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>查無書表</div>
+                        <template v-if="data.SignStatus === 'IN_PROGRESS'">
+                          <Button v-tooltip.top="'DEMO：模擬電子簽核完成'" label="模擬完成" icon="pi pi-check" size="small" text severity="success" @click="simulate(data, 'approve')" />
+                          <Button v-tooltip.top="'DEMO：模擬撤回'" label="模擬撤回" icon="pi pi-undo" size="small" text severity="secondary" @click="simulate(data, 'withdraw')" />
                         </template>
-                        <Column header="書表編號" style="min-width: 13rem">
-                            <template #body="{ data }">
-                                <a class="font-mono text-primary cursor-pointer hover:underline" @click="openView(data)">{{ data.ReportId }}</a>
-                            </template>
-                        </Column>
-                        <Column header="資料年月" style="min-width: 7rem">
-                            <template #body="{ data }">{{ rocYm(data.DataYear, data.DataMonth) }}</template>
-                        </Column>
-                        <Column header="書表類型" style="min-width: 7rem">
-                            <template #body="{ data }">{{ data.ReportType }} {{ RptDemoService.getReportType(data.ReportType)?.Name }}</template>
-                        </Column>
-                        <Column header="簽核狀態" style="min-width: 6rem">
-                            <template #body="{ data }"><Tag :value="SIGN_STATUS[data.SignStatus as SignStatus].label" :severity="SIGN_STATUS[data.SignStatus as SignStatus].severity" /></template>
-                        </Column>
-                        <Column header="簽核流程" style="min-width: 12rem">
-                            <template #body="{ data }">
-                                <span v-if="data.Process_Id" class="font-mono text-sm">{{ data.Process_Id }}</span>
-                                <span v-else class="text-muted-color">-</span>
-                                <div v-if="RptDemoService.getProcess(data.Process_Id)?.EndTime" class="text-xs text-muted-color">結束 {{ RptDemoService.getProcess(data.Process_Id)?.EndTime }}</div>
-                            </template>
-                        </Column>
-                        <Column header="生成" style="min-width: 11rem">
-                            <template #body="{ data }">
-                                <div class="text-sm">{{ userLabel(data.GenerateUser_No) }}</div>
-                                <div class="text-xs text-muted-color">{{ data.Generate_dt }}</div>
-                            </template>
-                        </Column>
-                        <Column header="操作" style="min-width: 15rem">
-                            <template #body="{ data }">
-                                <div class="flex flex-wrap gap-1">
-                                    <Button label="瀏覽" icon="pi pi-eye" size="small" text @click="openView(data)" />
-                                    <template v-if="data.SignStatus === 'DRAFT'">
-                                        <Button label="編輯" icon="pi pi-pencil" size="small" text severity="secondary" @click="openDraft(data)" />
-                                        <Button
-                                            v-tooltip.top="canSubmit(data) ? '' : '該年月已有簽核中書表'"
-                                            label="送簽"
-                                            icon="pi pi-send"
-                                            size="small"
-                                            text
-                                            :disabled="!canSubmit(data)"
-                                            @click="submitDraft(data)"
-                                        />
-                                    </template>
-                                    <template v-if="data.SignStatus === 'IN_PROGRESS'">
-                                        <Button v-tooltip.top="'DEMO：模擬電子簽核完成'" label="模擬完成" icon="pi pi-check" size="small" text severity="success" @click="simulate(data, 'approve')" />
-                                        <Button v-tooltip.top="'DEMO：模擬撤回'" label="模擬撤回" icon="pi pi-undo" size="small" text severity="secondary" @click="simulate(data, 'withdraw')" />
-                                    </template>
-                                </div>
-                            </template>
-                        </Column>
-                    </DataTable>
-                </TabPanel>
+                      </div>
+                    </template>
+                  </Column>
+                </DataTable>
+              </TabPanel>
             </TabPanels>
         </Tabs>
     </div>

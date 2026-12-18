@@ -1,7 +1,9 @@
 // 電子簽核執行期（WF/MyTodo、WF/MyApply、WF/SignHistory、WF/Delegate）DEMO 假資料與簡化版簽核引擎。
 // 型別欄位名稱直接對應 docs/schemas/database_schema.md：
 //   WF_ttProcess / WF_ttProcessFormValue / WF_ttProcessNode / WF_ttProcessGatewayGroup(Node) /
-//   WF_ttProcessNodeApprover / WF_ttProcessNodeAssignee / WF_ttProcessSign，以及代理人設定 SYS_tbDelegate。
+//   WF_ttProcessNodeApprover / WF_ttProcessNodeField / WF_ttProcessNodeAssignee / WF_ttProcessSign，以及代理人設定 SYS_tbDelegate。
+// 關卡可編輯欄位（WF_ttProcessNodeField）：送出時複製樣板 WF_tbDefineNodeField，轉簽時複製原關卡設定；簽核人只能在同意／會辦的同一動作中
+// 修改本關卡授權的欄位（其他欄位有變動即拒絕），並檢查本關卡必填；事件的 FormSnapshot 保存修改後內容，之後退件不還原。
 // 引擎規則依該文件實作：送出時複製樣板快照、關卡到達以 RoundId 寫入指派與 PENDING、或簽／會簽完成判斷、
 // 分流／合流、條件分歧、退件重設範圍（子節點邊＋合流邊）、轉簽（原關卡改知會、插入 TRANSFER 節點）、撤回，
 // 以及依 SYS_tbDelegate 判斷代理簽核（ApproveUser_No＝代理人、OriginalApproveUser_No＝被代理人）。
@@ -9,6 +11,8 @@
 // 僅 Approve 關卡可發動；轉簽／前加簽／會辦節點的簽核人只能同意或退件。
 // 知會（WF_ttProcessSignNotify）：簽核人於同意／退件／轉簽／前加簽／會辦時手動指定知會對象，隨簽核動作一併寫入，
 // NotifyContent 保存處置後的快照；被知會人不是簽核席位，不影響關卡，只有本人可確認（不經代理）。
+// 知會關卡（Notify，含轉簽後的原關卡）每次到達（含退件重走）寫入系統 NOTIFY 事件與被知會人的知會列，不擋流程；
+// 退回知會（RejectNotify）尚未納入 DEMO 的節點類型。
 // 簡化處：簽核對象沿用樣板 DEMO 的「角色／人員」二擇一（正式版為 ApproverType 六種類型），動態動作的對象僅能指定人員、
 // 角色成員以 DEMO 對照表解析、僅支援單層代理、未實作逾時排程、數位簽章略過。
 // 目前不串接後端，所有異動只存在前端記憶體中，重新整理頁面即還原。
@@ -19,6 +23,7 @@ import {
     GROUP_OPTIONS,
     NODE_TYPES,
     ORG_OPTIONS,
+    dataFields,
     evaluateCondition,
     fieldOptions,
     formatIssuedCode,
@@ -41,7 +46,7 @@ export type ProcessStatus = 'DRAFT' | 'IN_PROGRESS' | 'APPROVED' | 'WITHDRAWN';
 /** 設計期 7 種＋執行期動態插入 4 種 */
 export type RunNodeType = NodeType | 'PRE_ADD' | 'COORDINATE' | 'TRANSFER';
 export type NodeStatus = 'WAITING' | 'PENDING' | 'APPROVED' | 'SKIPPED' | 'WITHDRAWN';
-export type SignStatus = 'PENDING' | 'SUBMIT' | 'APPROVE' | 'REJECT' | 'TRANSFER' | 'ADD_SIGN' | 'COORDINATE' | 'PARALLEL_ADD' | 'WITHDRAW' | 'SKIP' | 'TIMEOUT';
+export type SignStatus = 'PENDING' | 'SUBMIT' | 'APPROVE' | 'REJECT' | 'TRANSFER' | 'ADD_SIGN' | 'COORDINATE' | 'PARALLEL_ADD' | 'WITHDRAW' | 'SKIP' | 'TIMEOUT' | 'NOTIFY';
 export type ActorType = 'USER' | 'SYSTEM' | 'ADMIN';
 export type ApproverSource = 'TEMPLATE' | 'PRE_ADD' | 'COORDINATE' | 'TRANSFER' | 'PARALLEL_ADD';
 
@@ -73,7 +78,8 @@ export const SIGN_STATUS: Record<SignStatus, { label: string; icon: string; colo
     PARALLEL_ADD: { label: '並行加簽', icon: 'pi pi-plus-circle', color: '#6366f1' },
     WITHDRAW: { label: '撤回／取消', icon: 'pi pi-ban', color: '#64748b' },
     SKIP: { label: '跳過', icon: 'pi pi-forward', color: '#94a3b8' },
-    TIMEOUT: { label: '逾時', icon: 'pi pi-hourglass', color: '#f97316' }
+    TIMEOUT: { label: '逾時', icon: 'pi pi-hourglass', color: '#f97316' },
+    NOTIFY: { label: '知會', icon: 'pi pi-bell', color: '#eab308' }
 };
 
 const DYNAMIC_NODE_TYPES: Record<'PRE_ADD' | 'COORDINATE' | 'TRANSFER', { label: string; icon: string }> = {
@@ -145,6 +151,7 @@ export interface WfProcess {
     Nodes: WfProcessNode[];
     GatewayGroups: WfProcessGatewayGroup[];
     Approvers: WfProcessNodeApprover[];
+    NodeFields: WfProcessNodeField[];
     Assignees: WfProcessNodeAssignee[];
     Signs: WfProcessSign[];
     Notifies: WfProcessSignNotify[];
@@ -191,6 +198,16 @@ export interface WfProcessNodeApprover extends WfDefineNodeApprover {
     NodeCode: string;
     Source: ApproverSource;
     IsActive: boolean;
+    insert_dt: string;
+    insert_user: string;
+}
+
+/** WF_ttProcessNodeField：執行期關卡可編輯欄位（送出時複製樣板，轉簽時複製原關卡；寫入後不更新、不刪除） */
+export interface WfProcessNodeField {
+    NodeCode: string;
+    FieldCode: string;
+    IsRequired: boolean;
+    Source: 'TEMPLATE' | 'TRANSFER';
     insert_dt: string;
     insert_user: string;
 }
@@ -244,7 +261,7 @@ export interface WfNotifyContent {
     CurrentNodeNames: string[];
 }
 
-/** WF_ttProcessSignNotify：簽核人隨簽核動作手動指定的知會對象；不影響簽核關卡 */
+/** WF_ttProcessSignNotify：簽核人隨簽核動作手動指定的知會對象，或知會關卡到達時系統 NOTIFY 事件的被知會人；不影響簽核關卡 */
 export interface WfProcessSignNotify {
     Id: string;
     NodeCode: string;
@@ -417,12 +434,12 @@ function parseFieldValue(f: WfDefineField, v: string | null) {
 
 /** 樣板預設值 → 編輯值 */
 export function defaultEditValues(fields: WfDefineField[]): FormEditValues {
-    return Object.fromEntries(fields.map((f) => [f.FieldCode, parseFieldValue(f, f.DefaultValue)]));
+    return Object.fromEntries(dataFields(fields).map((f) => [f.FieldCode, parseFieldValue(f, f.DefaultValue)]));
 }
 
 /** WF_ttProcessFormValue → 編輯值 */
 export function toEditValues(fields: WfDefineField[], values: WfProcessFormValue[]): FormEditValues {
-    return Object.fromEntries(fields.map((f) => [f.FieldCode, parseFieldValue(f, values.find((v) => v.FieldCode === f.FieldCode)?.FieldValue ?? null)]));
+    return Object.fromEntries(dataFields(fields).map((f) => [f.FieldCode, parseFieldValue(f, values.find((v) => v.FieldCode === f.FieldCode)?.FieldValue ?? null)]));
 }
 
 function formatFieldValue(f: WfDefineField, v: unknown): string | null {
@@ -441,7 +458,8 @@ function formatFieldValue(f: WfDefineField, v: unknown): string | null {
 /** 編輯值 → WF_ttProcessFormValue（未填寫的非必填欄位不建立資料列） */
 export function fromEditValues(fields: WfDefineField[], ev: FormEditValues): WfProcessFormValue[] {
     const rows: WfProcessFormValue[] = [];
-    for (const f of fields) {
+    // 分割線不收集資料，不寫入 WF_ttProcessFormValue
+    for (const f of dataFields(fields)) {
         const value = formatFieldValue(f, ev[f.FieldCode]);
         if (value === null) continue;
         let text: string | null = null;
@@ -455,7 +473,7 @@ export function fromEditValues(fields: WfDefineField[], ev: FormEditValues): WfP
 /** 依 WF_tbDefineField 驗證必填、長度、數值範圍；回傳 { FieldCode: 錯誤訊息 } */
 export function validateForm(fields: WfDefineField[], ev: FormEditValues): Record<string, string> {
     const e: Record<string, string> = {};
-    for (const f of fields) {
+    for (const f of dataFields(fields)) {
         const value = formatFieldValue(f, ev[f.FieldCode]);
         if (value === null) {
             if (f.IsRequired) e[f.FieldCode] = `請填寫${f.FieldLabel}`;
@@ -469,6 +487,34 @@ export function validateForm(fields: WfDefineField[], ev: FormEditValues): Recor
         }
     }
     return e;
+}
+
+/**
+ * 簽核關卡的表單修改（WF_ttProcessNodeField）：以目前表單值為底套用 edits（只需給有變動的欄位，給完整表單亦可），
+ * 回傳 { values: 套用後的編輯值, changed: 有變動的欄位代碼, errors: { FieldCode: 錯誤訊息 } }。
+ * 變動到本關卡未授權的欄位、可編輯欄位驗證失敗（依 WF_tbDefineField），或本關卡必填欄位沒有值，皆列入 errors。
+ */
+export function evaluateNodeEdits(fields: WfDefineField[], current: WfProcessFormValue[], editable: WfProcessNodeField[], edits: FormEditValues = {}) {
+    const base = toEditValues(fields, current);
+    const values: FormEditValues = { ...base };
+    const changed: string[] = [];
+    const errors: Record<string, string> = {};
+    for (const f of dataFields(fields)) {
+        if (!(f.FieldCode in edits) || formatFieldValue(f, edits[f.FieldCode]) === formatFieldValue(f, base[f.FieldCode])) continue;
+        if (!editable.some((e) => e.FieldCode === f.FieldCode)) {
+            errors[f.FieldCode] = `「${f.FieldLabel}」不可於本關卡修改`;
+            continue;
+        }
+        values[f.FieldCode] = edits[f.FieldCode];
+        changed.push(f.FieldCode);
+    }
+    const editableFields = fields.filter((f) => editable.some((e) => e.FieldCode === f.FieldCode));
+    Object.assign(errors, validateForm(editableFields, values));
+    for (const e of editable) {
+        const f = fields.find((x) => x.FieldCode === e.FieldCode);
+        if (f && e.IsRequired && formatFieldValue(f, values[f.FieldCode]) === null) errors[f.FieldCode] = `本關卡須填寫${f.FieldLabel}`;
+    }
+    return { values, changed, errors };
 }
 
 /** 唯讀顯示文字 */
@@ -558,7 +604,9 @@ function addSign(
 function attachNotifies(p: WfProcess, sign: WfProcessSign, users: string[]) {
     const list = [...new Set(users)];
     if (!list.length) return;
-    if (sign.ActorType !== 'USER' || !NOTIFY_SIGN_STATUSES.includes(sign.SignStatus)) throw new WfRuleError('此簽核動作不可附帶知會');
+    // 可附帶知會：USER 的人工簽核動作，或知會關卡的系統 NOTIFY 事件
+    const nodeNotify = sign.ActorType === 'SYSTEM' && sign.SignStatus === 'NOTIFY';
+    if (!nodeNotify && (sign.ActorType !== 'USER' || !NOTIFY_SIGN_STATUSES.includes(sign.SignStatus))) throw new WfRuleError('此簽核動作不可附帶知會');
     const invalid = list.filter((u) => !demoUser(u));
     if (invalid.length) throw new WfRuleError(`知會對象不存在：${invalid.join('、')}`);
     const nodeName = (code: string | null) => (code ? (nodeOf(p, code)?.NodeName ?? code) : null);
@@ -568,7 +616,7 @@ function attachNotifies(p: WfProcess, sign: WfProcessSign, users: string[]) {
         SignStatus: sign.SignStatus,
         SignStatusText: SIGN_STATUS[sign.SignStatus].label,
         SignComment: sign.SignComment,
-        ActorName: sign.ActorNameSnapshot ?? userName(sign.ApproveUser_No),
+        ActorName: nodeNotify ? '系統' : (sign.ActorNameSnapshot ?? userName(sign.ApproveUser_No)),
         OriginalApproverName: userName(sign.OriginalApproveUser_No),
         SignTime: sign.SignTime,
         RejectToNodeName: nodeName(sign.RejectToNodeCode),
@@ -591,7 +639,7 @@ function attachNotifies(p: WfProcess, sign: WfProcessSign, users: string[]) {
             update_dt: null,
             update_user: null,
             insert_dt: t,
-            insert_user: sign.ApproveUser_No!
+            insert_user: sign.ApproveUser_No ?? 'SYSTEM'
         })
     );
 }
@@ -678,18 +726,63 @@ function skipSubtree(p: WfProcess, n: WfProcessNode) {
     childrenOf(p, n.NodeCode).forEach((c) => skipSubtree(p, c));
 }
 
+/**
+ * 知會關卡的知會列須記錄「整個推進完成後」的流程狀態（同一關卡的兄弟分支可能稍後才開啟），
+ * 因此 NOTIFY 事件先寫入，知會列排入佇列，於最外層的 arrive／proceed 結束時才寫入。
+ */
+let advanceDepth = 0;
+const queuedNodeNotifies: [WfProcess, WfProcessSign, string[]][] = [];
+
+function advance(fn: () => void) {
+    advanceDepth++;
+    let ok = false;
+    try {
+        fn();
+        ok = true;
+    } finally {
+        advanceDepth--;
+        // 失敗時一併丟棄佇列，避免殘留到下一個交易
+        const queued = advanceDepth === 0 ? queuedNodeNotifies.splice(0) : [];
+        if (ok) queued.forEach(([p, sign, users]) => attachNotifies(p, sign, users));
+    }
+}
+
 /** 流程抵達節點 */
 function arrive(p: WfProcess, n: WfProcessNode) {
+    advance(() => arriveImpl(p, n));
+}
+
+function arriveImpl(p: WfProcess, n: WfProcessNode) {
     if (p.ProcessStatus !== 'IN_PROGRESS' || n.NodeStatus !== 'WAITING') return;
     const fields = fieldsOf(p);
     switch (n.NodeType) {
         case 'Start':
-        case 'Initiator':
-            // 前進時直接通過；只有收到退件時才等待發起人處理
+            // 簽核發起只在首次送出時通過（submit），前進不會再到達；被退件時由 rollback 改為 PENDING
             setNodeStatus(n, 'APPROVED');
             return proceed(p, n);
-        case 'Notify':
-            // 解析被知會對象並發出通知，不寫入 PENDING、不等待回覆
+        case 'Initiator':
+            // 發起人處理：正常到達也不自動通過，以新輪次指派發起人並寫入 PENDING，等待發起人修改後送出（SUBMIT）或撤回；
+            // 指派人員固定為發起人，不適用「找不到人時跳過」
+            openRound(p, n, [p.InitiatorUser_No]);
+            updateCurrent(p, n.NodeCode);
+            return;
+        case 'Notify': {
+            // 知會關卡（含轉簽後改為知會的原關卡）：解析被知會對象，不寫入 PENDING、不等待回覆（知會不擋流程）；
+            // 每次到達（含退件重走）以新的 RoundId 寫入系統 NOTIFY 事件，推進後再為每位被知會人寫入 WF_ttProcessSignNotify
+            const users = resolveAssignees(p, n);
+            const round = newRoundId(p, n.NodeCode);
+            if (users.length === 0) {
+                addSign(p, { NodeCode: n.NodeCode, RoundId: round, SignStatus: 'SKIP', ActorType: 'SYSTEM', SignComment: '知會對象解析為零人，系統跳過' });
+                setNodeStatus(n, 'SKIPPED');
+                return proceed(p, n);
+            }
+            const sign = addSign(p, { NodeCode: n.NodeCode, RoundId: round, SignStatus: 'NOTIFY', ActorType: 'SYSTEM' });
+            setNodeStatus(n, 'APPROVED');
+            queuedNodeNotifies.push([p, sign, users]);
+            return proceed(p, n);
+        }
+        case 'RejectNotify':
+            // 退回知會：前進經過時不解析規則、不發通知、不寫 SKIP，直接通過（只有作為退件的最終退回目標時才知會，見 rollback）
             setNodeStatus(n, 'APPROVED');
             return proceed(p, n);
         case 'End':
@@ -746,6 +839,10 @@ function arrive(p: WfProcess, n: WfProcessNode) {
 
 /** 節點完成後推進：子節點邊（結案排最後，避免先結案導致其他分支未處理）＋合流邊 */
 function proceed(p: WfProcess, n: WfProcessNode) {
+    advance(() => proceedImpl(p, n));
+}
+
+function proceedImpl(p: WfProcess, n: WfProcessNode) {
     if (p.ProcessStatus !== 'IN_PROGRESS') return;
     childrenOf(p, n.NodeCode)
         .filter((c) => !p.GatewayGroups.some((g) => g.GatewayNodeCode === c.NodeCode && g.SplitNodeCode === n.NodeCode))
@@ -785,17 +882,45 @@ function downstream(p: WfProcess, code: string): Set<string> {
     return result;
 }
 
-/** 最終退回目標：RejectNodeCode（NULL 時為 Start）；非簽核關卡或解析為零人時改退回 Start */
+/**
+ * 發起人關卡目前的 PENDING 是否由退件造成：Start 只會因退件而 PENDING；
+ * Initiator 則看最近一次以它為退回目標的 REJECT／TIMEOUT 是否晚於它最近一次 SUBMIT（正常到達時不會有較新的退件）。
+ */
+export function isRejectReturn(p: WfProcess, n: WfProcessNode): boolean {
+    if (n.NodeType === 'Start') return true;
+    // SignSeq 依關卡各自編號，跨關卡先後以寫入順序（p.Signs 為 append-only）判斷
+    let lastSubmit = -1;
+    let lastReject = -1;
+    p.Signs.forEach((s, i) => {
+        if (s.NodeCode === n.NodeCode && s.SignStatus === 'SUBMIT') lastSubmit = i;
+        if ((s.SignStatus === 'REJECT' || s.SignStatus === 'TIMEOUT') && s.RejectToNodeCode === n.NodeCode) lastReject = i;
+    });
+    return lastReject > lastSubmit;
+}
+
+/** 發起人目前待處理的發起人關卡（Start／Initiator 為 PENDING） */
+export function initiatorTask(p: WfProcess): { node: WfProcessNode; byReject: boolean } | null {
+    if (p.ProcessStatus !== 'IN_PROGRESS') return null;
+    const node = p.Nodes.find((n) => (n.NodeType === 'Start' || n.NodeType === 'Initiator') && n.NodeStatus === 'PENDING');
+    return node ? { node, byReject: isRejectReturn(p, node) } : null;
+}
+
+/** 最終退回目標：RejectNodeCode（NULL 時為 Start）；非簽核關卡或解析為零人時改退回 Start；RejectNotify 例外（零人時只是不通知） */
 function resolveRejectTarget(p: WfProcess, n: WfProcessNode): WfProcessNode {
     const start = startNode(p);
     const t = nodeOf(p, n.RejectNodeCode) ?? start;
+    if (t.NodeType === 'RejectNotify') return t;
     if (!isHumanNode(t.NodeType)) return start;
     if (t.NodeType !== 'Start' && t.NodeType !== 'Initiator' && resolveAssignees(p, t).length === 0) return start;
     return t;
 }
 
-/** 退件交易步驟 1～6（見 WF_ttProcessNode「退件」） */
+/** 退件交易步驟 1～7（見 WF_ttProcessNode「退件」）；第 7 步僅退回 RejectNotify 時執行 */
 function rollback(p: WfProcess, target: WfProcessNode, from: WfProcessNode, closeComment = '流程退件，系統關閉未回應的待簽') {
+    advance(() => rollbackImpl(p, target, from, closeComment));
+}
+
+function rollbackImpl(p: WfProcess, target: WfProcessNode, from: WfProcessNode, closeComment: string) {
     const range = downstream(p, target.NodeCode);
     const affected = [...p.Nodes.filter((n) => range.has(n.NodeCode)), from];
     // 2. 關閉未回應的待簽
@@ -810,9 +935,14 @@ function rollback(p: WfProcess, target: WfProcessNode, from: WfProcessNode, clos
     affected.forEach((n) => {
         if (n.NodeStatus !== 'WAITING') setNodeStatus(n, 'WAITING');
     });
-    // 4. 啟動退回目標
+    // 4. 啟動退回目標；退回知會改為：解析被知會對象、以新 RoundId 寫入系統 NOTIFY（零人時不通知、不寫事件），不寫指派名單與 PENDING，直接 APPROVED
+    const rejectNotify = target.NodeType === 'RejectNotify';
     target.NodeStatus = 'WAITING';
-    openRound(p, target, resolveAssignees(p, target));
+    if (rejectNotify) {
+        const users = resolveAssignees(p, target);
+        if (users.length) queuedNodeNotifies.push([p, addSign(p, { NodeCode: target.NodeCode, RoundId: newRoundId(p, target.NodeCode), SignStatus: 'NOTIFY', ActorType: 'SYSTEM', SignComment: `${from.NodeName}退件，知會後由下一關重新簽核` }), users]);
+        setNodeStatus(target, 'APPROVED');
+    } else openRound(p, target, resolveAssignees(p, target));
     // 5. 退回目標位於仍在進行中的分流區段內：合流 Gateway 改回 PENDING 重新等待
     p.GatewayGroups.forEach((g) => {
         if (!range.has(g.SplitNodeCode) && g.SplitNodeCode !== target.NodeCode && range.has(g.GatewayNodeCode) && nodeOf(p, g.SplitNodeCode)?.NodeStatus === 'APPROVED') {
@@ -821,6 +951,8 @@ function rollback(p: WfProcess, target: WfProcessNode, from: WfProcessNode, clos
     });
     // 6. 更新 CurrentNodeCode
     updateCurrent(p, target.NodeCode);
+    // 7. 自退回知會依一般前進規則推進（須在第 5 步之後，避免合流放行後又被改回 PENDING）
+    if (rejectNotify) proceed(p, target);
 }
 
 /** 依 PrevNodeCode 由起點廣度優先回填 NodeSeq */
@@ -954,10 +1086,19 @@ export interface WfTodo {
     pending: WfProcessSign;
     /** 代理簽核時為被代理人帳號 */
     delegatedFrom: string | null;
-    /** 是否為退件至發起人關卡（需修改重送或取消） */
+    /** 是否為發起人關卡（Start／Initiator，需修改後送出或取消）；以 byReject 區分正常到達與退件 */
     isReturned: boolean;
+    /** 發起人關卡是因退件（或逾時退回）而停在 PENDING；false 表示 Initiator 正常到達 */
+    byReject: boolean;
     /** 到達時間＋逾時天數 */
     dueTime: string;
+}
+
+/** 待確認知會：被知會人本人尚未確認的 WF_ttProcessSignNotify（不經代理） */
+export interface WfPendingNotify {
+    process: WfProcess;
+    notify: WfProcessSignNotify;
+    sign: WfProcessSign;
 }
 
 export interface WfHistoryItem {
@@ -1015,12 +1156,17 @@ function seed(s: RuntimeState) {
         svc.saveDraft(p.Id, user, { Subject: subject, Content: content, InitiatorOrg_id: demoUser(user)!.Org_id, values });
         return p;
     };
-    const sign = (p: WfProcess, code: string, seat: string, comment: string | null = null, actor = seat, notify: string[] = []) => svc.approve(p.Id, code, seat, actor, comment, notify);
+    const sign = (p: WfProcess, code: string, seat: string, comment: string | null = null, actor = seat, notify: string[] = [], edits?: FormEditValues) => svc.approve(p.Id, code, seat, actor, comment, notify, edits);
+    /** 正式送出後，流程停在「發起人處理」（Initiator 正常到達也須發起人送出）；種子資料多數情境由發起人直接確認送出 */
+    const send = (p: WfProcess, user: string, comment: string | null = null) => {
+        svc.submit(p.Id, user);
+        if (initiatorTask(p)) svc.resubmit(p.Id, user, toEditValues(fieldsOf(p), p.FormValues), comment);
+    };
 
     // S1 王小明 請假：已核准（核准後知會人資）
     at(20, '09:10');
     let p = create(leave, 'E10021', '特休假 2 天（家庭旅遊）', leaveValues('ANNUAL', -17, 16, '陳怡君', '家庭旅遊'));
-    svc.submit(p.Id, 'E10021');
+    send(p, 'E10021');
     at(19, '10:25');
     // 核准時知會職務代理人陳怡君（尚未確認）
     sign(p, 'C', 'E30008', '准假，請做好工作交接。', 'E30008', ['E10035']);
@@ -1028,14 +1174,14 @@ function seed(s: RuntimeState) {
     // S7 王小明 請假：送出後撤回
     at(10, '14:00');
     p = create(leave, 'E10021', '事假半天（辦理證件）', leaveValues('PERSONAL', -8, 4, '陳怡君', '至戶政事務所辦理證件'));
-    svc.submit(p.Id, 'E10021');
+    send(p, 'E10021');
     at(10, '16:40');
     svc.withdraw(p.Id, 'E10021', '已改為午休時間辦理，取消請假。');
 
     // S8 林志豪 採購（8 萬）：已核准，王小明曾於資訊處審核同意
     at(15, '09:30');
     p = create(purchase, 'E20012', '採購申請－人資系統擴充模組', purchaseValues('人資系統擴充模組授權', 80000, 'N', ['SW'], '擴充人資系統線上考核模組授權 1 年。'));
-    svc.submit(p.Id, 'E20012');
+    send(p, 'E20012');
     at(14, '10:05');
     sign(p, 'C', 'E30008', '同意。');
     at(14, '15:20');
@@ -1043,16 +1189,16 @@ function seed(s: RuntimeState) {
     at(14, '17:05');
     sign(p, p.Nodes.find((n) => n.NodeType === 'COORDINATE')!.NodeCode, 'E60011', '無可共用授權，同意採購。');
     at(13, '09:45');
-    sign(p, 'F', 'E10021', '授權版本與現行系統相容，同意。');
+    sign(p, 'F', 'E10021', '授權版本與現行系統相容，同意。', 'E10021', [], { ItSpecCheck: 'STD', ItSpecNote: '授權版本與現行人資系統相容' });
     at(13, '11:10');
     sign(p, 'F', 'E10035');
     at(12, '16:00');
-    sign(p, 'I', 'E40017', '核准。');
+    sign(p, 'I', 'E40017', '核准。', 'E40017', [], { ApprovedAmount: 80000 });
 
     // S9 林志豪 採購：王小明於資訊處審核退件 → 發起人修改重送 → 目前待經理核決
     at(9, '10:00');
     p = create(purchase, 'E20012', '採購申請－教育訓練筆電', purchaseValues('教育訓練用筆電 2 台', 56000, 'N', ['HW'], '新人教育訓練教室使用。', '報價單_v1.pdf'));
-    svc.submit(p.Id, 'E20012');
+    send(p, 'E20012');
     at(8, '09:20');
     sign(p, 'C', 'E30008');
     at(8, '13:40');
@@ -1076,14 +1222,14 @@ function seed(s: RuntimeState) {
     at(5, '14:00');
     sign(p, 'E', 'E50003');
     at(4, '10:20');
-    sign(p, 'F', 'E10021', '規格確認無誤。');
+    sign(p, 'F', 'E10021', '規格確認無誤。', 'E10021', [], { ItSpecCheck: 'STD', ItSpecNote: '已改為資訊處標準機型' });
     at(4, '11:05');
     sign(p, 'F', 'E10035');
 
     // S10 林志豪 請假：直屬主管轉簽給張家瑋後核准
     at(4, '08:50');
     p = create(leave, 'E20012', '病假 1 天', leaveValues('SICK', -3, 8, '黃佩琪', '身體不適就醫'));
-    svc.submit(p.Id, 'E20012');
+    send(p, 'E20012');
     at(3, '09:30');
     svc.transfer(p.Id, 'C', 'E40017', 'E40017', 'E30008', '本人出國期間，請張課長代為核准。');
     at(3, '13:15');
@@ -1092,28 +1238,33 @@ function seed(s: RuntimeState) {
     // S5 王小明 採購：課長退件至發起人處理（待王小明修改重送）
     at(6, '15:30');
     p = create(purchase, 'E10021', '採購申請－機房 UPS 電池更換', purchaseValues('機房 UPS 電池更換', 120000, 'U', ['HW', 'SVC'], '機房 UPS 電池已屆 3 年更換週期，含安裝服務。', '報價單_A廠商.pdf'));
-    svc.submit(p.Id, 'E10021');
+    send(p, 'E10021');
     at(5, '10:10');
     svc.reject(p.Id, 'C', 'E30008', 'E30008', '請補附至少兩家廠商報價單。');
 
     // S2 黃佩琪 採購：平行審核中，財務處待簽、資訊處會簽陳怡君已同意（待王小明）
     at(3, '11:00');
     p = create(purchase, 'E40017', '採購申請－營運處會議室視訊設備', purchaseValues('會議室視訊設備', 185000, 'N', ['HW', 'SVC'], '營運處 3 樓會議室視訊鏡頭、麥克風與安裝。'));
-    svc.submit(p.Id, 'E40017');
+    send(p, 'E40017');
     at(2, '14:00');
     sign(p, 'C', 'E30008', '同意。');
     at(1, '10:00');
-    sign(p, 'F', 'E10035', '設備規格符合資訊處標準。');
+    sign(p, 'F', 'E10035', '設備規格符合資訊處標準。', 'E10035', [], { ItSpecCheck: 'STD' });
 
     // S3 陳怡君 採購（150 萬、特急）：待課長審核（張家瑋出差，代理人王小明）
     at(1, '16:30');
     p = create(purchase, 'E10035', '採購申請－核心交換器汰換', purchaseValues('核心交換器汰換', 1500000, 'X', ['HW', 'SVC'], '機房核心交換器已停止原廠支援，需於年底前完成汰換。'), '詳細規格請見附件。');
-    svc.submit(p.Id, 'E10035');
+    send(p, 'E10035');
 
     // S4 林志豪 請假：待直屬主管黃佩琪核准
     at(0, '08:40');
     p = create(leave, 'E20012', '特休假 1 天', leaveValues('ANNUAL', 5, 8, '李雅婷', '私人事務'));
-    svc.submit(p.Id, 'E20012');
+    send(p, 'E20012');
+
+    // S11 王小明 請假：已送出，停在「發起人處理」等待王小明確認內容後送出
+    at(0, '09:05');
+    p = create(leave, 'E10021', '補休半天（家中水電維修）', leaveValues('PERSONAL', 2, 4, '陳怡君', '家中水電維修需在家'));
+    svc.submit(p.Id, 'E10021');
 
     // S6 王小明 請假：草稿
     at(0, '08:55');
@@ -1164,11 +1315,25 @@ export const WfRuntimeDemoService = {
                     if (seat !== user && !delegated) continue;
                     const due = parseDateTime(s.SignTime)!;
                     due.addDays(n.TimeoutDays);
-                    list.push({ process: p, node: n, seat, pending: s, delegatedFrom: delegated ? seat : null, isReturned: n.NodeType === 'Start' || n.NodeType === 'Initiator', dueTime: fmtDateTime(due) });
+                    const isReturned = n.NodeType === 'Start' || n.NodeType === 'Initiator';
+                    list.push({ process: p, node: n, seat, pending: s, delegatedFrom: delegated ? seat : null, isReturned, byReject: isReturned && isRejectReturn(p, n), dueTime: fmtDateTime(due) });
                 }
             }
         }
         return list.sort((a, b) => a.pending.SignTime.localeCompare(b.pending.SignTime));
+    },
+
+    /** 待確認知會：NotifyUser_No = 本人 AND ConfirmTime IS NULL；不列代理（被代理人的知會不由代理人確認）；流程結案或撤回後仍可確認 */
+    pendingNotifies(user: string): WfPendingNotify[] {
+        const list: WfPendingNotify[] = [];
+        for (const p of getState().processes) {
+            for (const n of p.Notifies) {
+                if (n.NotifyUser_No !== user || n.ConfirmTime) continue;
+                const sign = p.Signs.find((s) => s.NodeCode === n.NodeCode && s.RoundId === n.RoundId && s.SignSeq === n.SignSeq);
+                if (sign) list.push({ process: p, notify: n, sign });
+            }
+        }
+        return list.sort((a, b) => b.notify.insert_dt.localeCompare(a.notify.insert_dt));
     },
 
     /** 我的申請：我發起的流程（含草稿） */
@@ -1231,6 +1396,11 @@ export const WfRuntimeDemoService = {
     canPreAdd(p: WfProcess, code: string): boolean {
         const n = nodeOf(p, code);
         return WfRuntimeDemoService.canExtend(p, code) && nodeOf(p, n?.PrevNodeCode ?? null)?.NodeType !== 'Condition';
+    },
+
+    /** 本關卡可編輯的表單欄位（WF_ttProcessNodeField）；轉簽／前加簽／會辦節點以外的動態節點不會有資料 */
+    editableFields(p: WfProcess, code: string): WfProcessNodeField[] {
+        return p.NodeFields.filter((f) => f.NodeCode === code);
     },
 
     rejectTarget(p: WfProcess, code: string): WfProcessNode | undefined {
@@ -1298,6 +1468,7 @@ export const WfRuntimeDemoService = {
             Nodes: [],
             GatewayGroups: [],
             Approvers: [],
+            NodeFields: [],
             Assignees: [],
             Signs: [],
             Notifies: []
@@ -1364,6 +1535,9 @@ export const WfRuntimeDemoService = {
             WaitNodes: g.WaitNodes.map((w) => ({ ...w }))
         }));
         p.Approvers = version.Nodes.flatMap((n) => n.Approvers.map((a) => ({ ...a, NodeCode: n.NodeCode, Source: 'TEMPLATE' as const, IsActive: true, insert_dt: t, insert_user: user })));
+        p.NodeFields = version.Nodes.filter((n) => n.NodeType === 'Approve').flatMap((n) =>
+            (n.EditableFields ?? []).map((e) => ({ NodeCode: n.NodeCode, FieldCode: e.FieldCode, IsRequired: e.IsRequired, Source: 'TEMPLATE' as const, insert_dt: t, insert_user: user }))
+        );
         p.ProcessStatus = 'IN_PROGRESS';
         p.StartTime = t;
         p.update_dt = t;
@@ -1378,13 +1552,13 @@ export const WfRuntimeDemoService = {
         proceed(p, start);
     },
 
-    /** 退件至 Start／Initiator 後修改重送：同一交易覆寫表單、寫入 SUBMIT（指向發起人該輪 PENDING）後推進 */
+    /** 發起人關卡送出（Initiator 正常到達，或退件至 Start／Initiator 後修改重送）：同一交易覆寫表單、寫入 SUBMIT（指向發起人該輪 PENDING）後推進 */
     resubmit(id: string, user: string, values: FormEditValues, comment: string | null, subject?: string, content?: string | null) {
         const p = mustProcess(id);
         if (p.InitiatorUser_No !== user) throw new WfRuleError('只有發起人可重送');
         const node = p.Nodes.find((n) => (n.NodeType === 'Start' || n.NodeType === 'Initiator') && n.NodeStatus === 'PENDING');
         const pending = node ? openPendings(p, node.NodeCode).find((s) => s.OriginalApproveUser_No === user) : undefined;
-        if (p.ProcessStatus !== 'IN_PROGRESS' || !node || !pending) throw new WfRuleError('流程目前不在發起人處理關卡，無法重送');
+        if (p.ProcessStatus !== 'IN_PROGRESS' || !node || !pending) throw new WfRuleError('流程目前不在發起人處理關卡，無法送出');
         const fields = fieldsOf(p);
         const errors = validateForm(fields, values);
         if (Object.keys(errors).length) throw new WfRuleError(Object.values(errors).join('、'));
@@ -1433,11 +1607,26 @@ export const WfRuntimeDemoService = {
         return pending;
     },
 
-    /** 同意：Single／OrSign 一人同意即完成（其餘席位系統 SKIP），AndSign 需全員同意 */
-    approve(id: string, code: string, seat: string, actor: string, comment: string | null, notifyUsers: string[] = []) {
+    /**
+     * 套用本關卡的表單修改（與同意／會辦同一交易，須在寫入事件之前，讓 FormSnapshot 保存修改後內容）；
+     * 未授權欄位有變動、驗證失敗或本關卡必填未填時整筆拒絕。
+     */
+    _applyNodeEdits(p: WfProcess, code: string, actor: string, edits?: FormEditValues) {
+        const fields = fieldsOf(p);
+        const r = evaluateNodeEdits(fields, p.FormValues, WfRuntimeDemoService.editableFields(p, code), edits);
+        if (Object.keys(r.errors).length) throw new WfRuleError(Object.values(r.errors).join('、'));
+        if (!r.changed.length) return;
+        p.FormValues = fromEditValues(fields, r.values);
+        p.update_dt = now();
+        p.update_user = actor;
+    },
+
+    /** 同意：Single／OrSign 一人同意即完成（其餘席位系統 SKIP），AndSign 需全員同意；edits 為本關卡可編輯欄位的修改 */
+    approve(id: string, code: string, seat: string, actor: string, comment: string | null, notifyUsers: string[] = [], edits?: FormEditValues) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         const pending = WfRuntimeDemoService._checkSeat(p, code, seat, actor);
+        WfRuntimeDemoService._applyNodeEdits(p, code, actor, edits);
         const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'APPROVE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null });
         completeIfDone(p, n, `或簽已由 ${userName(seat)} 同意，系統跳過`);
         attachNotifies(p, sign, notifyUsers);
@@ -1488,6 +1677,8 @@ export const WfRuntimeDemoService = {
             CompleteTime: null
         });
         p.Approvers.push({ ...newApprover(1), ApproveUser_No: toUser, NodeCode: newCode, Source: 'TRANSFER', IsActive: true, insert_dt: ts, insert_user: actor });
+        // 轉簽代替原簽核人處理：複製原關卡的可編輯欄位；原關卡改為知會後其資料列保留但不再使用
+        p.NodeFields.push(...p.NodeFields.filter((f) => f.NodeCode === code).map((f) => ({ ...f, NodeCode: newCode, Source: 'TRANSFER' as const, insert_dt: ts, insert_user: actor })));
         n.NodeType = 'Notify';
         n.ApproveMode = null;
         n.IsDigitalSignature = false;
@@ -1529,13 +1720,15 @@ export const WfRuntimeDemoService = {
      * 會辦（取代原後加簽）：A-B → A-(會辦)-B。COORDINATE 視同該席位同意；新會辦節點一律為 A 的直接下一關，
      * 先前的會辦節點往後推；A 為合流等待節點時等待清單改為會辦節點。
      */
-    coordinate(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null, notifyUsers: string[] = []) {
+    coordinate(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null, notifyUsers: string[] = [], edits?: FormEditValues) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         if (!WfRuntimeDemoService.canExtend(p, code)) throw new WfRuleError('轉簽、前加簽、會辦關卡只能同意或退件');
         const users = dynamicTargets(targets);
         if (!users.length) throw new WfRuleError('請選擇至少一位會辦對象');
         const pending = WfRuntimeDemoService._checkSeat(p, code, seat, actor);
+        // 會辦視同同意：可一併修改本關卡授權的欄位
+        WfRuntimeDemoService._applyNodeEdits(p, code, actor, edits);
         const ts = fmtSeconds(nowDate());
         const newCode = nextNodeCode(p);
         childrenOf(p, code).forEach((c) => (c.PrevNodeCode = newCode));
@@ -1569,6 +1762,12 @@ export const WfRuntimeDemoService = {
         const t = now();
         users.forEach((u) => p.Assignees.push({ NodeCode: code, RoundId: pending.RoundId, ApproveUser_No: u, insert_dt: t }));
         users.forEach((u) => addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'PENDING', ActorType: 'SYSTEM', OriginalApproveUser_No: u }));
+    },
+
+    /** 知會關卡最新一次 NOTIFY 事件的知會列（簽核進度顯示用） */
+    latestNodeNotifies(p: WfProcess, code: string): WfProcessSignNotify[] {
+        const last = [...p.Signs].reverse().find((s) => s.NodeCode === code && s.SignStatus === 'NOTIFY');
+        return last ? WfRuntimeDemoService.notifiesOf(p, last) : [];
     },
 
     /** 某筆簽核動作附帶的知會列 */

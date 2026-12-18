@@ -1,11 +1,14 @@
 <script setup lang="ts">
 // 關卡屬性面板：直接編輯選取中的 WF_tbDefineNode 與其 WF_tbDefineNodeApprover（即時套用，不另按儲存）。
-// 依 NodeType 決定可填欄位：Start/Gateway/Condition/Initiator/End 不配置簽核人；Gateway/Condition 也沒有退回關卡；
-// Condition（條件分歧）以 JSON 編輯 ConditionJson，依表單欄位條件擇一分支前進；
+// 依 NodeType 決定可填欄位：Start/Gateway/Condition/Initiator/End 不配置簽核人；Gateway/Condition/RejectNotify 沒有退回關卡；
+// Notify／RejectNotify 以簽核對象設定被知會對象；RejectNotify（退回知會）只在被指為退回關卡時知會，逾時設定不適用；
+// Condition（條件分歧）以規則設定浮窗產生 ConditionJson（不直接編輯 JSON，套用才寫回），依表單欄位條件擇一分支前進；
 // 每筆簽核對象依 ApproverType 只填該類型所需欄位（人員／部門／職級／層級），其餘為 NULL；
 // 僅 Approve 需指定 ApproveMode，其餘固定為 NULL。
+// 審核關卡另可設定可編輯欄位（WF_tbDefineNodeField）：勾選的欄位開放本關卡簽核人修改，可另設本關卡必填。
 // node 為版本資料中的 reactive 物件，面板刻意就地修改（屬性面板即時生效），因此關閉 no-mutating-props。
 /* eslint-disable vue/no-mutating-props */
+import WfConditionDialog from '@/components/wf/WfConditionDialog.vue';
 import WfApproverPickerDialog, { type ApproverPickKind } from '@/components/wf/WfApproverPickerDialog.vue';
 import {
     APPROVE_MODES,
@@ -15,12 +18,13 @@ import {
     RANK_OPTIONS,
     TIMEOUT_ACTIONS,
     TIMEOUT_ACTION_NONE_LABEL,
-    CONDITION_OPS,
-    conditionBranches,
     conditionErrors,
     conditionRuleText,
     newApprover,
+    dataFields,
+    isNotifyType,
     normalizeApprover,
+    timeoutApplies,
     orgLabel,
     userLabel,
     type ApproveMode,
@@ -69,42 +73,24 @@ const info = computed(() => NODE_TYPES[props.node.NodeType]);
 const isStart = computed(() => props.node.NodeType === 'Start');
 const isGateway = computed(() => props.node.NodeType === 'Gateway');
 const isCondition = computed(() => props.node.NodeType === 'Condition');
+const isRejectNotify = computed(() => props.node.NodeType === 'RejectNotify');
+/** 指向本退回知會的關卡 */
+const rejecters = computed(() => props.nodes.filter((n) => n.RejectNodeCode === props.node.NodeCode));
 
 //#region 條件分歧（ConditionJson）
 
-/** JSON 編輯文字；可解析時立即寫回 node.ConditionJson，解析失敗則保留上一次有效值並顯示錯誤 */
-const conditionText = ref(props.node.ConditionJson ? JSON.stringify(props.node.ConditionJson, null, 2) : '');
-const conditionParseError = ref<string | null>(null);
+/** 條件規則以浮窗（WfConditionDialog）設定，套用時才寫回 ConditionJson */
+const conditionDialog = ref(false);
 
-function onConditionInput(text: string | undefined) {
-    conditionText.value = text ?? '';
-    try {
-        const parsed = JSON.parse(conditionText.value);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('必須是 JSON 物件');
-        props.node.ConditionJson = parsed as WfNodeCondition;
-        conditionParseError.value = null;
-    } catch (err) {
-        conditionParseError.value = `JSON 格式錯誤：${(err as Error).message}`;
-    }
+function applyCondition(value: WfNodeCondition) {
+    props.node.ConditionJson = value;
 }
 
 const conditionIssues = computed(() => (isCondition.value ? conditionErrors(props.node, props.nodes, props.fields, props.gatewayGroups) : []));
-/** 條件分歧的候選分支（不含擇一合流的合流 Gateway） */
-const childNodes = computed(() => conditionBranches(props.node, props.nodes, props.gatewayGroups));
 const nodeLabel = (code: string | null | undefined) => {
     const n = props.nodes.find((x) => x.NodeCode === code);
     return n ? `${n.NodeCode}｜${n.NodeName}` : (code ?? '（未指定）');
 };
-/** 依目前下一關分支產生範本：第一個分支給一條規則，最後一個分支作為預設 */
-function insertConditionTemplate() {
-    const kids = childNodes.value.map((n) => n.NodeCode);
-    const firstField = props.fields.find((f) => f.FieldType === 'InputNumber') ?? props.fields[0];
-    const tpl: WfNodeCondition = {
-        rules: [{ name: '規則 1', to: kids[0] ?? 'B', logic: 'AND', conditions: [{ field: firstField?.FieldCode ?? 'FieldCode', op: 'gte', value: 0 }] }],
-        default: kids[kids.length - 1] ?? null
-    };
-    onConditionInput(JSON.stringify(tpl, null, 2));
-}
 
 //#endregion
 const splitGroup = computed(() => props.gatewayGroups.find((group) => group.SplitNodeCode === props.node.NodeCode));
@@ -131,15 +117,36 @@ function onTypeChange() {
         n.RejectNodeCode = null;
         props.nodes.filter((x) => x.RejectNodeCode === n.NodeCode).forEach((x) => (x.RejectNodeCode = null));
     } else n.ConditionJson = null;
-    conditionText.value = n.ConditionJson ? JSON.stringify(n.ConditionJson, null, 2) : '';
-    conditionParseError.value = null;
     if (!NODE_TYPES[n.NodeType].hasApprover) n.Approvers = [];
+    // 僅審核關卡可設定可編輯欄位
+    if (n.NodeType !== 'Approve') n.EditableFields = [];
+    // 退回知會沒有簽核人、不會退件，也不會停在 PENDING：沒有退回關卡與逾時處理
+    if (n.NodeType === 'RejectNotify') n.RejectNodeCode = null;
+    // Start／Initiator／RejectNotify 不適用逾時設定
+    if (!timeoutApplies(n.NodeType)) n.TimeoutAction = null;
     // Gateway 沒有退回關卡，也不可作為其他關卡的退回目標
     if (n.NodeType === 'Gateway') {
         n.RejectNodeCode = null;
         props.nodes.filter((x) => x.RejectNodeCode === n.NodeCode).forEach((x) => (x.RejectNodeCode = null));
     }
 }
+
+//#region 可編輯欄位（WF_tbDefineNodeField）
+
+// 分割線不收集資料，不列入可編輯欄位
+const sortedFields = computed(() => dataFields(props.fields).sort((a, b) => a.SortSeq - b.SortSeq));
+
+function editableOf(code: string) {
+    return props.node.EditableFields.find((e) => e.FieldCode === code);
+}
+
+function toggleEditable(code: string, on: boolean) {
+    const list = props.node.EditableFields;
+    if (on && !editableOf(code)) list.push({ FieldCode: code, IsRequired: false });
+    if (!on) props.node.EditableFields = list.filter((e) => e.FieldCode !== code);
+}
+
+//#endregion
 
 function addApprover() {
     props.node.Approvers.push(newApprover(props.node.Approvers.length + 1));
@@ -209,47 +216,42 @@ function removeApprover(index: number) {
             <Select v-model="node.PrevNodeCode" :options="otherNodes" optionLabel="label" optionValue="value" showClear placeholder="（無）" :disabled="readonly || isStart || isGroupedJoin" @change="emit('relink')" />
             <small class="text-muted-color">{{ isGroupedJoin ? '合流 Gateway 的上一關由分流群組設定' : '也可直接在流程圖上拖曳關卡調整' }}</small>
         </div>
-        <div v-if="!isGateway && !isCondition" class="flex flex-col gap-2">
+        <div v-if="!isGateway && !isCondition && !isRejectNotify" class="flex flex-col gap-2">
             <label class="font-medium text-sm">退回關卡</label>
             <Select v-model="node.RejectNodeCode" :options="rejectOptions" optionLabel="label" optionValue="value" showClear placeholder="（由簽核引擎預設處理）" :disabled="readonly" />
+            <small v-if="nodes.find((x) => x.NodeCode === node.RejectNodeCode)?.NodeType === 'RejectNotify'" class="text-muted-color">退回知會：退件時知會其對象，再從它的下一關重新往下走</small>
         </div>
+        <!-- 退回知會：只在被指為退回關卡時作用 -->
+        <Message v-if="isRejectNotify" severity="secondary" size="small">
+            <div>正常流程經過時直接通過、不發通知；其他關卡的「退回關卡」指向本關卡時，該關卡退件會知會下方對象（不等待回覆），再從本關卡的下一關重新往下走。</div>
+            <div class="mt-1">
+                指向本關卡的退回：<b>{{ rejecters.length ? rejecters.map((x) => `${x.NodeCode}｜${x.NodeName}`).join('、') : '（尚無，永遠不會作用）' }}</b>
+            </div>
+            <div class="mt-1">逾時退回發起人、前加簽都不會觸發；本關卡不需設定退回關卡與逾時處理。</div>
+        </Message>
         <!-- 條件分歧：ConditionJson（rules 依序判斷，第一個成立者決定走向；皆不成立走 default） -->
         <div v-if="isCondition" class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
-                <label class="font-medium text-sm">條件（JSON） <span class="text-red-500">*</span></label>
-                <Button v-if="!readonly" label="插入範本" icon="pi pi-file-edit" size="small" text @click="insertConditionTemplate" />
+                <label class="font-medium text-sm">條件 <span class="text-red-500">*</span></label>
+                <Button :label="readonly ? '檢視規則' : '設定規則'" :icon="readonly ? 'pi pi-eye' : 'pi pi-sliders-h'" size="small" text @click="conditionDialog = true" />
             </div>
-            <Textarea
-                :modelValue="conditionText"
-                rows="12"
-                class="font-mono text-xs!"
-                spellcheck="false"
-                :disabled="readonly"
-                :invalid="!!conditionParseError || conditionIssues.length > 0"
-                @update:modelValue="onConditionInput"
-            />
-            <Message v-if="conditionParseError" severity="error" size="small" variant="simple">{{ conditionParseError }}</Message>
-            <Message v-for="(msg, i) in conditionIssues" :key="i" severity="error" size="small" variant="simple">{{ msg }}</Message>
-            <div v-if="node.ConditionJson && Array.isArray(node.ConditionJson.rules)" class="rounded-border bg-surface-50 dark:bg-surface-900 border border-surface-200 dark:border-surface-700 p-2 text-xs flex flex-col gap-1">
+            <div
+                v-if="node.ConditionJson && Array.isArray(node.ConditionJson.rules)"
+                class="rounded-border bg-surface-50 dark:bg-surface-900 border p-2 text-xs flex flex-col gap-1"
+                :class="conditionIssues.length ? 'border-red-400' : 'border-surface-200 dark:border-surface-700'"
+            >
                 <div class="font-semibold">判斷順序</div>
                 <div v-for="(rule, i) in node.ConditionJson.rules" :key="i">{{ i + 1 }}. {{ conditionRuleText(rule, fields) }} → {{ nodeLabel(rule.to) }}</div>
                 <div>否則 → {{ nodeLabel(node.ConditionJson.default) }}</div>
             </div>
+            <div v-else class="text-red-500 text-sm"><i class="pi pi-exclamation-circle mr-1"></i>尚未設定條件</div>
+            <Message v-for="(msg, i) in conditionIssues" :key="i" severity="error" size="small" variant="simple">{{ msg }}</Message>
             <Message v-if="splitGroup" severity="secondary" size="small">
                 擇一合流（{{ splitGroup.GatewayGroupCode }}）：各分支完成後於 {{ nodeLabel(splitGroup.GatewayNodeCode) }} 合流，再接續共同的後段關卡。
             </Message>
             <small v-else class="text-muted-color">未設定合流時，各分支須各自走到結案；需要分支後再共用後段關卡時，請在下方「分流／合流群組」建立擇一合流。</small>
-            <details class="text-xs text-muted-color">
-                <summary class="cursor-pointer">格式說明</summary>
-                <div class="mt-1 flex flex-col gap-1">
-                    <div><code>rules[].to</code>／<code>default</code>：本節點的下一關代碼（{{ childNodes.map((n) => n.NodeCode).join('、') || '尚無下一關' }}）</div>
-                    <div><code>logic</code>：<code>AND</code> 全部成立、<code>OR</code> 任一成立</div>
-                    <div><code>field</code>：表單欄位代碼（{{ fields.map((f) => f.FieldCode).join('、') || '尚無表單欄位' }}）</div>
-                    <div><code>op</code>：{{ Object.entries(CONDITION_OPS).map(([k, v]) => `${k}(${v})`).join('、') }}；<code>in</code>／<code>notIn</code> 的 <code>value</code> 為陣列；多選欄位僅可用 <code>in</code>（包含任一選項）、<code>notIn</code>、<code>empty</code>、<code>notEmpty</code></div>
-                </div>
-            </details>
         </div>
-        <div v-if="!isCondition" class="grid grid-cols-5 gap-2">
+        <div v-if="!isCondition && timeoutApplies(node.NodeType)" class="grid grid-cols-5 gap-2">
             <div class="col-span-2 flex flex-col gap-2">
                 <label class="font-medium text-sm">逾時天數</label>
                 <InputNumber v-model="node.TimeoutDays" :min="0" :max="365" suffix=" 天" :disabled="readonly" inputClass="w-full" />
@@ -263,12 +265,16 @@ function removeApprover(index: number) {
         <div v-if="info.hasApprover">
             <Divider class="mt-0!" />
             <div class="flex items-center justify-between mb-1">
-                <div class="font-semibold text-sm">{{ node.NodeType === 'Notify' ? '知會對象' : '簽核人' }}</div>
+                <div class="font-semibold text-sm">{{ isNotifyType(node.NodeType) ? '知會對象' : '簽核人' }}</div>
                 <Button v-if="!readonly" label="新增" icon="pi pi-plus" size="small" text @click="addApprover" />
             </div>
             <div class="text-muted-color text-xs mb-2">
                 每筆先選「對象類型」，再依類型指定人員、部門、職級或層級；關卡到達時才依當日人事資料解析。{{
-                    node.NodeType === 'Notify' ? '系統僅發出通知，不等待回覆。' : '需要多個對象請新增多筆，由過關規則決定全員同意（會簽）或一人同意（或簽）。'
+                    isRejectNotify
+                        ? '僅在退件退回本關卡時解析並發出通知，不等待回覆。'
+                        : node.NodeType === 'Notify'
+                          ? '系統僅發出通知，不等待回覆。'
+                          : '需要多個對象請新增多筆，由過關規則決定全員同意（會簽）或一人同意（或簽）。'
                 }}
             </div>
             <div v-if="node.Approvers.length === 0" class="text-red-500 text-sm py-2"><i class="pi pi-exclamation-circle mr-1"></i>尚未設定</div>
@@ -335,9 +341,41 @@ function removeApprover(index: number) {
             <div v-else>尚未加入分流／合流群組。</div>
             <div class="mt-1">網關為純邏輯節點，不配置簽核人，也沒有退回關卡。</div>
         </Message>
+        <Message v-else-if="node.NodeType === 'Initiator'" severity="secondary" size="small">
+            流程到達時停在本關卡，由發起人修改表單內容後送出才往下一關，也可取消（撤回）流程；被退件至此時處理方式相同。簽核人固定為發起人，不需設定，逾時設定不適用。
+        </Message>
+        <Message v-else-if="isStart" severity="secondary" size="small">流程起點，發起人送出即通過；被退件至此時由發起人修改重送或取消。逾時設定不適用。</Message>
         <Message v-else severity="secondary" size="small">「{{ info.label }}」節點由系統處理，不配置簽核人。</Message>
 
+        <!-- 可編輯欄位（WF_tbDefineNodeField）：僅審核關卡 -->
+        <div v-if="node.NodeType === 'Approve'">
+            <Divider class="mt-0!" />
+            <div class="font-semibold text-sm mb-1">可編輯欄位</div>
+            <div class="text-muted-color text-xs mb-2">勾選的表單欄位開放本關卡簽核人修改（隨同意或會辦送出），未勾選者唯讀；「本關必填」表示同意時該欄位須有值，與欄位本身的必填各自獨立。</div>
+            <div v-if="sortedFields.length === 0" class="text-muted-color text-sm py-2">尚未設計表單欄位</div>
+            <div v-for="f in sortedFields" :key="f.FieldCode" class="flex items-center gap-2 py-1">
+                <Checkbox :modelValue="!!editableOf(f.FieldCode)" binary :inputId="`wf-nf-${f.FieldCode}`" :disabled="readonly" @update:modelValue="(v: boolean) => toggleEditable(f.FieldCode, v)" />
+                <label :for="`wf-nf-${f.FieldCode}`" class="text-sm flex-1 min-w-0 truncate cursor-pointer">{{ f.FieldLabel }} <span class="text-xs text-muted-color font-mono">{{ f.FieldCode }}</span></label>
+                <template v-if="editableOf(f.FieldCode)">
+                    <Checkbox v-model="editableOf(f.FieldCode)!.IsRequired" binary :inputId="`wf-nf-req-${f.FieldCode}`" :disabled="readonly" />
+                    <label :for="`wf-nf-req-${f.FieldCode}`" class="text-xs text-muted-color cursor-pointer">本關必填</label>
+                </template>
+            </div>
+        </div>
+
         <Button v-if="!readonly && !isStart" label="刪除此關卡" icon="pi pi-trash" severity="danger" outlined size="small" @click="emit('delete', node.NodeCode)" />
+
+        <!-- 條件分歧：規則設定浮窗（套用才寫回 ConditionJson） -->
+        <WfConditionDialog
+            v-if="isCondition"
+            v-model:visible="conditionDialog"
+            :node="node"
+            :nodes="nodes"
+            :fields="fields"
+            :gatewayGroups="gatewayGroups"
+            :readonly="readonly"
+            @apply="applyCondition"
+        />
 
         <WfApproverPickerDialog
             v-model:visible="picker.visible"

@@ -14,7 +14,7 @@
 // - 審核放在網關上或網關群組框內：加入該群組成為平行分支（單一網關由父層自動拆成分流＋合流並建立群組）；
 //   擇一合流群組的分支由條件規則決定，不接受直接放入
 // 唯讀檢視（簽核進度）時可傳入 nodeOverlay，依節點狀態覆寫外觀與說明文字。
-import { JOIN_MODES, NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
+import { JOIN_MODES, NODE_TYPES, approverText, conditionRuleText, isDescendantOrSelf, isNotifyType, type WfDefineField, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
 import { computed, ref } from 'vue';
 import { endWfDrag, startWfDrag, wfDragging, type WfDragPayload } from './wfDrag';
 
@@ -236,9 +236,11 @@ function subText(n: WfDefineNode): string {
         const xor = props.gatewayGroups.find((g) => g.SplitNodeCode === n.NodeCode);
         return `條件 ${Array.isArray(n.ConditionJson?.rules) ? n.ConditionJson.rules.length : 0} 條＋預設${xor ? ` · ${xor.GatewayGroupCode}` : ''}`;
     }
-    if (n.Approvers.length === 0) return NODE_TYPES[n.NodeType].hasApprover ? '尚未設定簽核人' : NODE_TYPES[n.NodeType].label;
+    if (n.Approvers.length === 0) return NODE_TYPES[n.NodeType].hasApprover ? `尚未設定${isNotifyType(n.NodeType) ? '知會對象' : '簽核人'}` : NODE_TYPES[n.NodeType].label;
     const first = approverText(n.Approvers[0]!);
-    return n.Approvers.length > 1 ? `${first} 等 ${n.Approvers.length} 筆` : first;
+    const text = n.Approvers.length > 1 ? `${first} 等 ${n.Approvers.length} 筆` : first;
+    // 退回知會只在退件時知會
+    return n.NodeType === 'RejectNotify' ? `退件時知會：${text}` : text;
 }
 
 //#region 拖曳
@@ -277,8 +279,9 @@ function canDropOnNode(target: WfDefineNode): boolean {
     const p = wfDragging.value;
     if (!p || props.readonly) return false;
     if (entersGateway(target)) return canEnterGateway(target.NodeCode);
-    // 簽核發起兼具發起人處理的性質（退件至此由發起人修改重送或取消），因此也可作為退回目標
-    if (p.kind === 'reject') return p.code !== target.NodeCode && ['Start', 'Initiator', 'Approve'].includes(target.NodeType);
+    // 簽核發起兼具發起人處理的性質（退件至此由發起人修改重送或取消），因此也可作為退回目標；
+    // 退回知會（RejectNotify）作為退回目標時知會其對象後從下一關重走
+    if (p.kind === 'reject') return p.code !== target.NodeCode && ['Start', 'Initiator', 'Approve', 'RejectNotify'].includes(target.NodeType);
     // 結案之後不能再接關卡
     if (target.NodeType === 'End') return false;
     if (p.kind === 'new') return true;

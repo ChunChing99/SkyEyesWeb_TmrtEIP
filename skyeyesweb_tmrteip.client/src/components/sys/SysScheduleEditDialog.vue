@@ -223,7 +223,7 @@ function save() {
                         </div>
                         <div class="flex items-center gap-3">
                             <ToggleSwitch v-model="form.Enabled" inputId="sch-enabled" />
-                            <label for="sch-enabled">啟用（停用時所有觸發程序皆不執行，仍可「立即執行」）</label>
+                            <label for="sch-enabled">啟用（停用時所有觸發程序皆不執行）</label>
                         </div>
                         <div v-if="current" class="rounded-border border border-surface-200 dark:border-surface-700 p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 text-sm">
                             <div><span class="text-muted-color">上次執行時間：</span>{{ current.LastRunTime ?? '尚未執行' }}</div>

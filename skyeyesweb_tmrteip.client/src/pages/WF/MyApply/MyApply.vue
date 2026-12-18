@@ -7,7 +7,7 @@ import WfApplyEditor from '@/components/wf/WfApplyEditor.vue';
 import WfPersonaSwitch from '@/components/wf/WfPersonaSwitch.vue';
 import WfProcessDetail from '@/components/wf/WfProcessDetail.vue';
 import { ORG_CODE_OPTIONS } from '@/pages/WF/wfDemoService';
-import { PROCESS_STATUS, userName, WfRuleError, WfRuntimeDemoService, type ProcessStatus, type WfProcess } from '@/pages/WF/wfRuntimeDemoService';
+import { initiatorTask, PROCESS_STATUS, userName, WfRuleError, WfRuntimeDemoService, type ProcessStatus, type WfProcess } from '@/pages/WF/wfRuntimeDemoService';
 import { useConfirm } from 'primevue/useconfirm';
 import { useToast } from 'primevue/usetoast';
 import { computed, ref, watch } from 'vue';
@@ -20,9 +20,13 @@ const confirm = useConfirm();
 const user = computed(() => WfRuntimeDemoService.currentUser);
 const list = computed(() => WfRuntimeDemoService.myProcesses(user.value));
 
-/** 退件至發起人關卡、等待修改重送 */
+/** 停在發起人關卡、等待發起人送出（Initiator 正常到達，或退件待修改重送） */
 function isReturned(p: WfProcess): boolean {
-    return p.ProcessStatus === 'IN_PROGRESS' && p.Nodes.some((n) => (n.NodeType === 'Start' || n.NodeType === 'Initiator') && n.NodeStatus === 'PENDING');
+    return !!initiatorTask(p);
+}
+/** 是否因退件而停在發起人關卡 */
+function byReject(p: WfProcess): boolean {
+    return !!initiatorTask(p)?.byReject;
 }
 
 type Filter = 'all' | ProcessStatus | 'RETURNED';
@@ -35,7 +39,7 @@ const filterOptions = computed(() => {
         { label: `全部（${list.value.length}）`, value: 'all' },
         { label: `草稿（${count((p) => p.ProcessStatus === 'DRAFT')}）`, value: 'DRAFT' },
         { label: `簽核中（${count((p) => p.ProcessStatus === 'IN_PROGRESS')}）`, value: 'IN_PROGRESS' },
-        { label: `退件待修改（${count(isReturned)}）`, value: 'RETURNED' },
+        { label: `待我處理（${count(isReturned)}）`, value: 'RETURNED' },
         { label: `已核准（${count((p) => p.ProcessStatus === 'APPROVED')}）`, value: 'APPROVED' },
         { label: `已撤回（${count((p) => p.ProcessStatus === 'WITHDRAWN')}）`, value: 'WITHDRAWN' }
     ];
@@ -146,7 +150,7 @@ watch(
         <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
             <div>
                 <div class="font-semibold text-2xl">我的申請</div>
-                <div class="text-muted-color mt-1">您發起的簽核申請與草稿；簽核中可撤回，退件至發起人時可修改後重送（DEMO：資料存於前端記憶體，重新整理即還原）</div>
+                <div class="text-muted-color mt-1">您發起的簽核申請與草稿；簽核中可撤回，流程停在發起人處理或退件時可修改後送出（DEMO：資料存於前端記憶體，重新整理即還原）</div>
             </div>
             <div class="flex flex-wrap items-end gap-3">
                 <WfPersonaSwitch />
@@ -179,7 +183,7 @@ watch(
             </Column>
             <Column header="狀態" style="min-width: 7rem">
                 <template #body="{ data }">
-                    <Tag v-if="isReturned(data)" value="退件待修改" severity="danger" icon="pi pi-replay" />
+                    <Tag v-if="isReturned(data)" :value="byReject(data) ? '退件待修改' : '待發起人送出'" :severity="byReject(data) ? 'danger' : 'info'" :icon="byReject(data) ? 'pi pi-replay' : 'pi pi-user-edit'" />
                     <Tag v-else :value="PROCESS_STATUS[data.ProcessStatus as ProcessStatus].label" :severity="PROCESS_STATUS[data.ProcessStatus as ProcessStatus].severity" />
                 </template>
             </Column>
@@ -206,7 +210,7 @@ watch(
                         <Button label="編輯" icon="pi pi-pencil" size="small" outlined @click="openEditor(data.Id)" />
                         <Button v-tooltip.top="'刪除草稿'" icon="pi pi-trash" severity="danger" text rounded size="small" class="ml-1" @click="deleteDraft(data)" />
                     </template>
-                    <Button v-else-if="isReturned(data)" label="修改重送" icon="pi pi-pencil" size="small" severity="danger" outlined @click="openEditor(data.Id)" />
+                    <Button v-else-if="isReturned(data)" :label="byReject(data) ? '修改重送' : '處理送出'" icon="pi pi-pencil" size="small" :severity="byReject(data) ? 'danger' : 'info'" outlined @click="openEditor(data.Id)" />
                     <Button v-else label="檢視" icon="pi pi-eye" size="small" outlined severity="secondary" @click="open(data.Id)" />
                 </template>
             </Column>

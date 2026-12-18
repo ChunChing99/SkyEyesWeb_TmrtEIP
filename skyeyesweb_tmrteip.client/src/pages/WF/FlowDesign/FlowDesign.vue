@@ -460,9 +460,14 @@ function onFieldDrop(p: WfFieldDragPayload, index: number) {
     renumberFields(list);
 }
 
+/** 欄位面板目前分頁（欄位屬性／關卡設定），切換欄位時維持 */
+const fieldTab = ref<'props' | 'nodes'>('props');
+
 function deleteField(code: string) {
     const v = version.value!;
     v.Fields = v.Fields.filter((x) => x.FieldCode !== code);
+    // WF_tbDefineNodeField 參照此欄位（FK）的關卡設定一併移除
+    v.Nodes.forEach((n) => (n.EditableFields = n.EditableFields.filter((e) => e.FieldCode !== code)));
     renumberFields(v.Fields.sort((a, b) => a.SortSeq - b.SortSeq));
     if (selectedFieldCode.value === code) selectedFieldCode.value = null;
 }
@@ -739,6 +744,7 @@ function deletePermission(id: number) {
                                 v-if="formMode === 'design'"
                                 :fields="fields"
                                 :selectedCode="selectedFieldCode"
+                                :nodes="nodes"
                                 :readonly="isReadonly"
                                 @select="(c) => (selectedFieldCode = c)"
                                 @drop="onFieldDrop"
@@ -749,12 +755,13 @@ function deletePermission(id: number) {
                         </div>
 
                         <div class="col-span-12 lg:col-span-3">
-                            <WfFieldProperties v-if="selectedField" :key="selectedField.FieldCode" :field="selectedField" :fields="version.Fields" :readonly="isReadonly" @delete="deleteField" />
+                            <WfFieldProperties v-if="selectedField" :key="selectedField.FieldCode" :field="selectedField" :fields="version.Fields" :nodes="nodes" :gatewayGroups="gatewayGroups" :readonly="isReadonly" v-model:tab="fieldTab" @delete="deleteField" />
                             <div v-else class="text-muted-color text-sm flex flex-col gap-3">
                                 <div class="font-semibold text-surface-900 dark:text-surface-0 text-base">操作說明</div>
                                 <div><i class="pi pi-arrow-right mr-2 text-primary"></i>從左側拖曳欄位元件到設計區：放在欄位左／右半邊插入其前／後，放到最後的放置區加到表單最後</div>
                                 <div><i class="pi pi-arrows-alt mr-2 text-primary"></i>拖曳設計區的欄位可調整順序；拖到左下刪除區即刪除</div>
                                 <div><i class="pi pi-pencil mr-2 text-primary"></i>點選欄位後在此編輯名稱、代碼、元件類型、寬度與輸入設定</div>
+                                <div><i class="pi pi-user-edit mr-2 text-primary"></i>「關卡設定」指定哪些審核關卡可修改該欄位、是否本關必填；設計區以 <i class="pi pi-user-edit text-xs!"></i> 標示有關卡可編輯的欄位</div>
                                 <div><i class="pi pi-desktop mr-2 text-primary"></i>切換桌面／平板／手機檢視各裝置的欄位寬度；切換「預覽」實際填寫表單</div>
                             </div>
                         </div>

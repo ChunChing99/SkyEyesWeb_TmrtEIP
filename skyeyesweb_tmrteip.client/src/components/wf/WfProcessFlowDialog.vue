@@ -6,7 +6,7 @@
 // 版面沿用設計頁的 WfFlowDiagram（readonly），點選節點可查看該關卡的簽核對象與處理狀況。
 import WfFlowDiagram from '@/components/wf/WfFlowDiagram.vue';
 import { APPROVE_MODES, NODE_TYPES, approverText, type NodeType, type WfDefineGatewayGroup, type WfDefineNode, type WfNodeOverlay } from '@/pages/WF/wfDemoService';
-import { NODE_STATUS, SIGN_STATUS, WfRuntimeDemoService, isHumanNode, nodeTypeLabel, userName, type NodeStatus, type WfProcessNode } from '@/pages/WF/wfRuntimeDemoService';
+import { NODE_STATUS, SIGN_STATUS, WfRuntimeDemoService, isHumanNode, isRejectReturn, nodeTypeLabel, userName, type NodeStatus, type WfProcessNode } from '@/pages/WF/wfRuntimeDemoService';
 import { computed, ref, watch } from 'vue';
 
 const props = defineProps<{ processId: string | null; mode: 'template' | 'current' }>();
@@ -43,7 +43,8 @@ function toDiagramNode(n: WfProcessNode): WfDefineNode {
         TimeoutAction: n.TimeoutAction,
         IsDigitalSignature: n.IsDigitalSignature,
         ConditionJson: n.ConditionJson,
-        Approvers: proc.Approvers.filter((a) => a.NodeCode === n.NodeCode && a.IsActive).map((a) => ({ ApproverSeq: a.ApproverSeq, ApproverType: a.ApproverType, ApproveUser_No: a.ApproveUser_No, ApproveOrg_id: a.ApproveOrg_id, ApproveRank_id: a.ApproveRank_id, ApproveOrgLevel: a.ApproveOrgLevel }))
+        Approvers: proc.Approvers.filter((a) => a.NodeCode === n.NodeCode && a.IsActive).map((a) => ({ ApproverSeq: a.ApproverSeq, ApproverType: a.ApproverType, ApproveUser_No: a.ApproveUser_No, ApproveOrg_id: a.ApproveOrg_id, ApproveRank_id: a.ApproveRank_id, ApproveOrgLevel: a.ApproveOrgLevel })),
+        EditableFields: proc.NodeFields.filter((f) => f.NodeCode === n.NodeCode).map((f) => ({ FieldCode: f.FieldCode, IsRequired: f.IsRequired }))
     };
 }
 
@@ -91,8 +92,14 @@ function overlayText(n: WfProcessNode): string {
         const users = WfRuntimeDemoService.plannedUsers(proc, n);
         return n.NodeStatus === 'APPROVED' ? `已知會：${names(users)}` : `知會：${names(users)}`;
     }
+    if (n.NodeType === 'RejectNotify') {
+        // 退回知會只在被退件退回時知會；前進經過不通知
+        const notified = WfRuntimeDemoService.latestNodeNotifies(proc, n.NodeCode);
+        if (notified.length) return `已退件知會：${names(notified.map((x) => x.NotifyUser_No))}`;
+        return n.NodeStatus === 'APPROVED' ? '已通過（未退件，不知會）' : `退件時知會：${names(WfRuntimeDemoService.plannedUsers(proc, n))}`;
+    }
     if (n.NodeType === 'Start' || n.NodeType === 'Initiator') {
-        if (n.NodeStatus === 'PENDING') return `退件待修改：${userName(proc.InitiatorUser_No)}`;
+        if (n.NodeStatus === 'PENDING') return `${isRejectReturn(proc, n) ? '退件待修改' : '待發起人送出'}：${userName(proc.InitiatorUser_No)}`;
         return n.NodeStatus === 'APPROVED' && n.NodeType === 'Start' ? `已送出：${userName(proc.InitiatorUser_No)}` : NODE_STATUS[n.NodeStatus].label;
     }
     if (n.NodeStatus === 'PENDING') {
@@ -202,7 +209,7 @@ const selectedEvents = computed(() => (p.value && selectedRun.value ? p.value.Si
             <div v-if="selectedTemplate" class="rounded-border border border-surface-200 dark:border-surface-700 p-4 text-sm flex flex-col gap-1">
                 <div class="font-semibold">{{ selectedTemplate.NodeName }} <span class="text-muted-color font-normal">· {{ NODE_TYPES[selectedTemplate.NodeType].label }}</span></div>
                 <div v-if="selectedTemplate.ApproveMode" class="text-muted-color">過關規則：{{ APPROVE_MODES[selectedTemplate.ApproveMode] }}</div>
-                <div v-if="selectedTemplate.Approvers.length" class="text-muted-color">{{ selectedTemplate.NodeType === 'Notify' ? '知會對象' : '簽核人' }}：{{ selectedTemplate.Approvers.map(approverText).join('；') }}</div>
+                <div v-if="selectedTemplate.Approvers.length" class="text-muted-color">{{ selectedTemplate.NodeType === 'RejectNotify' ? '退件時知會' : selectedTemplate.NodeType === 'Notify' ? '知會對象' : '簽核人' }}：{{ selectedTemplate.Approvers.map(approverText).join('；') }}</div>
                 <div v-if="selectedTemplate.RejectNodeCode" class="text-muted-color">退件退回：{{ nodes.find((n) => n.NodeCode === selectedTemplate!.RejectNodeCode)?.NodeName }}</div>
             </div>
             <div v-else-if="selectedRun" class="rounded-border border border-surface-200 dark:border-surface-700 p-4 text-sm flex flex-col gap-2">

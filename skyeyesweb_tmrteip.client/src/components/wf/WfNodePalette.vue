@@ -13,7 +13,7 @@ const emit = defineEmits<{
     delete: [code: string];
 }>();
 
-const PALETTE: NodeType[] = ['Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End'];
+const PALETTE: NodeType[] = ['Approve', 'Notify', 'RejectNotify', 'Gateway', 'Condition', 'Initiator', 'End'];
 
 const trashHover = ref(false);
 

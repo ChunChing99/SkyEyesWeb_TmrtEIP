@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 動態表單預覽：依 WF_tbDefineField 的 FieldType/DateMode 對應 PrimeVue 元件，
 // 寬度以 grid-cols-12 + col-span 呈現（手機 ColSpanSm ?? 12、平板 ColSpanMd ?? ColSpan、桌面 ColSpan）。
-import { fieldOptions, parseMultiValue, type WfDefineField } from '@/pages/WF/wfDemoService';
+import { fieldOptions, isDivider, parseMultiValue, type WfDefineField } from '@/pages/WF/wfDemoService';
 import { computed, ref, watch } from 'vue';
 
 const props = defineProps<{
@@ -41,7 +41,12 @@ function spanClass(f: WfDefineField): string[] {
 <template>
     <div v-if="sorted.length === 0" class="text-center text-muted-color py-8"><i class="pi pi-inbox mr-2"></i>尚未設計表單欄位</div>
     <div v-else class="grid grid-cols-12 gap-4">
-        <div v-for="f in sorted" :key="f.FieldCode" class="flex flex-col gap-2" :class="spanClass(f)">
+        <template v-for="f in sorted" :key="f.FieldCode">
+        <!-- 分割線（Divider）：以 FieldLabel 為標題，獨佔整列 -->
+        <div v-if="isDivider(f)" class="col-span-12">
+            <Divider align="left" class="my-1!"><span class="font-semibold">{{ f.FieldLabel }}</span></Divider>
+        </div>
+        <div v-else class="flex flex-col gap-2" :class="spanClass(f)">
             <label :for="`wf-preview-${f.FieldCode}`" class="font-medium">
                 {{ f.FieldLabel }} <span v-if="f.IsRequired" class="text-red-500">*</span>
             </label>
@@ -82,5 +87,6 @@ function spanClass(f: WfDefineField): string[] {
             <DatePicker v-else-if="f.DateMode === 'DateTime'" :inputId="`wf-preview-${f.FieldCode}`" v-model="values[f.FieldCode]" showTime hourFormat="24" dateFormat="yy/mm/dd" :placeholder="f.Placeholder ?? 'YYYY/MM/DD HH:mm'" />
             <DatePicker v-else :inputId="`wf-preview-${f.FieldCode}`" v-model="values[f.FieldCode]" dateFormat="yy/mm/dd" :placeholder="f.Placeholder ?? 'YYYY/MM/DD'" />
         </div>
+        </template>
     </div>
 </template>

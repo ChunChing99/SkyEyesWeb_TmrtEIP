@@ -5,7 +5,7 @@
 // - 放在欄位左半／右半：新欄位或被拖曳的欄位插入到該欄位之前／之後（重排 SortSeq）
 // - 放在最後的放置區：加到表單最後
 // 欄位外觀只是示意（不可輸入），實際填寫效果請切換「預覽」。
-import { FIELD_TYPE_ICONS, fieldErrors, fieldOptions, isOptionField, parseMultiValue, type WfDefineField } from '@/pages/WF/wfDemoService';
+import { FIELD_TYPE_ICONS, fieldErrors, fieldOptions, isDivider, isOptionField, parseMultiValue, type WfDefineField, type WfDefineNode } from '@/pages/WF/wfDemoService';
 import { computed, ref } from 'vue';
 import { endWfFieldDrag, startWfFieldDrag, wfFieldDragging, type WfFieldDragPayload } from './wfFieldDrag';
 
@@ -13,8 +13,17 @@ const props = defineProps<{
     /** 已依 SortSeq 排序的欄位 */
     fields: WfDefineField[];
     selectedCode: string | null;
+    /** 流程關卡：標示有審核關卡可編輯（WF_tbDefineNodeField）的欄位 */
+    nodes?: WfDefineNode[];
     readonly: boolean;
 }>();
+
+/** 各欄位可編輯的關卡名稱 */
+const editableBy = computed(() => {
+    const map = new Map<string, string[]>();
+    for (const n of props.nodes ?? []) for (const e of n.EditableFields) map.set(e.FieldCode, [...(map.get(e.FieldCode) ?? []), `${n.NodeName}${e.IsRequired ? '（必填）' : ''}`]);
+    return map;
+});
 
 const emit = defineEmits<{
     select: [code: string | null];
@@ -130,12 +139,21 @@ function onDragEnd() {
                         <!-- 插入位置指示線 -->
                         <span v-if="hover?.code === f.FieldCode" class="absolute top-0 bottom-0 w-1 rounded bg-primary pointer-events-none" :class="hover.side === 'before' ? '-left-2' : '-right-2'"></span>
 
-                        <div class="flex items-center gap-1 text-sm font-medium pointer-events-none min-w-0">
+                        <!-- 分割線：以 FieldLabel 為標題，獨佔整列 -->
+                        <div v-if="isDivider(f)" class="flex items-center gap-2 py-2 pointer-events-none min-w-0">
+                            <i class="pi pi-minus text-muted-color text-xs!"></i>
+                            <span class="font-semibold text-sm truncate">{{ f.FieldLabel || '（未命名分割線）' }}</span>
+                            <span class="flex-1 border-t-2 border-surface-300 dark:border-surface-600"></span>
+                            <i v-if="invalidCodes.has(f.FieldCode)" v-tooltip.top="'欄位設定未完成'" class="pi pi-exclamation-triangle text-orange-500 text-xs! pointer-events-auto"></i>
+                        </div>
+                        <div v-if="!isDivider(f)" class="flex items-center gap-1 text-sm font-medium pointer-events-none min-w-0">
                             <span class="truncate">{{ f.FieldLabel || '（未命名）' }}</span>
                             <span v-if="f.IsRequired" class="text-red-500">*</span>
+                            <i v-if="editableBy.has(f.FieldCode)" v-tooltip.top="`可編輯關卡：${editableBy.get(f.FieldCode)!.join('、')}`" class="pi pi-user-edit text-primary text-xs! pointer-events-auto"></i>
                             <i v-if="invalidCodes.has(f.FieldCode)" v-tooltip.top="'欄位設定未完成'" class="pi pi-exclamation-triangle text-orange-500 text-xs! ml-auto pointer-events-auto"></i>
                         </div>
                         <div
+                            v-if="!isDivider(f)"
                             class="flex items-start gap-2 px-3 py-2 rounded-border border border-surface-300 dark:border-surface-600 bg-surface-0 dark:bg-surface-950 text-sm pointer-events-none"
                             :class="f.FieldType === 'Textarea' ? 'min-h-20' : ''"
                         >

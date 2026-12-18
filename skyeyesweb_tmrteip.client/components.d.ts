@@ -125,6 +125,7 @@ declare module 'vue' {
     TreeTable: typeof import('primevue/treetable')['default']
     WfApplyEditor: typeof import('./src/components/wf/WfApplyEditor.vue')['default']
     WfApproverPickerDialog: typeof import('./src/components/wf/WfApproverPickerDialog.vue')['default']
+    WfConditionDialog: typeof import('./src/components/wf/WfConditionDialog.vue')['default']
     WfFieldDefaultValue: typeof import('./src/components/wf/WfFieldDefaultValue.vue')['default']
     WfFieldEditDialog: typeof import('./src/components/wf/WfFieldEditDialog.vue')['default']
     WfFieldPalette: typeof import('./src/components/wf/WfFieldPalette.vue')['default']

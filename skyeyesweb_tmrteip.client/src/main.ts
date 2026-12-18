@@ -711,7 +711,7 @@ export class clsPaginationPage {
 
 export class clsConfig {
   /** 系統標題 */
-  public static SystemTitle: string = '台中捷運 EIP';
+  public static SystemTitle: string = '臺中捷運資訊整合平台';
 
   /** 基礎路徑 (從 Vite 環境變數取得) */
   public static BasePath: string = import.meta.env.BASE_URL || '/';
@@ -746,7 +746,7 @@ export class clsConfig {
    */
   public static setTitle(title: string): void {
     this.currentTitle = title;
-    this.fullTitle = title ? `${title}-${this.SystemTitle}` : this.SystemTitle;
+    this.fullTitle = title ? `${title}｜${this.SystemTitle}` : this.SystemTitle;
     document.title = this.fullTitle;
   }
 

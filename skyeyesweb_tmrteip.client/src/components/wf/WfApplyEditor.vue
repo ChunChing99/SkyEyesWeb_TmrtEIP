@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 申請單編輯對話框：
 //   draft    ─ 草稿（WF_ttProcess.ProcessStatus = DRAFT）：可儲存草稿或正式送出。
-//   resubmit ─ 退件至發起人關卡（Start／Initiator 為 PENDING）：修改後重送（同一交易，不支援暫存），或取消流程（WITHDRAW）。
+//   resubmit ─ 停在發起人關卡（Initiator 正常到達，或退件至 Start／Initiator，節點為 PENDING）：修改後送出（同一交易，不支援暫存），或取消流程（WITHDRAW）。
 import WfProcessForm from '@/components/wf/WfProcessForm.vue';
 import { NODE_TYPES } from '@/pages/WF/wfDemoService';
-import { demoUser, orgName, toEditValues, userName, validateForm, WfRuleError, WfRuntimeDemoService, type FormEditValues } from '@/pages/WF/wfRuntimeDemoService';
+import { demoUser, initiatorTask, orgName, toEditValues, userName, validateForm, WfRuleError, WfRuntimeDemoService, type FormEditValues } from '@/pages/WF/wfRuntimeDemoService';
 import { useConfirm } from 'primevue/useconfirm';
 import { useToast } from 'primevue/usetoast';
 import { computed, ref, watch } from 'vue';
@@ -24,8 +24,11 @@ const currentVersionNo = computed(() => (process.value ? WfRuntimeDemoService.de
 const fields = computed(() => (process.value ? WfRuntimeDemoService.fieldsOf(process.value) : []));
 const user = computed(() => WfRuntimeDemoService.currentUser);
 
-/** 最近一次退件事件（重送時顯示退件意見） */
-const lastReject = computed(() => [...(process.value?.Signs ?? [])].reverse().find((s) => s.SignStatus === 'REJECT'));
+/** 目前待發起人處理的關卡；byReject=false 為「發起人處理」正常到達（非退件） */
+const task = computed(() => (process.value ? initiatorTask(process.value) : null));
+const byReject = computed(() => task.value?.byReject ?? false);
+/** 最近一次退件事件（僅退件時顯示退件意見） */
+const lastReject = computed(() => (byReject.value ? [...(process.value?.Signs ?? [])].reverse().find((s) => s.SignStatus === 'REJECT') : undefined));
 
 const form = ref({ Subject: '', Content: '', InitiatorOrg_id: null as number | null, comment: '' });
 const values = ref<FormEditValues>({});
@@ -92,7 +95,7 @@ function submit() {
 
 function resubmit() {
     if (!validate()) return;
-    run(() => WfRuntimeDemoService.resubmit(props.processId!, user.value, values.value, form.value.comment.trim() || null, form.value.Subject.trim(), form.value.Content.trim() || null), { summary: '已修改並重新送出' });
+    run(() => WfRuntimeDemoService.resubmit(props.processId!, user.value, values.value, form.value.comment.trim() || null, form.value.Subject.trim(), form.value.Content.trim() || null), { summary: byReject.value ? '已修改並重新送出' : '已送出' });
 }
 
 function cancelProcess() {
@@ -108,7 +111,7 @@ function cancelProcess() {
 </script>
 
 <template>
-    <Dialog v-model:visible="visible" :header="mode === 'draft' ? '編輯申請單' : '修改後重送'" modal maximizable :style="{ width: '56rem' }" :breakpoints="{ '960px': '96vw' }">
+    <Dialog v-model:visible="visible" :header="mode === 'draft' ? '編輯申請單' : byReject ? '修改後重送' : `發起人處理：${task?.node.NodeName ?? ''}`" modal maximizable :style="{ width: '56rem' }" :breakpoints="{ '960px': '96vw' }">
         <div v-if="process && version" class="flex flex-col gap-5">
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                 <span class="font-semibold text-base">{{ version.ProcessName }}</span>
@@ -121,6 +124,9 @@ function cancelProcess() {
                 此流程已發行新版本 v{{ currentVersionNo }}，送出時將改用新版本的關卡與表單欄位。
             </Message>
 
+            <Message v-if="mode === 'resubmit' && task && !byReject" severity="info" icon="pi pi-user-edit">
+                流程已到達「{{ task.node.NodeName }}」，請確認或修改表單內容後送出，流程才會進入下一關；也可取消流程。
+            </Message>
             <Message v-if="mode === 'resubmit' && lastReject" severity="warn" icon="pi pi-replay">
                 <div class="font-medium">{{ lastReject.ActorNameSnapshot }} 於 {{ lastReject.SignTime.slice(0, 16) }} 退件</div>
                 <div class="mt-1">{{ lastReject.SignComment }}</div>
@@ -162,7 +168,7 @@ function cancelProcess() {
             </div>
 
             <div v-if="mode === 'resubmit'" class="flex flex-col gap-2">
-                <label class="font-medium">重送說明</label>
+                <label class="font-medium">{{ byReject ? '重送說明' : '送出說明' }}</label>
                 <Textarea v-model="form.comment" rows="2" maxlength="500" placeholder="說明本次修改內容（選填）" />
             </div>
         </div>
@@ -176,7 +182,7 @@ function cancelProcess() {
             <template v-else>
                 <Button label="取消流程" icon="pi pi-ban" severity="danger" text class="mr-auto" @click="cancelProcess" />
                 <Button label="關閉" severity="secondary" text @click="visible = false" />
-                <Button label="修改後重送" icon="pi pi-send" @click="resubmit" />
+                <Button :label="byReject ? '修改後重送' : '送出'" icon="pi pi-send" @click="resubmit" />
             </template>
         </template>
     </Dialog>
