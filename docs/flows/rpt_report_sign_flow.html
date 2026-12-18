@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>書表報表送簽核流程</title>
+<style>
+  :root {
+    --ink: #1f2933; --muted: #5f6b7a; --line: #d5dbe3; --bg: #f6f8fa;
+    --a: #eef4ff; --b: #f3f7ef; --c: #fdf5ec;
+    --draft: #6b7280; --prog: #2563eb; --ok: #15803d; --wd: #c2410c; --err: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif; color: var(--ink); background: #fff; line-height: 1.7; }
+  main { max-width: 1200px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  h2 { font-size: 1.3rem; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+  .meta { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: .88em; background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 8px 0 16px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--bg); white-space: nowrap; }
+  .figure { border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; background: #fff; }
+  .figure svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+  .caption { color: var(--muted); font-size: .85rem; margin-top: 6px; text-align: center; }
+  .badge { display: inline-block; padding: 0 8px; border-radius: 10px; color: #fff; font-size: .8rem; font-family: Consolas, monospace; }
+  .s-draft { background: var(--draft); } .s-prog { background: var(--prog); } .s-ok { background: var(--ok); } .s-wd { background: var(--wd); }
+  .note { border-left: 4px solid var(--prog); background: #f0f5ff; padding: 10px 14px; margin: 12px 0; border-radius: 0 6px 6px 0; }
+  .warn { border-left-color: var(--wd); background: #fff6ee; }
+  ol.steps > li { margin-bottom: 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: .85rem; color: var(--muted); margin: 8px 0 0; }
+  .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 1px solid #9aa5b1; }
+  .lg-a::before { background: var(--a); } .lg-b::before { background: var(--b); } .lg-c::before { background: var(--c); }
+  .lg-err::before { background: #fde8e8; border-color: var(--err) !important; }
+  @media print { main { padding: 0; } .figure { border: none; } h2 { break-after: avoid; } .figure { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>書表報表送簽核流程</h1>
+<div class="meta">依據：<code>docs/schemas/database_schema.md</code>「書表報表資料表」與「電子簽核資料表」章節　｜　整理日期：2026-12-16</div>
+
+<p>書表報表模組（模組代碼 <code>RPT</code>）由專責單位依「書表類型 + 資料年月」，從 raw data 資料表（如 <code>RPT_tt001_HR</code>）產生 HTML 書表，寫入 <code>RPT_tbReport</code>，再透過電子簽核（<code>WF_ttProcess</code>）送審。書表的簽核狀態 <code>RPT_tbReport.SignStatus</code> 與流程總狀態 <code>WF_ttProcess.ProcessStatus</code> 使用相同的值，並隨流程結果同步。</p>
+
+<h2>一、相關資料表</h2>
+<table>
+  <tr><th>資料表</th><th>角色</th><th>在本流程中的用途</th></tr>
+  <tr><td><code>RPT_tbReportType</code></td><td>書表類型設定</td><td>定義書表類型（如 <code>3-1</code>）與唯一的專責單位 <code>ResponsibleOrg_id</code>；<code>Enabled = false</code> 時不可再產生新書表。</td></tr>
+  <tr><td><code>RPT_tt{NNN}_{分類}</code><br>（如 <code>RPT_tt001_HR</code>）</td><td>raw data</td><td>每月一筆原始資料（PK <code>DataYear, DataMonth</code>），欄位 <code>A</code>～<code>Z</code> 以文字保存，供應用層產生書表內容。</td></tr>
+  <tr><td><code>SYS_tbOrg</code></td><td>組織</td><td>以專責單位的 <code>SysCode</code>（未設定時沿 <code>ParentId</code> 往上取）決定書表編號中的 <code>OrgCode</code>。</td></tr>
+  <tr><td><code>SYS_ttIssuedSerialNumber</code></td><td>發號紀錄</td><td>書表取號（<code>DocType = 'RPT'</code>）與流程實例取號（<code>DocType = 'WF'</code>）。</td></tr>
+  <tr><td><code>RPT_tbReport</code></td><td>書表主檔</td><td>保存書表 HTML（<code>ContentHtml</code>）、簽核狀態 <code>SignStatus</code> 與送簽流程 <code>Process_Id</code>。</td></tr>
+  <tr><td><code>WF_tbDefine</code> / <code>WF_tbDefineInitiatorPermission</code></td><td>流程定義</td><td>送簽所用的流程定義、已發行版本，以及發起權限檢查。</td></tr>
+  <tr><td><code>WF_ttProcess</code> 及執行期子表</td><td>流程實例</td><td>以 <code>BizTableName = 'RPT_tbReport'</code>、<code>BizDataId = ReportId</code> 綁定書表；關卡、簽核人與簽核事件記於 <code>WF_ttProcessNode</code>、<code>WF_ttProcessNodeAssignee</code>、<code>WF_ttProcessSign</code>。</td></tr>
+</table>
+
+<h2>二、送簽核流程圖</h2>
+<div class="figure">
+<svg viewBox="0 0 1160 1540" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" font-size="13" role="img" aria-label="書表報表送簽核泳道流程圖">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .box { fill: #fff; stroke: #64748b; stroke-width: 1.3; }
+      .dia { fill: #fffbe6; stroke: #b7791f; stroke-width: 1.3; }
+      .term { fill: #334155; }
+      .err { fill: #fde8e8; stroke: #b91c1c; stroke-width: 1.3; }
+      .tx { fill: #1f2933; text-anchor: middle; dominant-baseline: middle; }
+      .tw { fill: #fff; text-anchor: middle; dominant-baseline: middle; font-weight: bold; }
+      .sm { font-size: 11.5px; fill: #475569; }
+      .ln { fill: none; stroke: #475569; stroke-width: 1.4; marker-end: url(#arr); }
+      .lb { font-size: 12px; fill: #1e3a8a; font-weight: bold; }
+      .lbbg { fill: #fff; }
+      .hd { font-size: 15px; font-weight: bold; text-anchor: middle; fill: #1f2933; }
+      .st { font-family: Consolas, monospace; font-size: 11px; font-weight: bold; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
+    </style>
+  </defs>
+
+  <!-- 泳道 -->
+  <rect x="0" y="0" width="280" height="1540" fill="#eef4ff"/>
+  <rect x="280" y="0" width="480" height="1540" fill="#f3f7ef"/>
+  <rect x="760" y="0" width="400" height="1540" fill="#fdf5ec"/>
+  <line x1="280" y1="0" x2="280" y2="1540" stroke="#cbd2d9"/>
+  <line x1="760" y1="0" x2="760" y2="1540" stroke="#cbd2d9"/>
+  <rect x="0" y="0" width="1160" height="48" fill="#e4e9f0"/>
+  <text class="hd" x="140" y="29">專責單位承辦人（發起人）</text>
+  <text class="hd" x="520" y="29">書表報表模組（RPT，應用層）</text>
+  <text class="hd" x="960" y="29">電子簽核（WF）</text>
+
+  <!-- 連線 -->
+  <path class="ln" d="M140,110 V142"/>
+  <path class="ln" d="M250,170 H340"/>
+  <path class="ln" d="M600,170 H630"/>
+  <text class="lb" x="615" y="160" text-anchor="middle">否</text>
+  <path class="ln" d="M470,215 V252"/>
+  <text class="lb" x="482" y="236">是</text>
+  <path class="ln" d="M470,308 V342"/>
+  <path class="ln" d="M470,398 V432"/>
+  <path class="ln" d="M470,488 V520"/>
+  <path class="ln" d="M320,550 H250"/>
+  <path class="ln" d="M140,578 V610"/>
+  <path class="ln" d="M240,650 H320"/>
+  <text class="lb" x="280" y="640" text-anchor="middle">否</text>
+  <path class="ln" d="M620,650 H700 V560 H620"/>
+  <text class="lb" x="706" y="610">覆寫</text>
+  <path class="ln" d="M140,690 V722"/>
+  <text class="lb" x="152" y="708">是</text>
+  <path class="ln" d="M250,750 H320"/>
+  <path class="ln" d="M470,865 V908"/>
+  <path class="ln" d="M350,950 H250"/>
+  <text class="lb" x="300" y="940" text-anchor="middle">否</text>
+  <path class="ln" d="M590,950 H810"/>
+  <text class="lb" x="700" y="940" text-anchor="middle">是</text>
+  <path class="ln" d="M960,978 V1015"/>
+  <path class="ln" d="M1080,1060 H1135 V940 H1110"/>
+  <text class="lb" x="1050" y="1000" text-anchor="middle">同意，尚有下一關</text>
+  <path class="ln" d="M840,1060 H250"/>
+  <rect class="lbbg" x="470" y="1048" width="190" height="20"/>
+  <text class="lb" x="565" y="1059" text-anchor="middle">退件（REJECT／逾時退回）</text>
+  <path class="ln" d="M960,1105 V1162"/>
+  <text class="lb" x="972" y="1134">同意，最後一關</text>
+  <path class="ln" d="M140,1088 V1128"/>
+  <path class="ln" d="M240,1170 H790 V965 H810"/>
+  <rect class="lbbg" x="420" y="1158" width="200" height="20"/>
+  <text class="lb" x="520" y="1169" text-anchor="middle">重送（SUBMIT，書表內容不變）</text>
+  <path class="ln" d="M140,1212 V1280 H320"/>
+  <text class="lb" x="152" y="1248">撤回（WITHDRAW）</text>
+  <path class="ln" d="M960,1218 V1380 H620"/>
+  <path class="ln" d="M470,1412 V1452"/>
+  <path class="ln" d="M470,1312 V1332 H140 V1360"/>
+  <path class="ln" d="M40,1400 H18 V280 H320"/>
+  <rect class="lbbg" x="30" y="262" width="210" height="20"/>
+  <text class="lb" x="135" y="273" text-anchor="middle">是：產生新書表（新編號）</text>
+  <path class="ln" d="M140,1440 V1472"/>
+  <text class="lb" x="152" y="1458">否</text>
+
+  <!-- 節點：承辦人 -->
+  <rect class="term" x="40" y="70" width="200" height="40" rx="20"/>
+  <text class="tw" x="140" y="90">開始</text>
+
+  <rect class="box" x="30" y="142" width="220" height="56" rx="6"/>
+  <text class="tx" x="140" y="161">選擇書表類型</text>
+  <text class="tx" x="140" y="181">與資料年月，按「產生」</text>
+
+  <rect class="box" x="30" y="522" width="220" height="56" rx="6"/>
+  <text class="tx" x="140" y="541">預覽書表內容</text>
+  <text class="tx sm" x="140" y="561">ContentHtml</text>
+
+  <polygon class="dia" points="140,610 240,650 140,690 40,650"/>
+  <text class="tx" x="140" y="650">內容正確？</text>
+
+  <rect class="box" x="30" y="722" width="220" height="56" rx="6"/>
+  <text class="tx" x="140" y="741">按「送簽」</text>
+  <text class="tx sm" x="140" y="761">選定發起部門</text>
+
+  <rect class="err" x="30" y="918" width="220" height="64" rx="6"/>
+  <text class="tx" x="140" y="938">整筆交易回復</text>
+  <text class="tx sm" x="140" y="958">例：同類型同年月已有簽核中書表</text>
+  <text class="tx sm" x="140" y="974">書表維持 DRAFT</text>
+
+  <rect class="box" x="30" y="1032" width="220" height="56" rx="6"/>
+  <text class="tx" x="140" y="1051">退回 Start／發起人關卡</text>
+  <text class="tx sm" x="140" y="1071">流程仍為 IN_PROGRESS</text>
+
+  <polygon class="dia" points="140,1128 240,1170 140,1212 40,1170"/>
+  <text class="tx" x="140" y="1170">重送或撤回？</text>
+
+  <polygon class="dia" points="140,1360 240,1400 140,1440 40,1400"/>
+  <text class="tx" x="140" y="1400">需重新送簽？</text>
+
+  <rect class="term" x="40" y="1472" width="200" height="40" rx="20"/>
+  <text class="tw" x="140" y="1492">結束（保留撤回紀錄）</text>
+
+  <!-- 節點：RPT 模組 -->
+  <polygon class="dia" points="470,125 600,170 470,215 340,170"/>
+  <text class="tx" x="470" y="160">類型已啟用，且</text>
+  <text class="tx" x="470" y="180">使用者屬專責單位？</text>
+
+  <rect class="err" x="630" y="145" width="120" height="50" rx="6"/>
+  <text class="tx" x="690" y="170">拒絕產生</text>
+
+  <rect class="box" x="320" y="252" width="300" height="56" rx="6"/>
+  <text class="tx" x="470" y="271">解析專責單位代碼 OrgCode</text>
+  <text class="tx sm" x="470" y="291">SysCode → 上層 SysCode → 'GLOBAL'</text>
+
+  <rect class="box" x="320" y="342" width="300" height="56" rx="6"/>
+  <text class="tx" x="470" y="361">書表取號</text>
+  <text class="tx sm" x="470" y="381">SYS_ttIssuedSerialNumber（DocType='RPT'）</text>
+
+  <rect class="box" x="320" y="432" width="300" height="56" rx="6"/>
+  <text class="tx" x="470" y="451">讀取 raw data，產生 HTML</text>
+  <text class="tx sm" x="470" y="471">RPT_tt{NNN}_{分類} → ContentHtml</text>
+
+  <rect class="box" x="320" y="520" width="300" height="60" rx="6"/>
+  <text class="tx" x="470" y="538">新增 RPT_tbReport</text>
+  <rect x="425" y="551" width="56" height="18" rx="9" fill="#6b7280"/>
+  <text class="st" x="453" y="560">DRAFT</text>
+  <text class="tx sm" x="545" y="560">Process_Id = NULL</text>
+
+  <rect class="box" x="320" y="622" width="300" height="56" rx="6"/>
+  <text class="tx" x="470" y="641">重新生成</text>
+  <text class="tx sm" x="470" y="661">覆寫 ContentHtml、GenerateUser_No、Generate_dt</text>
+
+  <rect class="box" x="320" y="715" width="300" height="150" rx="6" style="stroke-width:2;stroke:#2563eb"/>
+  <text class="tx" x="470" y="735" font-weight="bold">送簽交易（單一交易）</text>
+  <text class="sm" x="334" y="760">① 鎖定書表，確認仍為 DRAFT</text>
+  <text class="sm" x="334" y="780">② 檢查流程發起權限、已發行版本</text>
+  <text class="sm" x="334" y="800">③ 流程取號（DocType='WF'）</text>
+  <text class="sm" x="334" y="820">④ 新增 WF_ttProcess（IN_PROGRESS）、節點</text>
+  <text class="sm" x="334" y="840">⑤ 更新 RPT_tbReport → IN_PROGRESS</text>
+  <text class="sm" x="334" y="857">　 並寫入 Process_Id</text>
+
+  <polygon class="dia" points="470,908 590,950 470,992 350,950"/>
+  <text class="tx" x="470" y="950">交易成功？</text>
+
+  <rect class="box" x="320" y="1250" width="300" height="62" rx="6"/>
+  <text class="tx" x="470" y="1270">流程與書表改為 WITHDRAWN</text>
+  <rect x="404" y="1283" width="86" height="18" rx="9" fill="#c2410c"/>
+  <text class="st" x="447" y="1292">WITHDRAWN</text>
+  <text class="tx sm" x="548" y="1292">寫入 EndTime</text>
+
+  <rect class="box" x="320" y="1348" width="300" height="64" rx="6"/>
+  <text class="tx" x="470" y="1368">同步 RPT_tbReport.SignStatus</text>
+  <rect x="412" y="1382" width="80" height="18" rx="9" fill="#15803d"/>
+  <text class="st" x="452" y="1391">APPROVED</text>
+  <text class="tx sm" x="548" y="1391">內容即定稿</text>
+
+  <rect class="term" x="370" y="1452" width="200" height="40" rx="20"/>
+  <text class="tw" x="470" y="1472">結束：書表定稿</text>
+
+  <!-- 節點：WF -->
+  <rect class="box" x="810" y="922" width="300" height="56" rx="6"/>
+  <text class="tx" x="960" y="941">關卡簽核</text>
+  <text class="tx sm" x="960" y="961">PENDING → APPROVE／REJECT 等事件</text>
+
+  <polygon class="dia" points="960,1015 1080,1060 960,1105 840,1060"/>
+  <text class="tx" x="960" y="1060">關卡結果？</text>
+
+  <rect class="box" x="810" y="1162" width="300" height="56" rx="6"/>
+  <text class="tx" x="960" y="1181">WF_ttProcess → APPROVED</text>
+  <text class="tx sm" x="960" y="1201">寫入 EndTime</text>
+</svg>
+</div>
+<div class="legend"><span class="lg-a">發起人操作</span><span class="lg-b">書表模組（應用層與資料庫）</span><span class="lg-c">電子簽核引擎</span><span class="lg-err">失敗／回復</span></div>
+<div class="caption">圖 1　書表報表送簽核泳道流程圖</div>
+
+<h2>三、書表簽核狀態</h2>
+<div class="figure">
+<svg viewBox="0 0 900 275" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft JhengHei, Noto Sans TC, sans-serif" font-size="13" role="img" aria-label="RPT_tbReport.SignStatus 狀態圖">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .s2 { stroke-width: 0; }
+      .t2 { fill: #fff; font-family: Consolas, monospace; font-weight: bold; font-size: 14px; text-anchor: middle; dominant-baseline: middle; }
+      .c2 { fill: #fff; font-size: 11.5px; text-anchor: middle; dominant-baseline: middle; }
+      .l2 { fill: none; stroke: #475569; stroke-width: 1.4; marker-end: url(#arr2); }
+      .k2 { font-size: 12px; fill: #1e3a8a; text-anchor: middle; }
+    </style>
+  </defs>
+  <circle cx="30" cy="125" r="9" fill="#334155"/>
+  <path class="l2" d="M39,125 H88"/>
+  <text class="k2" x="62" y="113">產生</text>
+
+  <rect class="s2" x="90" y="95" width="150" height="60" rx="10" fill="#6b7280"/>
+  <text class="t2" x="165" y="117">DRAFT</text>
+  <text class="c2" x="165" y="138">未送簽</text>
+  <path class="l2" d="M140,95 C140,50 190,50 190,93"/>
+  <text class="k2" x="165" y="48">重新生成（覆寫內容）</text>
+
+  <path class="l2" d="M240,125 H378"/>
+  <text class="k2" x="309" y="113">送簽交易</text>
+
+  <rect class="s2" x="380" y="95" width="160" height="60" rx="10" fill="#2563eb"/>
+  <text class="t2" x="460" y="117">IN_PROGRESS</text>
+  <text class="c2" x="460" y="138">簽核中，內容鎖定</text>
+  <path class="l2" d="M440,95 C440,50 480,50 480,93"/>
+  <text class="k2" x="460" y="48">退件後重送（狀態不變）</text>
+
+  <path class="l2" d="M540,110 L668,62"/>
+  <text class="k2" x="590" y="72">流程核准</text>
+  <path class="l2" d="M540,140 L668,188"/>
+  <text class="k2" x="590" y="190">發起人撤回</text>
+
+  <rect class="s2" x="670" y="30" width="150" height="60" rx="10" fill="#15803d"/>
+  <text class="t2" x="745" y="52">APPROVED</text>
+  <text class="c2" x="745" y="73">簽核完成（終態）</text>
+
+  <rect class="s2" x="670" y="160" width="150" height="60" rx="10" fill="#c2410c"/>
+  <text class="t2" x="745" y="182">WITHDRAWN</text>
+  <text class="c2" x="745" y="203">已撤回（終態）</text>
+
+  <path d="M670,205 C400,250 200,240 165,158" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arr2)"/>
+  <text class="k2" x="380" y="265">需重送：另產生一筆新書表（新編號），原紀錄保留</text>
+</svg>
+</div>
+<div class="caption">圖 2　<code>RPT_tbReport.SignStatus</code> 狀態轉換（虛線為新的一筆書表，不是同一筆狀態回到 DRAFT）</div>
+
+<table>
+  <tr><th>狀態</th><th>意義</th><th><code>Process_Id</code></th><th><code>ContentHtml</code></th></tr>
+  <tr><td><span class="badge s-draft">DRAFT</span></td><td>已產生、未送簽</td><td>必須為 <code>NULL</code>（<code>CHECK</code>）</td><td>可重新生成覆寫</td></tr>
+  <tr><td><span class="badge s-prog">IN_PROGRESS</span></td><td>簽核中</td><td>必填，<code>UNIQUE</code></td><td>為送審版本，不得修改</td></tr>
+  <tr><td><span class="badge s-ok">APPROVED</span></td><td>簽核完成</td><td>必填</td><td>定稿，不得修改</td></tr>
+  <tr><td><span class="badge s-wd">WITHDRAWN</span></td><td>已撤回</td><td>必填</td><td>保留作為歷程，不得修改</td></tr>
+</table>
+
+<h2>四、流程步驟說明</h2>
+
+<h3>階段 A：產生書表（DRAFT）</h3>
+<ol class="steps">
+  <li><b>選擇書表類型與年月</b>：承辦人選擇 <code>ReportType</code> 與 <code>DataYear</code>／<code>DataMonth</code>。對應年月的 raw data（如 <code>RPT_tt001_HR</code>，每月一筆）須已備妥。</li>
+  <li><b>產生前檢查</b>（應用層）：
+    <ul>
+      <li><code>RPT_tbReportType.Enabled = true</code>，停用的類型不可產生新書表。</li>
+      <li>使用者的任職單位（<code>SYS_tbUserPosition</code>）符合該類型的專責單位 <code>ResponsibleOrg_id</code>。</li>
+    </ul>
+  </li>
+  <li><b>解析專責單位代碼 <code>OrgCode</code></b>：取專責單位的 <code>SYS_tbOrg.SysCode</code>；未設定時沿 <code>ParentId</code> 往上找最近一個有值的上層單位；上溯至頂層仍無值時改用 <code>'GLOBAL'</code>。只有書表模組有這個例外，其他模組會拒絕發號。</li>
+  <li><b>書表取號</b>：以 <code>DocType = 'RPT'</code>、上一步的 <code>OrgCode</code>、當日 <code>PeriodKey</code> 向 <code>SYS_ttIssuedSerialNumber</code> 取號。取號必須在寫入 <code>RPT_tbReport</code> 之前完成，所以 <code>OrgCode</code> 由應用層帶入。</li>
+  <li><b>產生 HTML</b>：應用層讀取 raw data（欄位 <code>A</code>～<code>Z</code>），依書表格式產生 <code>ContentHtml</code>。</li>
+  <li><b>新增 <code>RPT_tbReport</code></b>：<code>SignStatus = 'DRAFT'</code>、<code>Process_Id = NULL</code>，並記錄 <code>GenerateUser_No</code>、<code>Generate_dt</code>。<code>ReportId</code> 由 PK 四欄自動計算，如 <code>RPT-HR-20261208-0001</code>。trigger <code>rpt_validate_report_orgcode</code> 會檢查 <code>OrgCode</code> 是否等於當下專責單位的代碼。</li>
+  <li><b>預覽與重新生成</b>：內容有誤時（例如 raw data 已修正），可在 <code>DRAFT</code> 狀態重新生成，覆寫 <code>ContentHtml</code>、<code>GenerateUser_No</code>、<code>Generate_dt</code>。重新生成不另外取號。</li>
+</ol>
+
+<h3>階段 B：送簽（DRAFT → IN_PROGRESS）</h3>
+<p>以下動作在<b>同一個資料庫交易</b>內完成，任一步失敗整筆回復，書表維持 <span class="badge s-draft">DRAFT</span>：</p>
+<ol class="steps">
+  <li>鎖定該筆書表，確認仍為 <code>DRAFT</code>，避免重複送出。</li>
+  <li>確認流程定義有已發行版本（<code>WF_tbDefine.VersionNo</code> 非 <code>NULL</code>），並依 <code>WF_tbDefineInitiatorPermission</code> 檢查發起權限。</li>
+  <li>以 <code>DocType = 'WF'</code> 取流程編號，新增 <code>WF_ttProcess</code>：
+    <ul>
+      <li><code>BizTableName = 'RPT_tbReport'</code>、<code>BizDataId = ReportId</code>（可另將 <code>ReportId</code> 寫入 <code>BizDocNo</code> 供顯示）。</li>
+      <li><code>ProcessStatus = 'IN_PROGRESS'</code>，寫入 <code>StartTime</code>、<code>InitiatorOrg_id</code>、<code>CurrentNodeCode</code>，<code>DefineVersionNo</code> 等於目前正式版本。</li>
+      <li>建立執行期關卡與簽核人（<code>WF_ttProcessNode</code>、<code>WF_ttProcessNodeApprover</code>、<code>WF_ttProcessNodeAssignee</code>），並在 <code>WF_ttProcessSign</code> 寫入 <code>SUBMIT</code> 事件及第一關的 <code>PENDING</code>。</li>
+    </ul>
+  </li>
+  <li>更新 <code>RPT_tbReport</code>：<code>SignStatus = 'IN_PROGRESS'</code>、<code>Process_Id = WF_ttProcess.Id</code>。</li>
+</ol>
+<div class="note">
+  <b>重複送簽限制</b>：同一 <code>(ReportType, DataYear, DataMonth)</code> 同時最多只能有一筆 <code>IN_PROGRESS</code>，由部分唯一索引 <code>uq_rpt_tbreport_inprogress</code> 強制。兩人同時送出時只有一筆成功，另一筆在步驟 4 違反唯一約束，整筆交易回復，畫面應提示「同類型同年月已有簽核中的書表」。
+</div>
+
+<h3>階段 C：簽核（IN_PROGRESS）</h3>
+<ol class="steps">
+  <li>電子簽核引擎依流程定義推進各關卡；每次狀態變更交易都先以 <code>SELECT ... FOR UPDATE</code> 鎖定 <code>WF_ttProcess</code>。</li>
+  <li><b>同意</b>：還有下一關時繼續推進；最後一關同意後，流程進入結束處理（階段 D）。</li>
+  <li><b>退件</b>：一般退件（<code>REJECT</code>）或逾時退回時，流程退回 <code>Start</code>／發起人關卡，流程總狀態仍為 <code>IN_PROGRESS</code>，書表狀態也不變。發起人可以：
+    <ul>
+      <li><b>重送</b>（<code>SUBMIT</code>）：流程重新推進，但<b>書表內容不能修改</b>，因為 <code>ContentHtml</code> 送出後即為送審版本。</li>
+      <li><b>撤回</b>（<code>WITHDRAW</code>）：流程與書表都改為 <code>WITHDRAWN</code>。</li>
+    </ul>
+  </li>
+  <li>簽核過程中，<code>RPT_tbReport</code> 不會有任何異動；關卡進度與簽核意見都以 WF 執行期資料表為準。</li>
+</ol>
+
+<h3>階段 D：結案與狀態同步</h3>
+<table>
+  <tr><th>流程結果</th><th><code>WF_ttProcess</code></th><th><code>RPT_tbReport</code></th><th>後續</th></tr>
+  <tr><td>最後一關同意</td><td><code>ProcessStatus = 'APPROVED'</code>，寫入 <code>EndTime</code></td><td><code>SignStatus = 'APPROVED'</code></td><td>書表定稿。同一年月日後仍可另產生新書表送簽，不受唯一索引限制。</td></tr>
+  <tr><td>發起人撤回</td><td><code>ProcessStatus = 'WITHDRAWN'</code>，寫入 <code>EndTime</code>，未完成節點改為 <code>WITHDRAWN</code></td><td><code>SignStatus = 'WITHDRAWN'</code></td><td>如需重送，回到階段 A 產生<b>新的一筆書表</b>（新編號）。原紀錄與原流程保留作為歷程。</td></tr>
+</table>
+<p>書表狀態應在流程狀態變更的<b>同一交易</b>內同步，避免流程已結案而書表仍顯示簽核中。</p>
+
+<h2>五、規則與約束彙整</h2>
+<table>
+  <tr><th>規則</th><th>強制方式</th></tr>
+  <tr><td><code>DRAFT</code> 時 <code>Process_Id</code> 必須為 <code>NULL</code>，其他狀態必填</td><td>資料庫 <code>CHECK</code></td></tr>
+  <tr><td>一個流程只對應一份書表</td><td><code>Process_Id</code> <code>UNIQUE</code></td></tr>
+  <tr><td>同類型同年月同時只能有一筆簽核中</td><td>部分唯一索引 <code>uq_rpt_tbreport_inprogress</code></td></tr>
+  <tr><td><code>OrgCode</code> 必須等於當下專責單位代碼；<code>ReportType</code>／<code>OrgCode</code> 不可修改</td><td>trigger <code>rpt_validate_report_orgcode</code></td></tr>
+  <tr><td>書表編號不重複</td><td><code>SYS_ttIssuedSerialNumber</code> PK、<code>ReportId</code> <code>UNIQUE</code></td></tr>
+  <tr><td><code>DataMonth</code> 為 1～12</td><td>資料庫 <code>CHECK</code></td></tr>
+  <tr><td>類型須為啟用、使用者須屬專責單位</td><td>應用層</td></tr>
+  <tr><td>只有 <code>DRAFT</code> 可以重新生成；送出後 <code>ContentHtml</code> 不得修改</td><td>應用層</td></tr>
+  <tr><td>建立流程、寫入 <code>Process_Id</code>、改為 <code>IN_PROGRESS</code> 在同一交易內完成</td><td>應用層</td></tr>
+  <tr><td>撤回後重送須產生新書表</td><td>應用層</td></tr>
+</table>
+
+<h2>六、待確認事項</h2>
+<p>以下事項在目前的 schema 文件中沒有定義，實作前需要和 SA 確認：</p>
+<ol class="steps">
+  <li><b>送簽使用哪一個流程定義</b>：<code>RPT_tbReportType</code> 沒有欄位對應 <code>WF_tbDefine.DefineId</code>。需決定是每種書表類型各自指定流程、所有書表共用一個流程，或由程式碼常數決定。</li>
+  <li><b>退件後如何修正內容</b>：退件時發起人只能原內容重送或撤回。如果退件原因是數字有誤，必須撤回、修正 raw data，再產生新書表送簽。需確認這個操作方式是否符合使用單位的預期。</li>
+  <li><b>草稿佔用正式編號</b>：書表在 <code>DRAFT</code> 階段就向 <code>SYS_ttIssuedSerialNumber</code> 取得正式編號，和發號原則「草稿階段不應取得正式編號」不一致。另外，未送簽的 <code>DRAFT</code> 書表能否刪除、刪除後編號是否保留，也還沒有定義。</li>
+  <li><b>流程實例的 <code>OrgCode</code></b>：<code>WF_ttProcess</code> 取號時應使用發起人的發起部門，還是書表的專責單位代碼。</li>
+  <li><b>raw data 是否鎖定</b>：送簽後或核准後，是否還允許修改對應年月的 raw data。<code>ContentHtml</code> 是快照，修改 raw data 不會影響已送審的內容，但會造成書表和 raw data 不一致。</li>
+  <li><b>簽核中撤回</b>：流程未被退件時，發起人能否直接撤回。這取決於電子簽核模組的撤回規則；本圖只畫出退件後撤回的路徑。</li>
+</ol>
+
+</main>
+</body>
+</html>

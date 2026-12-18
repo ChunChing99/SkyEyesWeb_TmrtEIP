@@ -144,23 +144,24 @@ const MENU_VAR_NAMES = ['--menu-bg-light', '--menu-bg-dark', '--menu-hover-light
 
 type MenuVarName = (typeof MENU_VAR_NAMES)[number];
 
+/** 深色模式的選單配色固定使用 system_web 設計稿 tokens.css（app-dark 的 --c-sidebar-*），不隨 Menu 色變動 */
+const MENU_DARK = { background: '#0f1828', hover: '#172335', text: '#c9d4e1' } as const;
+
 /**
- * 側邊選單與 Header 手機版選單的底色：淺色模式直接使用設定的 Menu 色（不淡化）；深色模式使用同色系的 900 色階。
- * hover 與文字色依背景亮度自動決定（同 Header）。
+ * 側邊選單與 Header 手機版選單的底色：淺色模式直接使用設定的 Menu 色（不淡化），hover 與文字色依背景亮度自動決定（同 Header）；
+ * 深色模式固定使用 MENU_DARK。
  */
 export function computeMenuVars(menuHex: string): Record<MenuVarName, string> {
     const lightBackground = menuHex.startsWith('#') ? menuHex : `#${menuHex}`;
-    const darkBackground = generatePalette(menuHex)['900'] ?? lightBackground;
     const light = colorsOn(lightBackground);
-    const dark = colorsOn(darkBackground);
 
     return {
         '--menu-bg-light': lightBackground,
-        '--menu-bg-dark': darkBackground,
+        '--menu-bg-dark': MENU_DARK.background,
         '--menu-hover-light': light.hover,
-        '--menu-hover-dark': dark.hover,
+        '--menu-hover-dark': MENU_DARK.hover,
         '--menu-text-light': light.text,
-        '--menu-text-dark': dark.text
+        '--menu-text-dark': MENU_DARK.text
     };
 }
 
@@ -216,6 +217,13 @@ export function applyHeaderVars(headerHex: string, textHex = '') {
             style.removeProperty(name);
         }
     });
+
+    // 有自訂 Header 色時關閉預設的流動漸層（_topbar.scss），改顯示純色；未自訂則恢復漸層
+    if (vars) {
+        style.setProperty('--topbar-bg-image', 'none');
+    } else {
+        style.removeProperty('--topbar-bg-image');
+    }
 }
 
 /**

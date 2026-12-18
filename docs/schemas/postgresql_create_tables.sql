@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 61 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 68 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 模組代碼表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -23,6 +23,11 @@
 --   - 自訂首頁資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       SYS_tbCustomHomepageLayout（版型主檔） / SYS_tbCustomHomepageLayoutBlock（版型版塊對應） / SYS_tbCustomHomepageBlock（首頁功能版塊清單）
 --   - 管理員切換帳號紀錄表（設計中，尚未串接應用程式）：SYS_ttImpersonation
+--   - 選單頁面進入紀錄表（新設計，由 CmpAuth 寫入）：SYS_ttMenuAccessLog
+--   - WEB API 監控資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
+--       SYS_tbApiMonitor（WEB API 監控主檔：最後狀態快照） / SYS_ttApiMonitorLog（WEB API 執行歷程表：摘要，詳細內容存實體 LOG） /
+--       SYS_tbApiMonitorNotify（WEB API 失敗通知對象表）
+--   - 排程失敗通知對象表（新設計，DDL 已備妥，應用程式碼尚未串接）：SYS_tbScheduleNotify
 --   - 文件檔案管理資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       DOC_tbDocument / DOC_ttDocumentTag / DOC_ttDocumentVersion / DOC_ttDocumentLog / DOC_ttDocumentAttachment / DOC_ttDocumentPermission
 --   - 電子簽核資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -36,6 +41,7 @@
 --       WF_ttProcessGatewayGroup（執行期 Gateway 群組快照表） / WF_ttProcessGatewayGroupNode（執行期等待節點快照表） /
 --       WF_ttProcessNodeApprover（執行期關卡簽核規則表） /
 --       WF_ttProcessNodeAssignee（節點簽核人員表） / WF_ttProcessSign（簽核意見與紀錄表） /
+--       WF_ttProcessSignNotify（簽核知會紀錄表） /
 --       WF_tbUserCertBinding（帳號與憑證綁定表） / WF_tbAttachmentRule（附檔上傳限制表）
 --   - 知識管理資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       KM_tbCategory（知識分類表：樹狀、多層級） /
@@ -1578,7 +1584,9 @@ CREATE INDEX ix_wf_tbdefineprocess_publisheddt ON WF_tbDefineProcess (Published_
 -- 因此可表示平行分支。Gateway 群組與等待端點另由 WF_tbDefineGatewayGroup 與其子表
 -- 明確記錄；正式送出時複製至執行期群組快照表。
 -- RejectNodeCode 必須為本關卡的上游節點（自其出發沿子節點邊與合流邊可抵達本關卡），NULL 時退回 Start，由應用層驗證；
--- 退件當下目標不是有人簽的關卡（Notify/Gateway/Condition），或其規則解析為零人時，改退回 Start；
+-- 退件當下目標不是有人簽的關卡（Notify/Gateway/Condition；RejectNotify 例外），或其規則解析為零人時，改退回 Start；
+-- RejectNotify（退回知會）比照 Initiator：前進到達時不通知、直接 APPROVED；被指為退回目標而收到退件時，
+-- 知會其被知會對象（零人不通知）後 APPROVED，並從其下一節點依前進規則重新推進；
 -- 退回 Start/Initiator 時發起人已離職或停用，流程停在該關卡，由資訊部門以管理權限於後台處置；
 -- PrevNodeCode/RejectNodeCode 允許形成流程循環；是否可完成由應用層分析並提供警示，
 -- 是否發行及設計是否完整由流程設計師決定。NodeSeq 是查詢/顯示用排序快取，非無環限制。
@@ -1606,11 +1614,11 @@ CREATE TABLE WF_tbDefineNode (
     CONSTRAINT ck_wf_tbdefinenode_nodecode CHECK (NodeCode ~ '^[A-Z]{1,2}$'),
     CONSTRAINT ck_wf_tbdefinenode_nodeseq CHECK (NodeSeq > 0),
     CONSTRAINT ck_wf_tbdefinenode_nodetype
-        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End')),
+        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'RejectNotify', 'End')),
     CONSTRAINT ck_wf_tbdefinenode_approvemode
         CHECK (
             (NodeType = 'Approve' AND ApproveMode IN ('Single', 'AndSign', 'OrSign'))
-            OR (NodeType IN ('Start', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End') AND ApproveMode IS NULL)
+            OR (NodeType IN ('Start', 'Notify', 'Gateway', 'Condition', 'Initiator', 'RejectNotify', 'End') AND ApproveMode IS NULL)
         ),
     CONSTRAINT ck_wf_tbdefinenode_timeoutdays CHECK (TimeoutDays > 0),
     CONSTRAINT ck_wf_tbdefinenode_timeoutaction
@@ -1637,7 +1645,7 @@ COMMENT ON COLUMN WF_tbDefineNode.NodeName          IS '關卡顯示名稱';
 COMMENT ON COLUMN WF_tbDefineNode.PrevNodeCode      IS '上一流程節點；同一流程版本的另一個 NodeCode，起始關卡為 NULL';
 COMMENT ON COLUMN WF_tbDefineNode.RejectNodeCode    IS '退回流程節點；同一流程版本的另一個 NodeCode，必須為本關卡的上游節點（應用層於發行時驗證）；NULL 時預設退回 Start';
 COMMENT ON COLUMN WF_tbDefineNode.NodeSeq           IS '拓撲排序快取；由系統依 PrevNodeCode 與流程圖計算後填入';
-COMMENT ON COLUMN WF_tbDefineNode.NodeType          IS '設計期節點類型：Start/Approve/Notify/Gateway/Condition(條件分歧)/Initiator/End；會辦不是設計期節點，需於流程發起後以 COORDINATE 動態加入';
+COMMENT ON COLUMN WF_tbDefineNode.NodeType          IS '設計期節點類型：Start/Approve/Notify/Gateway/Condition(條件分歧)/Initiator/RejectNotify(退回知會)/End；會辦不是設計期節點，需於流程發起後以 COORDINATE 動態加入';
 COMMENT ON COLUMN WF_tbDefineNode.ApproveMode       IS '決策／過關規則；Approve 僅允許 Single/AndSign/OrSign，其他節點為 NULL';
 COMMENT ON COLUMN WF_tbDefineNode.TimeoutDays       IS '逾時天數';
 COMMENT ON COLUMN WF_tbDefineNode.TimeoutAction     IS '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR(退回 Start)/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件';
@@ -1742,7 +1750,7 @@ CREATE INDEX ix_wf_tbdefinegatewaygroupnode_node
 
 -- ----------------------------------------------------------------------------
 -- WF_tbDefineNodeApprover（流程定義關卡簽核人表）
--- 每列為流程版本特定關卡的一筆簽核對象設定；Notify 節點則用於記錄被知會對象。
+-- 每列為流程版本特定關卡的一筆簽核對象設定；Notify/RejectNotify 節點則用於記錄被知會對象（RejectNotify 僅在退件退回該節點時通知）。
 -- 版本資料的發行與修改由應用層控制；Gateway 不可配置簽核人。
 -- 每列依 ApproverType 只填該類型所需欄位（CHECK 約束）；多個對象請新增多列，由節點 ApproveMode 決定過關規則。
 -- 對象類型（ApproverType）與解析（關卡到達時，以 WF_ttProcess.InitiatorOrg_id 為發起部門，任職取當日有效者）：
@@ -1784,12 +1792,12 @@ CREATE TABLE WF_tbDefineNodeApprover (
         REFERENCES WF_tbDefineNode (DefineId, VersionNo, NodeCode)
 );
 
-COMMENT ON TABLE  WF_tbDefineNodeApprover                  IS '流程定義關卡簽核人表；Notify 節點中記錄被知會對象';
+COMMENT ON TABLE  WF_tbDefineNodeApprover                  IS '流程定義關卡簽核人表；Notify/RejectNotify 節點中記錄被知會對象';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.DefineId          IS '流程定義代碼 (PK，FK: WF_tbDefineNode.DefineId)';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.VersionNo         IS '流程版本號 (PK，FK: WF_tbDefineNode.VersionNo)';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.NodeCode          IS '關卡代碼 (PK，FK: WF_tbDefineNode.NodeCode)';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproverSeq       IS '簽核人序號 (PK)，同一關卡下由 1 起算；僅代表資料列識別，不代表簽核順序';
-COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproverType      IS '簽核（Notify 時為被知會）對象類型：USER/INITIATOR_MGR(發起人主管)/INITIATOR_UPPER_MGR(發起部門往上某級主管)/ORG_RANK(某部門職級)/ORG_MGR(某部門主管)/ORG_ALL(某部門全體)';
+COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproverType      IS '簽核（Notify/RejectNotify 時為被知會）對象類型：USER/INITIATOR_MGR(發起人主管)/INITIATOR_UPPER_MGR(發起部門往上某級主管)/ORG_RANK(某部門職級)/ORG_MGR(某部門主管)/ORG_ALL(某部門全體)';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproveUser_No    IS 'USER 時必填：指定人員 (FK: SYS_tbUser.User_No)；其他類型為 NULL';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproveOrg_id     IS 'ORG_RANK/ORG_MGR/ORG_ALL 時必填：指定部門 (FK: SYS_tbOrg.Id)，僅該部門本身、不含下層單位';
 COMMENT ON COLUMN WF_tbDefineNodeApprover.ApproveRank_id    IS 'ORG_RANK 時必填：指定職級 (FK: SYS_tcRank.Id)，完全相符';
@@ -2048,6 +2056,8 @@ COMMENT ON COLUMN WF_ttProcessFormValue.update_user  IS '更新人員';
 -- IsDigitalSignature=false、NodeStatus=APPROVED），其規則列保留作為被知會對象。退件重走時原關卡依知會節點行為
 -- 通知原簽核人後直接 APPROVED，由轉簽節點的轉簽對象簽核。
 -- Notify 節點到達時：依規則通知、不寫 PENDING、不等待，同一交易設為 APPROVED 並推進。
+-- RejectNotify 節點前進到達時不通知，直接 APPROVED 並推進；作為退件最終退回目標時，於退件交易知會其被知會對象
+-- （零人不通知、不改退回 Start），設為 APPROVED，於重設完成後依前進規則自其下一節點推進。
 -- 轉簽／前加簽／會辦節點（TRANSFER/PRE_ADD/COORDINATE）的簽核人只能同意或退件，不得轉簽、前加簽、會辦或並行加簽（應用層依 NodeType 判斷）；
 -- 條件分歧分支起點（上一關為 Condition）不得前加簽；AndSign 多人各自會辦時，新會辦節點一律插為原關卡的直接下一關，先前的會辦節點往後推；
 -- 僅 NodeType='Approve' 的關卡可發動轉簽／前加簽／會辦／並行加簽；前加簽、會辦對象須解析至少一人，並行加簽對象排除本輪既有席位後須至少一人，否則拒絕；
@@ -2078,11 +2088,11 @@ CREATE TABLE WF_ttProcessNode (
     CONSTRAINT ck_wf_ttprocessnode_nodecode CHECK (NodeCode ~ '^[A-Z]{1,2}$'),
     CONSTRAINT ck_wf_ttprocessnode_nodeseq CHECK (NodeSeq > 0),
     CONSTRAINT ck_wf_ttprocessnode_nodetype
-        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End', 'PRE_ADD', 'COORDINATE', 'TRANSFER')),
+        CHECK (NodeType IN ('Start', 'Approve', 'Notify', 'Gateway', 'Condition', 'Initiator', 'RejectNotify', 'End', 'PRE_ADD', 'COORDINATE', 'TRANSFER')),
     CONSTRAINT ck_wf_ttprocessnode_approvemode
         CHECK (
             (NodeType IN ('Approve', 'PRE_ADD', 'COORDINATE', 'TRANSFER') AND ApproveMode IN ('Single', 'AndSign', 'OrSign'))
-            OR (NodeType IN ('Start', 'Notify', 'Gateway', 'Condition', 'Initiator', 'End') AND ApproveMode IS NULL)
+            OR (NodeType IN ('Start', 'Notify', 'Gateway', 'Condition', 'Initiator', 'RejectNotify', 'End') AND ApproveMode IS NULL)
         ),
     CONSTRAINT ck_wf_ttprocessnode_timeoutdays CHECK (TimeoutDays > 0),
     CONSTRAINT ck_wf_ttprocessnode_timeoutaction
@@ -2107,9 +2117,9 @@ COMMENT ON COLUMN WF_ttProcessNode.Id               IS '所屬流程實例鍵 (P
 COMMENT ON COLUMN WF_ttProcessNode.NodeCode         IS '關卡代碼 (PK)；簽核發起前複製自 WF_tbDefineNode.NodeCode，執行期動態插入的關卡則另行產生新代碼，格式同樣為 A~ZZ';
 COMMENT ON COLUMN WF_ttProcessNode.NodeName         IS '關卡顯示名稱（複製自樣板，或加簽/會辦時填入）';
 COMMENT ON COLUMN WF_ttProcessNode.PrevNodeCode     IS '上一流程節點；同一流程實例的另一個 NodeCode，起始關卡為 NULL；多個節點可共用同一父節點形成平行分支';
-COMMENT ON COLUMN WF_ttProcessNode.RejectNodeCode   IS '退回流程節點；同一流程實例的另一個 NodeCode；複製自樣板；加簽/會辦/轉簽插入的動態節點沿用原節點的 RejectNodeCode；必須為本關卡的上游節點（應用層驗證）；NULL 時預設退回 Start；退件當下目標不是有人簽的關卡（如已轉簽改為 Notify、Gateway、Condition）時改退回 Start';
+COMMENT ON COLUMN WF_ttProcessNode.RejectNodeCode   IS '退回流程節點；同一流程實例的另一個 NodeCode；複製自樣板；加簽/會辦/轉簽插入的動態節點沿用原節點的 RejectNodeCode；必須為本關卡的上游節點（應用層驗證）；NULL 時預設退回 Start；退件當下目標不是有人簽的關卡（如已轉簽改為 Notify、Gateway、Condition）時改退回 Start；RejectNotify 例外，知會後從其下一節點重新推進';
 COMMENT ON COLUMN WF_ttProcessNode.NodeSeq          IS '拓撲排序快取；由系統依 PrevNodeCode 與流程圖計算後填入';
-COMMENT ON COLUMN WF_ttProcessNode.NodeType         IS '節點行為／流程控制類型；設計期快照為 Start/Approve/Notify/Gateway/Condition/Initiator/End，執行期動態插入的前加簽/會辦（取代原後加簽）/轉簽另為 PRE_ADD/COORDINATE/TRANSFER（並行加簽不插入新關卡，無對應值）';
+COMMENT ON COLUMN WF_ttProcessNode.NodeType         IS '節點行為／流程控制類型；設計期快照為 Start/Approve/Notify/Gateway/Condition/Initiator/RejectNotify/End，執行期動態插入的前加簽/會辦（取代原後加簽）/轉簽另為 PRE_ADD/COORDINATE/TRANSFER（並行加簽不插入新關卡，無對應值）';
 COMMENT ON COLUMN WF_ttProcessNode.ApproveMode      IS '決策／過關規則；Approve/PRE_ADD/COORDINATE/TRANSFER 僅允許 Single/AndSign/OrSign，其他節點為 NULL';
 COMMENT ON COLUMN WF_ttProcessNode.TimeoutDays      IS '逾時天數（複製自樣板，或加簽/會辦動作指定）';
 COMMENT ON COLUMN WF_ttProcessNode.TimeoutAction    IS '逾時處理類型：NULL(不動作)/RETURN_TO_INITIATOR(退回 Start)/FORWARD_TO_SUPERIOR/AUTO_APPROVE_NEXT；NULL 時逾時不自動處理、不寫入 TIMEOUT 事件';
@@ -2265,7 +2275,7 @@ COMMENT ON TABLE  WF_ttProcessNodeApprover                 IS '執行期關卡�
 COMMENT ON COLUMN WF_ttProcessNodeApprover.Id              IS '所屬流程實例鍵 (PK，與 NodeCode 組成 FK: WF_ttProcessNode.(Id, NodeCode))';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.NodeCode        IS '關卡代碼 (PK)';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproverSeq     IS '規則序號 (PK)，同一關卡下由 1 起算；僅代表資料列識別，不代表簽核順序；樣板規則沿用原序號，執行期新增者接續取號';
-COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproverType      IS '簽核（Notify 時為被知會）對象類型：USER/INITIATOR_MGR(發起人主管)/INITIATOR_UPPER_MGR(發起部門往上某級主管)/ORG_RANK(某部門職級)/ORG_MGR(某部門主管)/ORG_ALL(某部門全體)';
+COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproverType      IS '簽核（Notify/RejectNotify 時為被知會）對象類型：USER/INITIATOR_MGR(發起人主管)/INITIATOR_UPPER_MGR(發起部門往上某級主管)/ORG_RANK(某部門職級)/ORG_MGR(某部門主管)/ORG_ALL(某部門全體)';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveUser_No    IS 'USER 時必填：指定人員 (FK: SYS_tbUser.User_No)；其他類型為 NULL';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveOrg_id     IS 'ORG_RANK/ORG_MGR/ORG_ALL 時必填：指定部門 (FK: SYS_tbOrg.Id)，僅該部門本身、不含下層單位';
 COMMENT ON COLUMN WF_ttProcessNodeApprover.ApproveRank_id    IS 'ORG_RANK 時必填：指定職級 (FK: SYS_tcRank.Id)，完全相符';
@@ -2515,6 +2525,100 @@ CREATE UNIQUE INDEX ux_wf_ttprocesssign_submit_once
 CREATE INDEX ix_wf_ttprocesssign_approveuserno ON WF_ttProcessSign (ApproveUser_No);
 CREATE INDEX ix_wf_ttprocesssign_originalapproveuserno ON WF_ttProcessSign (OriginalApproveUser_No);
 CREATE INDEX ix_wf_ttprocesssign_status        ON WF_ttProcessSign (SignStatus);
+
+-- ----------------------------------------------------------------------------
+-- WF_ttProcessSignNotify（簽核知會紀錄表）
+-- 簽核人在簽核關卡執行簽核動作時手動指定知會對象，隨該筆簽核動作於同一交易寫入（先寫 WF_ttProcessSign，再寫本表）。
+-- 可附帶知會的動作：ActorType = USER 且 SignStatus 為 APPROVE/REJECT/TRANSFER/ADD_SIGN/COORDINATE（跨表條件，由應用層驗證）；
+-- PENDING/SUBMIT/PARALLEL_ADD、系統與 ADMIN 事件不得附帶知會。
+-- 知會不影響簽核關卡：被知會人不寫入 WF_ttProcessNodeAssignee、不寫入 PENDING，關卡完成判斷不讀取本表。
+-- 確認：只有被知會人本人可確認，不經 SYS_tbDelegate；確認時寫入 ConfirmTime（資料庫時間）並可一併寫入 ConfirmComment。
+-- NotifyContent 為知會當下的處置快照（主旨、關卡、處置、意見、處置人、時間、退回目標、處置後流程狀態），於簽核動作與流程推進後組成；
+-- 表單內容不重複保存，以 FK 關聯 WF_ttProcessSign.FormSnapshot 取得。
+-- 異動限制（trigger）：禁止 DELETE；PK、NotifyNameSnapshot、NotifyContent、insert_* 不可修改；ConfirmTime 只能由 NULL 改為有值一次，
+-- 已確認後 ConfirmTime/ConfirmComment 不可再變更。退件重走、撤回或結案時知會列不刪除、不作廢，未確認者仍可確認。
+-- 被知會人須能檢視該流程實例，應用層檢視權限須納入 NotifyUser_No。
+-- ----------------------------------------------------------------------------
+CREATE TABLE WF_ttProcessSignNotify (
+    Id                 varchar(40)  NOT NULL,
+    NodeCode           varchar(20)  NOT NULL,
+    RoundId            varchar(20)  NOT NULL,
+    SignSeq            integer      NOT NULL,
+    NotifyUser_No      varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    NotifyNameSnapshot varchar(100),
+    NotifyContent      jsonb        NOT NULL,
+    ConfirmTime        timestamptz,
+    ConfirmComment     varchar(500),
+    update_dt          timestamp,
+    update_user        varchar(20),
+    insert_dt          timestamp    NOT NULL DEFAULT now(),
+    insert_user        varchar(20),
+    PRIMARY KEY (Id, NodeCode, RoundId, SignSeq, NotifyUser_No),
+    CONSTRAINT ck_wf_ttprocesssignnotify_notifycontent
+        CHECK (jsonb_typeof(NotifyContent) = 'object'),
+    CONSTRAINT ck_wf_ttprocesssignnotify_confirmcomment
+        CHECK (ConfirmComment IS NULL OR ConfirmTime IS NOT NULL),
+    CONSTRAINT fk_wf_ttprocesssignnotify_sign
+        FOREIGN KEY (Id, NodeCode, RoundId, SignSeq)
+        REFERENCES WF_ttProcessSign (Id, NodeCode, RoundId, SignSeq)
+);
+
+COMMENT ON TABLE  WF_ttProcessSignNotify                    IS '簽核知會紀錄表；簽核人於人工簽核動作時手動指定知會對象，同一交易寫入；不影響簽核關卡；只有被知會人本人可確認（不經代理），ConfirmTime 只能由 NULL 改為有值一次，禁止 DELETE';
+COMMENT ON COLUMN WF_ttProcessSignNotify.Id                 IS '所屬流程實例鍵 (PK，與 NodeCode, RoundId, SignSeq 組成 FK: WF_ttProcessSign)';
+COMMENT ON COLUMN WF_ttProcessSignNotify.NodeCode           IS '關卡代碼 (PK)';
+COMMENT ON COLUMN WF_ttProcessSignNotify.RoundId            IS '簽核動作所屬的關卡輪次編號 (PK)，與 WF_ttProcessSign.RoundId 同值';
+COMMENT ON COLUMN WF_ttProcessSignNotify.SignSeq            IS '發出知會的簽核動作流水號 (PK)；該動作須為 USER 的 APPROVE/REJECT/TRANSFER/ADD_SIGN/COORDINATE（應用層驗證）';
+COMMENT ON COLUMN WF_ttProcessSignNotify.NotifyUser_No      IS '被知會人帳號 (PK，FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN WF_ttProcessSignNotify.NotifyNameSnapshot IS '知會當下被知會人顯示名稱快照';
+COMMENT ON COLUMN WF_ttProcessSignNotify.NotifyContent      IS '知會內容快照 (JSON 物件)：知會當下的主旨、關卡、處置、意見、處置人、時間、退回目標及處置後流程狀態；寫入後不可修改；表單內容以 WF_ttProcessSign.FormSnapshot 取得';
+COMMENT ON COLUMN WF_ttProcessSignNotify.ConfirmTime        IS '被知會人確認時間；NULL 代表尚未確認；只能由 NULL 改為有值一次';
+COMMENT ON COLUMN WF_ttProcessSignNotify.ConfirmComment     IS '確認留言；僅能於確認時一併寫入，ConfirmTime 為 NULL 時必須為 NULL；確認後不可變更';
+COMMENT ON COLUMN WF_ttProcessSignNotify.update_dt          IS '更新時間';
+COMMENT ON COLUMN WF_ttProcessSignNotify.update_user        IS '更新人員；確認時為被知會人本人帳號';
+COMMENT ON COLUMN WF_ttProcessSignNotify.insert_dt          IS '新增時間';
+COMMENT ON COLUMN WF_ttProcessSignNotify.insert_user        IS '新增人員';
+
+CREATE OR REPLACE FUNCTION wf_guard_processsignnotify_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'WF_ttProcessSignNotify 知會紀錄不允許 DELETE';
+    END IF;
+
+    IF NEW.Id                 IS DISTINCT FROM OLD.Id
+       OR NEW.NodeCode           IS DISTINCT FROM OLD.NodeCode
+       OR NEW.RoundId            IS DISTINCT FROM OLD.RoundId
+       OR NEW.SignSeq            IS DISTINCT FROM OLD.SignSeq
+       OR NEW.NotifyUser_No      IS DISTINCT FROM OLD.NotifyUser_No
+       OR NEW.NotifyNameSnapshot IS DISTINCT FROM OLD.NotifyNameSnapshot
+       OR NEW.NotifyContent      IS DISTINCT FROM OLD.NotifyContent
+       OR NEW.insert_dt          IS DISTINCT FROM OLD.insert_dt
+       OR NEW.insert_user        IS DISTINCT FROM OLD.insert_user THEN
+        RAISE EXCEPTION 'WF_ttProcessSignNotify 只允許確認，不允許修改知會對象或新增資訊';
+    END IF;
+
+    IF OLD.ConfirmTime IS NOT NULL AND (
+           NEW.ConfirmTime    IS DISTINCT FROM OLD.ConfirmTime
+        OR NEW.ConfirmComment IS DISTINCT FROM OLD.ConfirmComment) THEN
+        RAISE EXCEPTION 'WF_ttProcessSignNotify 已確認的知會不可再變更確認時間或留言';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_wf_ttprocesssignnotify_guard
+BEFORE UPDATE OR DELETE ON WF_ttProcessSignNotify
+FOR EACH ROW
+EXECUTE FUNCTION wf_guard_processsignnotify_change();
+
+-- 我的待確認知會
+CREATE INDEX ix_wf_ttprocesssignnotify_pending
+        ON WF_ttProcessSignNotify (NotifyUser_No)
+        WHERE ConfirmTime IS NULL;
+CREATE INDEX ix_wf_ttprocesssignnotify_notifyuserno ON WF_ttProcessSignNotify (NotifyUser_No);
 
 -- ----------------------------------------------------------------------------
 -- WF_tbUserCertBinding（帳號與憑證綁定表）
@@ -3446,6 +3550,32 @@ CREATE INDEX ix_sys_ttlog_systemtime ON SYS_ttLog (SystemTime);
 CREATE INDEX ix_sys_ttlog_api        ON SYS_ttLog (Api);
 
 -- ----------------------------------------------------------------------------
+-- SYS_ttMenuAccessLog（選單頁面進入紀錄表）
+-- ----------------------------------------------------------------------------
+-- 前端路由守衛每次切換頁面呼叫 CmpAuth，權限驗證通過且 path 比對到 SYS_tbMenu
+-- 時寫入一列，供統計各功能使用狀況。append-only、不去重。
+-- MenuId／User_No 為邏輯關聯，不建立實體 FK，選單或帳號刪除後紀錄仍保留。
+CREATE TABLE SYS_ttMenuAccessLog (
+    Id          bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    MenuId      integer      NOT NULL,
+    Path        varchar(50)  NOT NULL,
+    User_No     varchar(20)  NOT NULL,
+    AccessTime  timestamptz  NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE  SYS_ttMenuAccessLog             IS '選單頁面進入紀錄表';
+COMMENT ON COLUMN SYS_ttMenuAccessLog.Id          IS '流水號 (PK)';
+COMMENT ON COLUMN SYS_ttMenuAccessLog.MenuId      IS '選單id；邏輯參照 SYS_tbMenu.Id，未建立實體 FK';
+COMMENT ON COLUMN SYS_ttMenuAccessLog.Path        IS '進入時的頁面路徑快照';
+COMMENT ON COLUMN SYS_ttMenuAccessLog.User_No     IS '帳號；邏輯參照 SYS_tbUser.User_No，未建立實體 FK';
+COMMENT ON COLUMN SYS_ttMenuAccessLog.AccessTime  IS '進入時間';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_sys_ttmenuaccesslog_menuid_time ON SYS_ttMenuAccessLog (MenuId, AccessTime);
+CREATE INDEX ix_sys_ttmenuaccesslog_userno_time ON SYS_ttMenuAccessLog (User_No, AccessTime);
+CREATE INDEX ix_sys_ttmenuaccesslog_time        ON SYS_ttMenuAccessLog (AccessTime);
+
+-- ----------------------------------------------------------------------------
 -- SYS_ttToken（Token管理表）
 -- ----------------------------------------------------------------------------
 CREATE TABLE SYS_ttToken (
@@ -3530,6 +3660,7 @@ CREATE TABLE SYS_tbSchedule (
     LastRunTime                timestamp,
     LastRunResult              varchar(10),
     LastRunMessage             text,
+    ConsecutiveFailCount       integer      NOT NULL DEFAULT 0,
     LockedBy                   varchar(100),
     LockedUntil                timestamp,
     CreateDate                 timestamp    NOT NULL DEFAULT now(),
@@ -3540,7 +3671,8 @@ CREATE TABLE SYS_tbSchedule (
     CONSTRAINT ck_sys_tbschedule_policy    CHECK (MultipleInstancePolicy IN ('IGNORE_NEW', 'PARALLEL')),
     CONSTRAINT ck_sys_tbschedule_timelimit CHECK (ExecutionTimeLimitMinutes IS NULL OR ExecutionTimeLimitMinutes > 0),
     CONSTRAINT ck_sys_tbschedule_restart   CHECK (RestartCount >= 0 AND (RestartCount = 0 OR RestartIntervalMinutes > 0)),
-    CONSTRAINT ck_sys_tbschedule_result    CHECK (LastRunResult IS NULL OR LastRunResult IN ('RUNNING', 'SUCCESS', 'FAIL', 'TIMEOUT'))
+    CONSTRAINT ck_sys_tbschedule_result    CHECK (LastRunResult IS NULL OR LastRunResult IN ('RUNNING', 'SUCCESS', 'FAIL', 'TIMEOUT')),
+    CONSTRAINT ck_sys_tbschedule_failcount CHECK (ConsecutiveFailCount >= 0)
 );
 
 COMMENT ON TABLE  SYS_tbSchedule                           IS '排程工作表（仿 Windows 工作排程器的工作）';
@@ -3558,6 +3690,7 @@ COMMENT ON COLUMN SYS_tbSchedule.ForceRun                  IS '立即執行旗�
 COMMENT ON COLUMN SYS_tbSchedule.LastRunTime               IS '上次執行開始時間';
 COMMENT ON COLUMN SYS_tbSchedule.LastRunResult             IS '上次執行結果：RUNNING／SUCCESS／FAIL／TIMEOUT';
 COMMENT ON COLUMN SYS_tbSchedule.LastRunMessage            IS '上次執行訊息（失敗時為錯誤訊息）';
+COMMENT ON COLUMN SYS_tbSchedule.ConsecutiveFailCount      IS '連續失敗次數：最終結果 FAIL／TIMEOUT 加一、SUCCESS 歸零，SKIPPED 與重試中失敗不計；供 SYS_tbScheduleNotify 判斷通知';
 COMMENT ON COLUMN SYS_tbSchedule.LockedBy                  IS '目前執行中的主機／程序識別（IGNORE_NEW 避免重複執行）';
 COMMENT ON COLUMN SYS_tbSchedule.LockedUntil               IS '執行鎖到期時間；逾時視為異常中斷，可被接手';
 COMMENT ON COLUMN SYS_tbSchedule.CreateDate                IS '新增時間';
@@ -3648,9 +3781,169 @@ COMMENT ON COLUMN SYS_ttScheduleLog.Message      IS '執行結果或錯誤訊息
 CREATE INDEX ix_sys_ttschedulelog_task_start ON SYS_ttScheduleLog (TaskName, StartTime);
 CREATE INDEX ix_sys_ttschedulelog_starttime  ON SYS_ttScheduleLog (StartTime);
 
+-- ----------------------------------------------------------------------------
+-- SYS_tbScheduleNotify（排程失敗通知對象表）
+-- ----------------------------------------------------------------------------
+-- 一對多的單一人員（只限 SYS_tbUser）；連續失敗次數剛好等於 FailThreshold 時通知，
+-- 同一段連續失敗對同一人只通知一次。通知管道由應用層決定，發送結果只寫實體 LOG。
+CREATE TABLE SYS_tbScheduleNotify (
+    TaskName       varchar(50)  NOT NULL REFERENCES SYS_tbSchedule (TaskName) ON DELETE CASCADE,
+    User_No        varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    FailThreshold  integer      NOT NULL DEFAULT 3,
+    NotifyRecovery varchar(1)   NOT NULL DEFAULT 'N',
+    Enabled        varchar(1)   NOT NULL DEFAULT 'Y',
+    CreateDate     timestamptz  NOT NULL DEFAULT now(),
+    UpdateDate     timestamptz  NOT NULL DEFAULT now(),
+    PRIMARY KEY (TaskName, User_No),
+    CONSTRAINT ck_sys_tbschedulenotify_threshold CHECK (FailThreshold >= 1),
+    CONSTRAINT ck_sys_tbschedulenotify_recovery  CHECK (NotifyRecovery IN ('Y', 'N')),
+    CONSTRAINT ck_sys_tbschedulenotify_enabled   CHECK (Enabled IN ('Y', 'N'))
+);
+
+COMMENT ON TABLE  SYS_tbScheduleNotify                IS '排程失敗通知對象表（連續失敗達門檻時通知的人員）';
+COMMENT ON COLUMN SYS_tbScheduleNotify.TaskName       IS '工作名稱 (PK，FK: SYS_tbSchedule.TaskName)';
+COMMENT ON COLUMN SYS_tbScheduleNotify.User_No        IS '通知對象帳號 (PK，FK: SYS_tbUser.User_No)；帳號停用時不發送';
+COMMENT ON COLUMN SYS_tbScheduleNotify.FailThreshold  IS '連續失敗達幾次時通知（>= 1）；可依人員設定不同門檻逐級通報';
+COMMENT ON COLUMN SYS_tbScheduleNotify.NotifyRecovery IS '已發過失敗通知後，恢復成功時是否再通知一次 (Y/N)';
+COMMENT ON COLUMN SYS_tbScheduleNotify.Enabled        IS '是否啟用 (Y/N)';
+COMMENT ON COLUMN SYS_tbScheduleNotify.CreateDate     IS '新增時間';
+COMMENT ON COLUMN SYS_tbScheduleNotify.UpdateDate     IS '最後異動時間';
+
+CREATE INDEX ix_sys_tbschedulenotify_userno ON SYS_tbScheduleNotify (User_No);
+
 -- 由 BackGroundSettings.json 遷移的初始資料：每天 00:15 執行
 INSERT INTO SYS_tbSchedule (TaskName, Description, Enabled, HandlerName)
 VALUES ('TaskDeleteLog', '清理過期 log 檔', 'N', 'TaskDeleteLog');
 
 INSERT INTO SYS_tbScheduleTrigger (TaskName, TriggerSeq, TriggerType, StartBoundary, EndBoundary, RecurEvery, NextRunTime)
 VALUES ('TaskDeleteLog', 1, 'DAILY', '2026-01-01 00:15:00', '2050-10-01 18:00:00', 1, '2026-10-16 00:15:00');
+
+
+-- ============================================================================
+-- WEB API 監控資料表
+-- ============================================================================
+-- 監控本系統對外提供的 WEB API，只記錄實際呼叫結果（不做主動健康檢查）。
+-- Request／Response body、Header、stack trace 只寫實體 LOG 檔
+-- （log/yyyyMMdd/{Api}/yyyyMMddHHmmssffff.log），資料庫只存摘要與 LOG 檔路徑。
+
+-- ----------------------------------------------------------------------------
+-- SYS_tbApiMonitor（WEB API 監控主檔）
+-- ----------------------------------------------------------------------------
+-- 每支被監控的 API 一列；Last* 欄位為最後一次呼叫的快照，供平台列表直接顯示。
+CREATE TABLE SYS_tbApiMonitor (
+    Api                      varchar(100) NOT NULL PRIMARY KEY,
+    ApiName                  varchar(100) NOT NULL,
+    Description              varchar(200),
+    ModuleCode               varchar(10),
+    HttpMethod               varchar(10),
+    Route                    varchar(200),
+    Enabled                  varchar(1)   NOT NULL DEFAULT 'Y',
+    Ord                      integer      NOT NULL DEFAULT 0,
+    LastCallTime             timestamptz,
+    LastStatus               varchar(10),
+    LastHttpStatus           smallint,
+    LastReturnNumber         varchar(5),
+    LastDurationMs           integer,
+    LastMessage              varchar(500),
+    LastSuccessTime          timestamptz,
+    ConsecutiveFailCount     integer      NOT NULL DEFAULT 0,
+    CreateDate               timestamptz  NOT NULL DEFAULT now(),
+    UpdateDate               timestamptz  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_sys_tbapimonitor_enabled    CHECK (Enabled IN ('Y', 'N')),
+    CONSTRAINT ck_sys_tbapimonitor_method     CHECK (HttpMethod IS NULL OR HttpMethod IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
+    CONSTRAINT ck_sys_tbapimonitor_laststatus CHECK (LastStatus IS NULL OR LastStatus IN ('SUCCESS', 'FAIL')),
+    CONSTRAINT ck_sys_tbapimonitor_duration   CHECK (LastDurationMs IS NULL OR LastDurationMs >= 0),
+    CONSTRAINT ck_sys_tbapimonitor_failcount  CHECK (ConsecutiveFailCount >= 0)
+);
+
+COMMENT ON TABLE  SYS_tbApiMonitor                         IS 'WEB API 監控主檔（本系統對外提供的 API）';
+COMMENT ON COLUMN SYS_tbApiMonitor.Api                     IS 'API 識別名稱 (PK)；同程式記錄 LOG 使用的 api 名稱（SYS_ttLog.Api、實體 LOG 目錄名稱）';
+COMMENT ON COLUMN SYS_tbApiMonitor.ApiName                 IS '顯示名稱';
+COMMENT ON COLUMN SYS_tbApiMonitor.Description             IS '說明';
+COMMENT ON COLUMN SYS_tbApiMonitor.ModuleCode              IS '所屬模組；邏輯參照 SYS_tcModule.Code，未建立實體 FK';
+COMMENT ON COLUMN SYS_tbApiMonitor.HttpMethod              IS 'GET／POST／PUT／PATCH／DELETE，僅供顯示';
+COMMENT ON COLUMN SYS_tbApiMonitor.Route                   IS 'API 路由，僅供顯示';
+COMMENT ON COLUMN SYS_tbApiMonitor.Enabled                 IS '是否監控 (Y/N)；N 時不寫歷程、不更新快照';
+COMMENT ON COLUMN SYS_tbApiMonitor.Ord                     IS '排序';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastCallTime            IS '最後呼叫時間（請求開始時間）';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastStatus              IS '最後狀態：SUCCESS／FAIL';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastHttpStatus          IS '最後回傳的 HTTP 狀態碼';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastReturnNumber        IS '最後回傳的業務狀態代碼（同 SYS_ttLog.ReturnNumber）';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastDurationMs          IS '最後一次處理耗時（毫秒）';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastMessage             IS '最後訊息摘要';
+COMMENT ON COLUMN SYS_tbApiMonitor.LastSuccessTime         IS '最後成功時間';
+COMMENT ON COLUMN SYS_tbApiMonitor.ConsecutiveFailCount    IS '連續失敗次數；成功時歸零';
+COMMENT ON COLUMN SYS_tbApiMonitor.CreateDate              IS '新增時間';
+COMMENT ON COLUMN SYS_tbApiMonitor.UpdateDate              IS '最後異動時間（設定異動或快照更新）';
+
+-- ----------------------------------------------------------------------------
+-- SYS_ttApiMonitorLog（WEB API 執行歷程表）
+-- ----------------------------------------------------------------------------
+-- 每次呼叫結束時寫入一列（append-only），與主檔快照更新在同一交易；
+-- 寫入失敗不影響 API 回應。依 RequestTime 由排程定期清理。
+CREATE TABLE SYS_ttApiMonitorLog (
+    Id            bigint        GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    Api           varchar(100)  NOT NULL REFERENCES SYS_tbApiMonitor (Api),
+    RequestTime   timestamptz   NOT NULL DEFAULT now(),
+    DurationMs    integer,
+    Status        varchar(10)   NOT NULL,
+    HttpStatus    smallint,
+    ReturnNumber  varchar(5),
+    Message       varchar(500),
+    ClientIp      inet,
+    CallerId      varchar(50),
+    HostName      varchar(100),
+    TraceId       varchar(50),
+    LogFile       varchar(260),
+    CONSTRAINT ck_sys_ttapimonitorlog_status   CHECK (Status IN ('SUCCESS', 'FAIL')),
+    CONSTRAINT ck_sys_ttapimonitorlog_duration CHECK (DurationMs IS NULL OR DurationMs >= 0)
+);
+
+COMMENT ON TABLE  SYS_ttApiMonitorLog              IS 'WEB API 執行歷程表（摘要；詳細內容存實體 LOG 檔）';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.Id           IS '流水號 (PK)';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.Api          IS 'API 識別名稱 (FK: SYS_tbApiMonitor.Api)';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.RequestTime  IS '請求開始時間';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.DurationMs   IS '處理耗時（毫秒）';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.Status       IS 'SUCCESS（HTTP 2xx 且業務代碼成功）／FAIL';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.HttpStatus   IS '回傳的 HTTP 狀態碼';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.ReturnNumber IS '回傳的業務狀態代碼（同 SYS_ttLog.ReturnNumber）';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.Message      IS '訊息摘要（超過長度截斷，完整內容見實體 LOG）';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.ClientIp     IS '呼叫端來源 IP';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.CallerId     IS '呼叫端識別（外部系統代碼、API Key 名稱或帳號）；不存金鑰或 Token';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.HostName     IS '處理請求的主機／程序識別';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.TraceId      IS '關聯識別碼，同一值寫入實體 LOG 供搜尋';
+COMMENT ON COLUMN SYS_ttApiMonitorLog.LogFile      IS '實體 LOG 檔相對路徑；未寫實體 LOG 時為 NULL';
+
+CREATE INDEX ix_sys_ttapimonitorlog_api_time  ON SYS_ttApiMonitorLog (Api, RequestTime);
+CREATE INDEX ix_sys_ttapimonitorlog_time      ON SYS_ttApiMonitorLog (RequestTime);
+CREATE INDEX ix_sys_ttapimonitorlog_fail_time ON SYS_ttApiMonitorLog (RequestTime) WHERE Status = 'FAIL';
+
+-- ----------------------------------------------------------------------------
+-- SYS_tbApiMonitorNotify（WEB API 失敗通知對象表）
+-- ----------------------------------------------------------------------------
+-- 一對多的單一人員（只限 SYS_tbUser）；連續失敗次數剛好等於 FailThreshold 時通知，
+-- 同一段連續失敗對同一人只通知一次。通知管道由應用層決定，發送結果只寫實體 LOG。
+CREATE TABLE SYS_tbApiMonitorNotify (
+    Api            varchar(100) NOT NULL REFERENCES SYS_tbApiMonitor (Api) ON DELETE CASCADE,
+    User_No        varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    FailThreshold  integer      NOT NULL DEFAULT 3,
+    NotifyRecovery varchar(1)   NOT NULL DEFAULT 'N',
+    Enabled        varchar(1)   NOT NULL DEFAULT 'Y',
+    CreateDate     timestamptz  NOT NULL DEFAULT now(),
+    UpdateDate     timestamptz  NOT NULL DEFAULT now(),
+    PRIMARY KEY (Api, User_No),
+    CONSTRAINT ck_sys_tbapimonitornotify_threshold CHECK (FailThreshold >= 1),
+    CONSTRAINT ck_sys_tbapimonitornotify_recovery  CHECK (NotifyRecovery IN ('Y', 'N')),
+    CONSTRAINT ck_sys_tbapimonitornotify_enabled   CHECK (Enabled IN ('Y', 'N'))
+);
+
+COMMENT ON TABLE  SYS_tbApiMonitorNotify                IS 'WEB API 失敗通知對象表（連續失敗達門檻時通知的人員）';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.Api            IS 'API 識別名稱 (PK，FK: SYS_tbApiMonitor.Api)';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.User_No        IS '通知對象帳號 (PK，FK: SYS_tbUser.User_No)；帳號停用時不發送';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.FailThreshold  IS '連續失敗達幾次時通知（>= 1）；可依人員設定不同門檻逐級通報';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.NotifyRecovery IS '已發過失敗通知後，恢復成功時是否再通知一次 (Y/N)';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.Enabled        IS '是否啟用 (Y/N)';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.CreateDate     IS '新增時間';
+COMMENT ON COLUMN SYS_tbApiMonitorNotify.UpdateDate     IS '最後異動時間';
+
+CREATE INDEX ix_sys_tbapimonitornotify_userno ON SYS_tbApiMonitorNotify (User_No);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 排程執行紀錄（SYS_ttScheduleLog）。指定 taskName 時只顯示該工作（工作內容的「歷程記錄」頁籤），否則可依工作篩選。
-// EndTime 為 NULL 而 Worker 已無此執行個體者（停止服務時中斷）顯示為「異常中斷」。
+// EndTime 為 NULL 而 Worker 已無此執行個體者（應用程式停止／重啟時中斷）顯示為「異常中斷」。
 import { ABORTED_RESULT, fmtDuration, LOG_TRIGGER_TYPES, RUN_RESULTS, ScheduleDemoService, type LogStatus, type LogTriggerType, type SysScheduleLog } from '@/pages/SYS/sysScheduleDemoService';
 import { computed, ref, watch } from 'vue';
 
@@ -90,11 +90,8 @@ const logs = computed(() => {
         </Column>
         <Column header="訊息" style="min-width: 18rem">
             <template #body="{ data }">
-                <span class="text-sm" :class="{ 'text-red-500': data.Status === 'FAIL' }">{{ data.Message ?? (ScheduleDemoService.isAborted(data) ? '服務停止時中斷，EndTime 為 NULL' : '') }}</span>
+                <span class="text-sm" :class="{ 'text-red-500': data.Status === 'FAIL' }">{{ data.Message ?? (ScheduleDemoService.isAborted(data) ? '應用程式停止時中斷，EndTime 為 NULL' : '') }}</span>
             </template>
-        </Column>
-        <Column header="主機" style="min-width: 8rem">
-            <template #body="{ data }"><span class="font-mono text-xs text-muted-color">{{ data.HostName }}</span></template>
         </Column>
     </DataTable>
 </template>

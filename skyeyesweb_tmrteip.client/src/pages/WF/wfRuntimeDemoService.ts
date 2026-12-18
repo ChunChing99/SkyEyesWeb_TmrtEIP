@@ -7,6 +7,8 @@
 // 以及依 SYS_tbDelegate 判斷代理簽核（ApproveUser_No＝代理人、OriginalApproveUser_No＝被代理人）。
 // 動態動作：轉簽（TRANSFER）、前加簽（PRE_ADD／ADD_SIGN 事件）、會辦（COORDINATE，取代原後加簽）、並行加簽（PARALLEL_ADD），
 // 僅 Approve 關卡可發動；轉簽／前加簽／會辦節點的簽核人只能同意或退件。
+// 知會（WF_ttProcessSignNotify）：簽核人於同意／退件／轉簽／前加簽／會辦時手動指定知會對象，隨簽核動作一併寫入，
+// NotifyContent 保存處置後的快照；被知會人不是簽核席位，不影響關卡，只有本人可確認（不經代理）。
 // 簡化處：簽核對象沿用樣板 DEMO 的「角色／人員」二擇一（正式版為 ApproverType 六種類型），動態動作的對象僅能指定人員、
 // 角色成員以 DEMO 對照表解析、僅支援單層代理、未實作逾時排程、數位簽章略過。
 // 目前不串接後端，所有異動只存在前端記憶體中，重新整理頁面即還原。
@@ -145,6 +147,7 @@ export interface WfProcess {
     Approvers: WfProcessNodeApprover[];
     Assignees: WfProcessNodeAssignee[];
     Signs: WfProcessSign[];
+    Notifies: WfProcessSignNotify[];
 }
 
 /** WF_ttProcessFormValue */
@@ -217,6 +220,47 @@ export interface WfProcessSign {
     SignTime: string;
     TimeoutAction: TimeoutAction | null;
     RejectToNodeCode: string | null;
+}
+
+/** 可附帶知會的簽核動作（ActorType = USER，回應 PENDING 的人工簽核動作） */
+export const NOTIFY_SIGN_STATUSES: SignStatus[] = ['APPROVE', 'REJECT', 'TRANSFER', 'ADD_SIGN', 'COORDINATE'];
+
+/** WF_ttProcessSignNotify.NotifyContent：知會當下案件如何被處置的快照（寫入後不可修改；表單內容以 WF_ttProcessSign.FormSnapshot 取得） */
+export interface WfNotifyContent {
+    Subject: string;
+    NodeName: string;
+    SignStatus: SignStatus;
+    SignStatusText: string;
+    SignComment: string | null;
+    ActorName: string;
+    OriginalApproverName: string;
+    SignTime: string;
+    /** 退件／前加簽時的目標關卡 */
+    RejectToNodeName: string | null;
+    /** 處置後的流程狀態 */
+    ProcessStatus: ProcessStatus;
+    ProcessStatusText: string;
+    /** 處置後目前待處理的關卡 */
+    CurrentNodeNames: string[];
+}
+
+/** WF_ttProcessSignNotify：簽核人隨簽核動作手動指定的知會對象；不影響簽核關卡 */
+export interface WfProcessSignNotify {
+    Id: string;
+    NodeCode: string;
+    RoundId: string;
+    SignSeq: number;
+    NotifyUser_No: string;
+    NotifyNameSnapshot: string | null;
+    NotifyContent: WfNotifyContent;
+    /** NULL＝尚未確認；只能由 NULL 改為有值一次 */
+    ConfirmTime: string | null;
+    /** 僅能於確認時一併寫入 */
+    ConfirmComment: string | null;
+    update_dt: string | null;
+    update_user: string | null;
+    insert_dt: string;
+    insert_user: string;
 }
 
 /** SYS_tbDelegate：代理人設定 */
@@ -505,6 +549,51 @@ function addSign(
     };
     p.Signs.push(row);
     return row;
+}
+
+/**
+ * 知會（WF_ttProcessSignNotify）：與簽核動作同一交易，在簽核動作寫入並完成流程推進之後寫入，
+ * 讓 NotifyContent 記錄處置後的流程狀態。被知會人不寫入 WF_ttProcessNodeAssignee／PENDING，不影響簽核關卡。
+ */
+function attachNotifies(p: WfProcess, sign: WfProcessSign, users: string[]) {
+    const list = [...new Set(users)];
+    if (!list.length) return;
+    if (sign.ActorType !== 'USER' || !NOTIFY_SIGN_STATUSES.includes(sign.SignStatus)) throw new WfRuleError('此簽核動作不可附帶知會');
+    const invalid = list.filter((u) => !demoUser(u));
+    if (invalid.length) throw new WfRuleError(`知會對象不存在：${invalid.join('、')}`);
+    const nodeName = (code: string | null) => (code ? (nodeOf(p, code)?.NodeName ?? code) : null);
+    const content: WfNotifyContent = {
+        Subject: p.Subject,
+        NodeName: nodeName(sign.NodeCode)!,
+        SignStatus: sign.SignStatus,
+        SignStatusText: SIGN_STATUS[sign.SignStatus].label,
+        SignComment: sign.SignComment,
+        ActorName: sign.ActorNameSnapshot ?? userName(sign.ApproveUser_No),
+        OriginalApproverName: userName(sign.OriginalApproveUser_No),
+        SignTime: sign.SignTime,
+        RejectToNodeName: nodeName(sign.RejectToNodeCode),
+        ProcessStatus: p.ProcessStatus,
+        ProcessStatusText: PROCESS_STATUS[p.ProcessStatus].label,
+        CurrentNodeNames: p.Nodes.filter((n) => n.NodeStatus === 'PENDING' && isHumanNode(n.NodeType)).map((n) => n.NodeName)
+    };
+    const t = now();
+    list.forEach((u) =>
+        p.Notifies.push({
+            Id: p.Id,
+            NodeCode: sign.NodeCode,
+            RoundId: sign.RoundId,
+            SignSeq: sign.SignSeq,
+            NotifyUser_No: u,
+            NotifyNameSnapshot: userName(u),
+            NotifyContent: { ...content, CurrentNodeNames: [...content.CurrentNodeNames] },
+            ConfirmTime: null,
+            ConfirmComment: null,
+            update_dt: null,
+            update_user: null,
+            insert_dt: t,
+            insert_user: sign.ApproveUser_No!
+        })
+    );
 }
 
 /** 最新一輪中尚未被回應的 PENDING（較早輪次的 PENDING 一律失效） */
@@ -926,14 +1015,15 @@ function seed(s: RuntimeState) {
         svc.saveDraft(p.Id, user, { Subject: subject, Content: content, InitiatorOrg_id: demoUser(user)!.Org_id, values });
         return p;
     };
-    const sign = (p: WfProcess, code: string, seat: string, comment: string | null = null, actor = seat) => svc.approve(p.Id, code, seat, actor, comment);
+    const sign = (p: WfProcess, code: string, seat: string, comment: string | null = null, actor = seat, notify: string[] = []) => svc.approve(p.Id, code, seat, actor, comment, notify);
 
     // S1 王小明 請假：已核准（核准後知會人資）
     at(20, '09:10');
     let p = create(leave, 'E10021', '特休假 2 天（家庭旅遊）', leaveValues('ANNUAL', -17, 16, '陳怡君', '家庭旅遊'));
     svc.submit(p.Id, 'E10021');
     at(19, '10:25');
-    sign(p, 'C', 'E30008', '准假，請做好工作交接。');
+    // 核准時知會職務代理人陳怡君（尚未確認）
+    sign(p, 'C', 'E30008', '准假，請做好工作交接。', 'E30008', ['E10035']);
 
     // S7 王小明 請假：送出後撤回
     at(10, '14:00');
@@ -968,7 +1058,13 @@ function seed(s: RuntimeState) {
     at(8, '13:40');
     sign(p, 'E', 'E50003');
     at(7, '10:15');
-    svc.reject(p.Id, 'F', 'E10021', 'E10021', '規格與資訊處標準機型不符，請改選標準機型並更新報價單。');
+    // 退件時知會已同意的課長張家瑋，張家瑋隔天確認並留言
+    svc.reject(p.Id, 'F', 'E10021', 'E10021', '規格與資訊處標準機型不符，請改選標準機型並更新報價單。', ['E30008']);
+    at(7, '14:30');
+    {
+        const r = p.Signs.filter((x) => x.SignStatus === 'REJECT').at(-1)!;
+        svc.confirmNotify(p.Id, r, 'E30008', '了解，重送後我會再確認一次。');
+    }
     at(6, '11:00');
     svc.resubmit(p.Id, 'E20012', purchaseValues('教育訓練用筆電 2 台（標準機型）', 62000, 'N', ['HW'], '新人教育訓練教室使用；已改選資訊處標準機型。', '報價單_v2.pdf'), '已改為標準機型並更新報價單。');
     at(5, '09:30');
@@ -1203,7 +1299,8 @@ export const WfRuntimeDemoService = {
             GatewayGroups: [],
             Approvers: [],
             Assignees: [],
-            Signs: []
+            Signs: [],
+            Notifies: []
         });
         return s.processes[s.processes.length - 1]!;
     },
@@ -1337,27 +1434,29 @@ export const WfRuntimeDemoService = {
     },
 
     /** 同意：Single／OrSign 一人同意即完成（其餘席位系統 SKIP），AndSign 需全員同意 */
-    approve(id: string, code: string, seat: string, actor: string, comment: string | null) {
+    approve(id: string, code: string, seat: string, actor: string, comment: string | null, notifyUsers: string[] = []) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         const pending = WfRuntimeDemoService._checkSeat(p, code, seat, actor);
-        addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'APPROVE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null });
+        const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'APPROVE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null });
         completeIfDone(p, n, `或簽已由 ${userName(seat)} 同意，系統跳過`);
+        attachNotifies(p, sign, notifyUsers);
     },
 
     /** 退件：退回最終目標並依重設範圍重走 */
-    reject(id: string, code: string, seat: string, actor: string, comment: string | null) {
+    reject(id: string, code: string, seat: string, actor: string, comment: string | null, notifyUsers: string[] = []) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         if (!comment?.trim()) throw new WfRuleError('退件請填寫意見');
         const pending = WfRuntimeDemoService._checkSeat(p, code, seat, actor);
         const target = resolveRejectTarget(p, n);
-        addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'REJECT', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment, RejectToNodeCode: target.NodeCode });
+        const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'REJECT', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment, RejectToNodeCode: target.NodeCode });
         rollback(p, target, n);
+        attachNotifies(p, sign, notifyUsers);
     },
 
     /** 轉簽：原關卡改為知會並完成，於其下游插入 TRANSFER 節點由轉簽對象簽核 */
-    transfer(id: string, code: string, seat: string, actor: string, toUser: string, comment: string | null) {
+    transfer(id: string, code: string, seat: string, actor: string, toUser: string, comment: string | null, notifyUsers: string[] = []) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         if (!WfRuntimeDemoService.canTransfer(p, code)) throw new WfRuleError('僅原始審核關卡、且本輪只有一位簽核人時可轉簽（轉簽／前加簽／會辦關卡只能同意或退件）');
@@ -1365,7 +1464,7 @@ export const WfRuntimeDemoService = {
         if (!demoUser(toUser)) throw new WfRuleError('轉簽對象不存在');
         const pending = WfRuntimeDemoService._checkSeat(p, code, seat, actor);
         const ts = fmtSeconds(nowDate());
-        addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'TRANSFER', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, SignTime: ts });
+        const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'TRANSFER', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, SignTime: ts });
 
         const newCode = nextNodeCode(p);
         const t = now();
@@ -1397,13 +1496,14 @@ export const WfRuntimeDemoService = {
         const node = mustNode(p, newCode);
         openRound(p, node, [toUser]);
         updateCurrent(p, newCode);
+        attachNotifies(p, sign, notifyUsers);
     },
 
     /**
      * 前加簽：A-B → (加簽)-A-B。同一交易先插入加簽節點（取 A 原 PrevNodeCode，A 改指向加簽節點），
      * 再由 A 寫入 ADD_SIGN（RejectToNodeCode＝加簽節點），並依退件規則退回加簽節點；加簽完成後 A 以新一輪重新簽核。
      */
-    preAdd(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null) {
+    preAdd(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null, notifyUsers: string[] = []) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         if (!WfRuntimeDemoService.canExtend(p, code)) throw new WfRuleError('轉簽、前加簽、會辦關卡只能同意或退件');
@@ -1419,16 +1519,17 @@ export const WfRuntimeDemoService = {
         users.forEach((u, i) => p.Approvers.push({ ...newApprover(i + 1), ApproveUser_No: u, NodeCode: newCode, Source: 'PRE_ADD', IsActive: true, insert_dt: ts, insert_user: actor }));
         recalcSeq(p);
         // 2. 再寫 ADD_SIGN 事件
-        addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'ADD_SIGN', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, RejectToNodeCode: newCode, SignTime: ts });
+        const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'ADD_SIGN', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, RejectToNodeCode: newCode, SignTime: ts });
         // 3. 依退件第 1～6 步退回加簽節點（A 本輪其他未回應的 PENDING 由系統 WITHDRAW 關閉）
         rollback(p, mustNode(p, newCode), n, `${userName(seat)} 前加簽，系統結束本輪其他待簽`);
+        attachNotifies(p, sign, notifyUsers);
     },
 
     /**
      * 會辦（取代原後加簽）：A-B → A-(會辦)-B。COORDINATE 視同該席位同意；新會辦節點一律為 A 的直接下一關，
      * 先前的會辦節點往後推；A 為合流等待節點時等待清單改為會辦節點。
      */
-    coordinate(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null) {
+    coordinate(id: string, code: string, seat: string, actor: string, targets: string[], mode: ApproveMode, comment: string | null, notifyUsers: string[] = []) {
         const p = mustProcess(id);
         const n = mustNode(p, code);
         if (!WfRuntimeDemoService.canExtend(p, code)) throw new WfRuleError('轉簽、前加簽、會辦關卡只能同意或退件');
@@ -1442,9 +1543,10 @@ export const WfRuntimeDemoService = {
         p.Nodes.push(dynamicNode(newCode, `會辦－${n.NodeName}`, 'COORDINATE', code, n, users.length > 1 ? mode : 'Single'));
         users.forEach((u, i) => p.Approvers.push({ ...newApprover(i + 1), ApproveUser_No: u, NodeCode: newCode, Source: 'COORDINATE', IsActive: true, insert_dt: ts, insert_user: actor }));
         recalcSeq(p);
-        addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'COORDINATE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, SignTime: ts });
+        const sign = addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'COORDINATE', ActorType: 'USER', ApproveUser_No: actor, OriginalApproveUser_No: seat, PendingSignSeq: pending.SignSeq, SignComment: comment || null, SignTime: ts });
         // 視同同意：A 依 ApproveMode 判斷是否完成；未完成（AndSign 尚有他人未簽）時會辦節點維持 WAITING
         completeIfDone(p, n, `或簽已由 ${userName(seat)} 會辦（視同同意），系統跳過`);
+        attachNotifies(p, sign, notifyUsers);
     },
 
     /**
@@ -1467,6 +1569,24 @@ export const WfRuntimeDemoService = {
         const t = now();
         users.forEach((u) => p.Assignees.push({ NodeCode: code, RoundId: pending.RoundId, ApproveUser_No: u, insert_dt: t }));
         users.forEach((u) => addSign(p, { NodeCode: code, RoundId: pending.RoundId, SignStatus: 'PENDING', ActorType: 'SYSTEM', OriginalApproveUser_No: u }));
+    },
+
+    /** 某筆簽核動作附帶的知會列 */
+    notifiesOf(p: WfProcess, sign: WfProcessSign): WfProcessSignNotify[] {
+        return p.Notifies.filter((x) => x.NodeCode === sign.NodeCode && x.RoundId === sign.RoundId && x.SignSeq === sign.SignSeq);
+    },
+
+    /** 被知會人確認：只有本人可確認（不經 SYS_tbDelegate），每列只能確認一次，留言僅能於確認時寫入 */
+    confirmNotify(id: string, key: Pick<WfProcessSignNotify, 'NodeCode' | 'RoundId' | 'SignSeq'>, user: string, comment: string | null) {
+        const p = mustProcess(id);
+        const row = p.Notifies.find((x) => x.NodeCode === key.NodeCode && x.RoundId === key.RoundId && x.SignSeq === key.SignSeq && x.NotifyUser_No === user);
+        if (!row) throw new WfRuleError('只有被知會人本人可以確認');
+        if (row.ConfirmTime) throw new WfRuleError('此知會已確認，不可再變更');
+        const t = fmtSeconds(nowDate());
+        row.ConfirmTime = t;
+        row.ConfirmComment = comment?.trim() || null;
+        row.update_dt = t;
+        row.update_user = user;
     },
 
     /** 轉簽／前加簽／會辦／並行加簽事件所指定的對象（顯示用） */

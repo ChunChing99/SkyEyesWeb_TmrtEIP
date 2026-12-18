@@ -1,12 +1,10 @@
 {
     "version": 1,
     "preset": "Aura",
-    "primary": "#009ef1",
+    "primary": "#006296",
     "surface": "#64748b",
     "content": "#64748b",
-    "menu": "#e8eaeb",
-    "header": "#66c605",
-    "headerText": "#ffffff",
+    "menu": "#ffffff",
     "menuMode": "static",
     "darkTheme": false
 }

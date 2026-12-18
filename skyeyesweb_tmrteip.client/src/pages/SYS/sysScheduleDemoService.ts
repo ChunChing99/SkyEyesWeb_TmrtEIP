@@ -2,13 +2,18 @@
 // 型別欄位名稱直接對應 docs/schemas/database_schema.md「排程資料表」：
 //   SYS_tbSchedule（工作）／SYS_tbScheduleTrigger（觸發程序，一對多）／SYS_ttScheduleLog（執行紀錄）。
 // 資料表 CHECK 約束在 validateSchedule／validateTrigger 以前端程式模擬，違反時丟出 ScheduleRuleError。
-// BackgroundWorker 以「模擬時鐘」每分鐘輪詢一次：
+// 載入時以內部模擬的 BackgroundWorker 產生 4 天的執行歷程（每分鐘輪詢一次，含一次部署重啟與一段郵件伺服器故障）；
+// 頁面不提供快轉或模擬故障，時間固定在種子資料的「現在」。內部模擬的輪詢流程：
 //   領取 NextRunTime 已到的觸發程序（樂觀更新）→ 依 MultipleInstancePolicy 搶鎖 → 執行 Handler → 回填紀錄與 LastRunResult；
 //   失敗時依 RestartCount／RestartIntervalMinutes 重試（RETRY）；Worker 啟動時處理 STARTUP 觸發與錯過的排程（MISSED）；
 //   ForceRun='Y' 不受 NextRunTime 限制，下一次輪詢即以 MANUAL 執行。
 // Handler 的執行時間與成功率為假資料（固定亂數種子，每次重新整理結果相同）。
+// 失敗通知（SYS_tbScheduleNotify）：一次執行的最終結果（重試用盡後）為 FAIL／TIMEOUT 時 ConsecutiveFailCount 加一、SUCCESS 歸零，
+//   SKIPPED 與重試中的失敗不計；連續失敗次數剛好等於門檻時通知（規則見 sysFailNotifyDemo.ts）。
+//   通知發送結果不存資料庫（只寫實體 LOG），DEMO 保留在記憶體供畫面查看。
 // 目前不串接後端，所有異動只存在前端記憶體中，重新整理頁面即還原。
 
+import { evaluateFailNotify, validateFailNotifies, type FailNotifyDecision, type FailNotifyKind, type FailNotifyRule } from '@/pages/SYS/sysFailNotifyDemo';
 import { ref } from 'vue';
 
 //#region 列舉（對應資料表 CHECK 約束）
@@ -42,7 +47,7 @@ export const RUN_RESULTS: Record<LogStatus, { label: string; severity: Severity;
     SKIPPED: { label: '略過', severity: 'secondary', icon: 'pi pi-forward' }
 };
 
-/** 執行紀錄 EndTime 為 NULL、但 Worker 已無此執行個體（停止服務時中斷）時的顯示 */
+/** 執行紀錄 EndTime 為 NULL、但 Worker 已無此執行個體（應用程式停止／重啟時中斷）時的顯示 */
 export const ABORTED_RESULT = { label: '異常中斷', severity: 'contrast' as Severity, icon: 'pi pi-exclamation-triangle' };
 
 export const LOG_TRIGGER_TYPES: Record<LogTriggerType, { label: string; severity: Severity }> = {
@@ -82,6 +87,8 @@ export interface SysSchedule {
     LastRunTime: string | null;
     LastRunResult: RunResult | null;
     LastRunMessage: string | null;
+    /** 連續失敗次數：最終結果 FAIL／TIMEOUT 加一、SUCCESS 歸零 */
+    ConsecutiveFailCount: number;
     LockedBy: string | null;
     LockedUntil: string | null;
     CreateDate: string;
@@ -119,6 +126,23 @@ export interface SysScheduleLog {
     EndTime: string | null;
     Status: LogStatus;
     Message: string | null;
+}
+
+/** SYS_tbScheduleNotify：排程失敗通知對象，PK (TaskName, User_No) */
+export interface SysScheduleNotify extends FailNotifyRule {
+    TaskName: string;
+    CreateDate: string;
+    UpdateDate: string;
+}
+
+/** 通知發送結果（不存資料庫，只寫實體 LOG；DEMO 保留在記憶體） */
+export interface ScheduleNotifySent extends FailNotifyDecision {
+    Id: number;
+    Time: string;
+    TaskName: string;
+    Kind: FailNotifyKind;
+    /** 觸發當下的連續失敗次數（恢復通知為歸零前的次數） */
+    FailCount: number;
 }
 
 /** 新增／修改工作時頁面送出的資料（執行狀態欄位由 Worker 維護，不可由畫面修改） */
@@ -440,7 +464,10 @@ export function validateSchedule(d: ScheduleDraft, isNew: boolean, existing: str
     else if (!/^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(d.TaskName)) e.TaskName = '以英文字母開頭，只能使用英數字與底線，最多 50 字';
     else if (isNew && existing.includes(d.TaskName)) e.TaskName = '工作名稱已存在（PK）';
     if ((d.Description ?? '').length > 200) e.Description = '工作說明最多 200 字';
-    if (!d.HandlerName) e.HandlerName = '請選擇動作';
+    if (!d.HandlerName) e.HandlerName = '請輸入動作（Handler 方法名稱）';
+    else if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(d.HandlerName)) e.HandlerName = '須為方法名稱：英文字母或底線開頭，只能使用英數字與底線，最多 100 字';
+    // 實際系統由後端以反射確認方法存在；DEMO 以已知 Handler 清單模擬
+    else if (!handlerOf(d.HandlerName)) e.HandlerName = `找不到 Handler「${d.HandlerName}」，BackgroundWorker 沒有此方法`;
     if (d.Parameters) {
         try {
             const v: unknown = JSON.parse(d.Parameters);
@@ -504,7 +531,7 @@ function normalizeTrigger(t: TriggerDraft): TriggerDraft {
 
 //#region 狀態（模擬後端資料庫與 BackgroundWorker）
 
-/** 執行中的 Handler（只存在 Worker 記憶體，停止服務即消失） */
+/** 執行中的 Handler（只存在 Worker 記憶體，應用程式停止即消失） */
 interface ActiveRun {
     logId: number;
     taskName: string;
@@ -533,6 +560,10 @@ interface ScheduleState {
     schedules: SysSchedule[];
     triggers: SysScheduleTrigger[];
     logs: SysScheduleLog[];
+    notifies: SysScheduleNotify[];
+    sent: ScheduleNotifySent[];
+    /** DEMO：模擬故障中的工作（每次執行都失敗） */
+    outage: string[];
     active: ActiveRun[];
     pending: PendingStart[];
     rngSeed: number;
@@ -553,6 +584,9 @@ const state: ScheduleState = {
     schedules: [],
     triggers: [],
     logs: [],
+    notifies: [],
+    sent: [],
+    outage: [],
     active: [],
     pending: [],
     rngSeed: 20261216
@@ -618,8 +652,9 @@ function startRun(p: PendingStart, atMs: number) {
         params = {};
     }
     const [dMin, dMax] = h?.durationSec ?? [1, 5];
-    const fail = !h || rnd() < h.failRate;
-    const message = !h ? `System.MissingMethodException: 找不到 Handler「${s.HandlerName}」` : fail ? (h.failMessages[int(rnd, 0, h.failMessages.length - 1)] ?? '執行失敗') : h.successMessage(rnd, params);
+    const outage = state.outage.includes(s.TaskName);
+    const fail = !h || outage || rnd() < h.failRate;
+    const message = !h ? `System.MissingMethodException: 找不到 Handler「${s.HandlerName}」` : outage ? 'System.Net.Sockets.SocketException (10061): 無法連線，因為目標電腦拒絕連線。（模擬故障）' : fail ? (h.failMessages[int(rnd, 0, h.failMessages.length - 1)] ?? '執行失敗') : h.successMessage(rnd, params);
     const log = addLog({ TaskName: s.TaskName, TriggerSeq: p.triggerSeq, TriggerType: p.type, Attempt: p.attempt, HostName: state.hostName, StartTime: fmtSeconds(at), EndTime: null, Status: 'RUNNING', Message: null });
     s.LastRunTime = fmtDateTime(at);
     s.LastRunResult = 'RUNNING';
@@ -656,7 +691,25 @@ function finishRun(r: ActiveRun, endMs: number, status: RunResult, message: stri
         s.LockedUntil = null;
     }
     if (status === 'FAIL' && r.attempt <= s.RestartCount && s.RestartIntervalMinutes) {
+        // 重試中的失敗不計入連續失敗次數，以重試用盡後的最終結果為準
         state.pending.push({ taskName: s.TaskName, triggerSeq: null, type: 'RETRY', attempt: r.attempt + 1, atMs: endMs + s.RestartIntervalMinutes * MIN });
+        return;
+    }
+    const time = fmtSeconds(endMs);
+    if (status === 'SUCCESS') {
+        const prev = s.ConsecutiveFailCount;
+        s.ConsecutiveFailCount = 0;
+        if (prev > 0) notifyAll(s.TaskName, 'RECOVERY', prev, time);
+    } else {
+        s.ConsecutiveFailCount++;
+        notifyAll(s.TaskName, 'FAIL', s.ConsecutiveFailCount, time);
+    }
+}
+
+/** 依 SYS_tbScheduleNotify 發送失敗／恢復通知（通知失敗不影響排程結果） */
+function notifyAll(taskName: string, kind: FailNotifyKind, count: number, time: string) {
+    for (const d of evaluateFailNotify(state.notifies.filter((n) => n.TaskName === taskName), kind, count)) {
+        state.sent.push({ Id: (state.sent.at(-1)?.Id ?? 0) + 1, Time: time, TaskName: taskName, Kind: kind, FailCount: count, ...d });
     }
 }
 
@@ -729,7 +782,7 @@ function workerStartup(atMs: number) {
     poll(atMs);
 }
 
-/** Worker 停止：執行中的 Handler 被中斷（紀錄 EndTime 維持 NULL、鎖留到 LockedUntil 逾時才可被接手），排定的重試／延遲一併遺失 */
+/** Worker 隨應用程式停止（部署、IIS 回收、伺服器重開）：執行中的 Handler 被中斷（紀錄 EndTime 維持 NULL、鎖留到 LockedUntil 逾時才可被接手），排定的重試／延遲一併遺失 */
 function workerShutdown() {
     state.workerRunning = false;
     state.active = [];
@@ -772,6 +825,7 @@ function sched(p: Partial<SysSchedule> & Pick<SysSchedule, 'TaskName' | 'Descrip
         LastRunTime: null,
         LastRunResult: null,
         LastRunMessage: null,
+        ConsecutiveFailCount: 0,
         LockedBy: null,
         LockedUntil: null,
         CreateDate: '2026-11-02 10:00',
@@ -814,6 +868,16 @@ function seed() {
         trig({ TaskName: 'DataMigration', TriggerSeq: 1, TriggerType: 'ONCE', StartBoundary: d(-3, '22:00') })
     ];
     for (const t of state.triggers) t.NextRunTime = nullableFmt(computeNextRun(t, begin - 1));
+    const nt = (TaskName: string, User_No: string, FailThreshold: number, NotifyRecovery: 'Y' | 'N'): SysScheduleNotify => ({ TaskName, User_No, FailThreshold, NotifyRecovery, Enabled: 'Y', CreateDate: '2026-11-02 10:00', UpdateDate: '2026-11-02 10:00' });
+    state.notifies = [
+        nt('TaskDeleteLog', 'E10021', 1, 'Y'),
+        nt('CalReminder', 'E10021', 3, 'Y'),
+        nt('CalReminder', 'E10035', 6, 'N'),
+        nt('SyncHrOrg', 'E10021', 1, 'Y'),
+        nt('SyncHrOrg', 'E50003', 1, 'N'),
+        nt('DocIndexRebuild', 'E10035', 2, 'Y'),
+        nt('RptQuarterClose', 'E20012', 1, 'Y')
+    ];
 
     // 4 天前啟動服務 → 跑到 2 天前 08:30 停機（模擬部署更新），停機 1 小時後重新啟動 → 跑到現在
     workerStartup(begin);
@@ -822,6 +886,10 @@ function seed() {
     workerShutdown();
     advance(60);
     workerStartup(state.clock);
+    // 45 分鐘前起，行事曆提醒寄送的郵件伺服器連不上（模擬故障）：每次重試用盡後連續失敗，達門檻時通知
+    const outageMs = nowMs - 45 * MIN;
+    advance((outageMs - state.clock) / MIN);
+    state.outage = ['CalReminder'];
     advance((nowMs - state.clock) / MIN);
     state.clock = nowMs;
 }
@@ -839,6 +907,8 @@ export interface ScheduleRow extends SysSchedule {
     /** ForceRun='Y' 尚未被 Worker 領取 */
     forcePending: boolean;
     logCount: number;
+    /** 啟用中的通知對象人數 */
+    notifyCount: number;
 }
 
 /** 讀取版本號：在 computed 中呼叫以便資料異動時重新計算 */
@@ -858,7 +928,8 @@ function listRows(): ScheduleRow[] {
             nextRunTime: next,
             runningCount: state.active.filter((a) => a.taskName === s.TaskName).length,
             forcePending: s.ForceRun === 'Y',
-            logCount: state.logs.filter((l) => l.TaskName === s.TaskName).length
+            logCount: state.logs.filter((l) => l.TaskName === s.TaskName).length,
+            notifyCount: state.notifies.filter((n) => n.TaskName === s.TaskName && n.Enabled === 'Y').length
         };
     });
 }
@@ -938,7 +1009,40 @@ export const ScheduleDemoService = {
         if (state.active.some((a) => a.taskName === name)) throw new ScheduleRuleError('工作執行中，無法刪除');
         state.schedules = state.schedules.filter((s) => s.TaskName !== name);
         state.triggers = state.triggers.filter((t) => t.TaskName !== name);
+        state.notifies = state.notifies.filter((n) => n.TaskName !== name);
+        state.outage = state.outage.filter((x) => x !== name);
         bump();
+    },
+
+    //#endregion
+
+    //#region 失敗通知對象（SYS_tbScheduleNotify，ON DELETE CASCADE）
+
+    notifies(name: string): SysScheduleNotify[] {
+        track();
+        return state.notifies.filter((n) => n.TaskName === name).map((n) => ({ ...n }));
+    },
+
+    /** 以畫面上的清單整批取代該工作的通知對象（與工作存檔同一交易） */
+    saveNotifies(name: string, rules: FailNotifyRule[]) {
+        mustSchedule(name);
+        const err = validateFailNotifies(rules);
+        if (err) throw new ScheduleRuleError(err);
+        const t = nowStr();
+        const old = state.notifies.filter((n) => n.TaskName === name);
+        state.notifies = state.notifies.filter((n) => n.TaskName !== name);
+        for (const r of rules) {
+            const prev = old.find((o) => o.User_No === r.User_No);
+            const same = prev && prev.FailThreshold === r.FailThreshold && prev.NotifyRecovery === r.NotifyRecovery && prev.Enabled === r.Enabled;
+            state.notifies.push({ TaskName: name, ...r, CreateDate: prev?.CreateDate ?? t, UpdateDate: prev && same ? prev.UpdateDate : t });
+        }
+        bump();
+    },
+
+    /** 通知發送結果（新到舊；實際系統只寫實體 LOG） */
+    sent(): ScheduleNotifySent[] {
+        track();
+        return state.sent.map((x) => ({ ...x })).reverse();
     },
 
     //#endregion
@@ -981,47 +1085,6 @@ export const ScheduleDemoService = {
     },
 
     //#endregion
-
-    //#region Worker 控制（DEMO 模擬時鐘）
-
-    startWorker() {
-        ensureSeed();
-        if (state.workerRunning) return;
-        workerStartup(state.clock);
-        bump();
-    },
-
-    stopWorker() {
-        if (!state.workerRunning) return;
-        workerShutdown();
-        bump();
-    },
-
-    /** 快轉模擬時鐘 */
-    advance(minutes: number) {
-        ensureSeed();
-        advance(minutes);
-        bump();
-    },
-
-    /** 快轉到下一次有工作要執行或結束的時間點 */
-    advanceToNextEvent(): number {
-        ensureSeed();
-        const times: number[] = [];
-        if (state.workerRunning) {
-            for (const t of state.triggers) {
-                if (t.Enabled === 'Y' && t.NextRunTime && findSchedule(t.TaskName)?.Enabled === 'Y') times.push(ms(t.NextRunTime));
-            }
-            for (const r of state.active) times.push(Math.min(r.endMs, r.timeoutMs ?? Infinity));
-            for (const p of state.pending) times.push(p.atMs);
-            if (state.schedules.some((s) => s.ForceRun === 'Y')) times.push(state.clock);
-        }
-        const next = times.filter((x) => x > state.clock - MIN).sort((a, b) => a - b)[0];
-        const minutes = next === undefined ? 60 : Math.max(1, Math.ceil((next - state.clock) / MIN));
-        advance(minutes);
-        bump();
-        return minutes;
-    }
 
     //#endregion
 };

@@ -10,6 +10,16 @@
     padding: 0 2rem;
     background-color: var(--topbar-bg);
     /*
+     * 比照 system_web 設計稿 .topbar：92° 綠↔藍流動漸層（花紋重複一次、寬度 200%，平移一個週期即無縫循環）。
+     * 主題設定器有指定 Header 色時，applyHeaderVars 會把 --topbar-bg-image 設為 none，改顯示純色。
+     */
+    background-image: var(
+        --topbar-bg-image,
+        linear-gradient(92deg, var(--topbar-grad-a) 0%, var(--topbar-grad-b) 25%, var(--topbar-grad-a) 50%, var(--topbar-grad-b) 75%, var(--topbar-grad-a) 100%)
+    );
+    background-size: 200% 100%;
+    animation: topbar-flow 18s linear infinite;
+    /*
      * 在 Header 範圍內改寫文字與 hover 變數，讓 .layout-topbar-action、Tailwind text-color / bg-emphasis 跟著 Header 色。
      * --topbar-* 定義在 :root（_light/_dark.scss），此處只引用、不回頭參照被改寫的變數，避免循環。
      * Popover / Menu 會掛到 body，不受影響，維持全站 overlay 樣式。
@@ -22,6 +32,18 @@
     transition: left var(--layout-section-transition-duration);
     display: flex;
     align-items: center;
+
+    /* 底部品牌漸層線：呼應 Logo 綠→藍 */
+    &::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 3px;
+        background: var(--topbar-brand-line);
+        pointer-events: none;
+    }
 
     .layout-topbar-logo-container {
         width: 20rem;
@@ -103,6 +125,21 @@
     .layout-config-menu {
         display: flex;
         gap: 1rem;
+    }
+}
+
+@keyframes topbar-flow {
+    from {
+        background-position: 100% 0;
+    }
+    to {
+        background-position: 0% 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .layout-topbar {
+        animation: none;
     }
 }
 

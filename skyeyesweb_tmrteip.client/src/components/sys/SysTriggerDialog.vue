@@ -216,7 +216,7 @@ function save() {
             <div class="rounded-border bg-surface-50 dark:bg-surface-800 p-4 text-sm">
                 <div class="font-medium mb-1"><i class="pi pi-info-circle mr-1"></i>{{ summary || '請選擇開始時間' }}</div>
                 <template v-if="form.TriggerType !== 'STARTUP' && !Object.keys(errors).length">
-                    <div class="text-muted-color mb-1">接下來的執行時間（依模擬時鐘 {{ fmtDateTime(clock) }}）：</div>
+                    <div class="text-muted-color mb-1">接下來的執行時間（自 {{ fmtDateTime(clock) }} 起）：</div>
                     <div v-if="preview.length" class="flex flex-wrap gap-2">
                         <Tag v-for="p in preview" :key="p" :value="fmtDateTime(p)" severity="secondary" />
                     </div>

@@ -23,6 +23,7 @@
     "primevue": "^4.5.5",
     "sweetalert2": "^11.26.25",
     "tailwindcss-primeui": "^0.6.0",
+    "three": "^0.187.0",
     "vue": "^3.5.40",
     "vue-router": "^4.6.4",
     "zod": "^4.4.3"

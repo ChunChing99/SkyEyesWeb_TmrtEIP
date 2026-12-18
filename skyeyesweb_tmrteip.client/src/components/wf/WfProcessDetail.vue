@@ -4,6 +4,8 @@
 //   簽核人／代理人 ─ 同意、退件（退回目標依 RejectNodeCode 解析）；僅 Approve 關卡另可轉簽（僅單人關卡）、
 //                    前加簽（條件分歧分支起點除外）、會辦（視同同意）、並行加簽；轉簽／前加簽／會辦節點只能同意或退件
 //   發起人       ─ 編輯草稿、退件後修改重送（交由 WfApplyEditor）、撤回簽核中流程
+//   知會         ─ 簽核人於同意／退件／轉簽／前加簽／會辦時可手動指定知會對象（WF_ttProcessSignNotify），隨簽核動作一併送出；
+//                  並行加簽不可附帶知會。知會不影響簽核關卡；簽核歷程列出各知會對象的確認狀態，被知會人本人可於此確認並留言（不經代理）
 import WfProcessForm from '@/components/wf/WfProcessForm.vue';
 import { APPROVE_MODES, USER_OPTIONS, type ApproveMode } from '@/pages/WF/wfDemoService';
 import {
@@ -20,6 +22,7 @@ import {
     userName,
     type WfProcessNode,
     type WfProcessSign,
+    type WfProcessSignNotify,
     type WfTodo
 } from '@/pages/WF/wfRuntimeDemoService';
 import { useConfirm } from 'primevue/useconfirm';
@@ -54,6 +57,16 @@ const transferTo = ref<string | null>(null);
 const extTargets = ref<string[]>([]);
 const extApproveMode = ref<ApproveMode>('AndSign');
 const actionError = ref('');
+/** 是否知會：預設不勾選、隱藏知會對象；取消勾選時清空已加入的對象 */
+const notifyEnabled = ref(false);
+/** 知會對象（WF_ttProcessSignNotify.NotifyUser_No）：隨本次簽核動作一併送出，不影響簽核關卡 */
+const notifyUsers = ref<string[]>([]);
+/** 待加入的知會對象（比照行事曆自訂群組「選擇人員＋加入」） */
+const newNotify = ref<string | null>(null);
+/** 知會確認中的列與留言；需宣告在下方 immediate watch 之前 */
+const confirmKey = ref('');
+const confirmComment = ref('');
+const confirmError = ref('');
 /** 簽核歷程是否顯示系統事件（PENDING／SKIP／系統 WITHDRAW）；需宣告在下方 immediate watch 之前 */
 const showSystem = ref(false);
 
@@ -66,9 +79,11 @@ watch(
     () => {
         seatKey.value = signTodos.value[0] ? key(signTodos.value[0]) : '';
         comment.value = '';
+        resetNotify();
         resetExt();
         actionError.value = '';
         showSystem.value = false;
+        confirmKey.value = '';
     },
     { immediate: true }
 );
@@ -84,6 +99,44 @@ const extOptions = computed(() => {
     const seats = new Set(WfRuntimeDemoService.nodeSeats(p.value, todo.value.node.NodeCode).map((x) => x.user));
     return USER_OPTIONS.filter((o) => (extMode.value === 'parallel' ? !seats.has(o.value) : o.value !== todo.value?.seat && o.value !== user.value));
 });
+/** 知會候選人：排除目前操作者本人與已加入者 */
+const notifyCandidates = computed(() => USER_OPTIONS.filter((o) => o.value !== user.value && !notifyUsers.value.includes(o.value)));
+/** 已加入的知會對象（表格顯示用） */
+const notifyRows = computed(() => notifyUsers.value.map((no) => ({ User_No: no, Name: userName(no), Title: demoUser(no)?.Title ?? '' })));
+/** 並行加簽不是簽核決定，不可附帶知會（可附帶：同意／退件／轉簽／前加簽／會辦） */
+const canNotify = computed(() => extMode.value !== 'parallel');
+
+function resetNotify() {
+    notifyEnabled.value = false;
+    notifyUsers.value = [];
+    newNotify.value = null;
+}
+
+function addNotify() {
+    if (newNotify.value && !notifyUsers.value.includes(newNotify.value)) notifyUsers.value.push(newNotify.value);
+    newNotify.value = null;
+}
+
+function removeNotify(no: string) {
+    notifyUsers.value = notifyUsers.value.filter((x) => x !== no);
+}
+
+watch(notifyEnabled, (v) => {
+    if (!v) {
+        notifyUsers.value = [];
+        newNotify.value = null;
+    }
+});
+
+/** 本次要送出的知會對象；已勾選知會卻未加入任何人時回傳 null 並提示 */
+function collectNotify(): string[] | null {
+    if (!notifyEnabled.value || !canNotify.value) return [];
+    if (!notifyUsers.value.length) {
+        actionError.value = '已勾選知會，請加入至少一位知會對象，或取消勾選知會';
+        return null;
+    }
+    return [...notifyUsers.value];
+}
 const approveModeOptions = (['AndSign', 'OrSign'] as ApproveMode[]).map((m) => ({ label: APPROVE_MODES[m], value: m }));
 /** 動態節點類型說明（限制只能同意或退件） */
 const restrictedLabel = computed(() => ({ TRANSFER: '轉簽關卡', PRE_ADD: '前加簽關卡', COORDINATE: '會辦關卡' })[todo.value?.node.NodeType as string] ?? null);
@@ -115,14 +168,15 @@ function resetExt() {
     extApproveMode.value = 'AndSign';
 }
 
-function run(fn: () => void, summary: string, severity: 'success' | 'info' | 'warn' = 'success') {
+function run(fn: () => void, summary: string, severity: 'success' | 'info' | 'warn' = 'success', notified = 0) {
     try {
         actionError.value = '';
         fn();
-        toast.add({ severity, summary, detail: `${p.value?.Subject}（${p.value?.Id}）`, life: 3000 });
+        toast.add({ severity, summary: notified ? `${summary}，已知會 ${notified} 人` : summary, detail: `${p.value?.Subject}（${p.value?.Id}）`, life: 3000 });
         emit('changed', props.processId!);
         if (!todos.value.length) visible.value = false;
         comment.value = '';
+        resetNotify();
         resetExt();
     } catch (e) {
         actionError.value = e instanceof WfRuleError ? e.message : String(e);
@@ -131,7 +185,9 @@ function run(fn: () => void, summary: string, severity: 'success' | 'info' | 'wa
 
 function doApprove() {
     const t = todo.value!;
-    run(() => WfRuntimeDemoService.approve(t.process.Id, t.node.NodeCode, t.seat, user.value, comment.value.trim() || null), '已同意');
+    const notify = collectNotify();
+    if (!notify) return;
+    run(() => WfRuntimeDemoService.approve(t.process.Id, t.node.NodeCode, t.seat, user.value, comment.value.trim() || null, notify), '已同意', 'success', notify.length);
 }
 
 function doReject() {
@@ -140,29 +196,35 @@ function doReject() {
         actionError.value = '退件請填寫意見，說明退件原因';
         return;
     }
+    const notify = collectNotify();
+    if (!notify) return;
     confirm.require({
         header: '確認退件',
         message: `退件後流程將退回「${rejectTarget.value?.NodeName}」重新處理，確定退件？`,
         icon: 'pi pi-replay',
         rejectProps: { label: '取消', severity: 'secondary', text: true },
         acceptProps: { label: '退件', severity: 'danger' },
-        accept: () => run(() => WfRuntimeDemoService.reject(t.process.Id, t.node.NodeCode, t.seat, user.value, comment.value.trim()), '已退件', 'warn')
+        accept: () => {
+            run(() => WfRuntimeDemoService.reject(t.process.Id, t.node.NodeCode, t.seat, user.value, comment.value.trim(), notify), '已退件', 'warn', notify.length);
+        }
     });
 }
 
 function doExt() {
     const t = todo.value!;
     const note = comment.value.trim() || null;
+    const notify = collectNotify();
+    if (!notify) return;
     if (extMode.value === 'transfer') {
         if (!transferTo.value) return void (actionError.value = '請選擇轉簽對象');
         const to = transferTo.value;
-        return run(() => WfRuntimeDemoService.transfer(t.process.Id, t.node.NodeCode, t.seat, user.value, to, note), `已轉簽給 ${userName(to)}`, 'info');
+        return run(() => WfRuntimeDemoService.transfer(t.process.Id, t.node.NodeCode, t.seat, user.value, to, note, notify), `已轉簽給 ${userName(to)}`, 'info', notify.length);
     }
     const targets = [...extTargets.value];
     if (!targets.length) return void (actionError.value = `請選擇${EXT_INFO[extMode.value as Exclude<ExtMode, 'none'>].label}對象`);
     const names = targets.map(userName).join('、');
-    if (extMode.value === 'preAdd') return run(() => WfRuntimeDemoService.preAdd(t.process.Id, t.node.NodeCode, t.seat, user.value, targets, extApproveMode.value, note), `已前加簽：${names}`, 'info');
-    if (extMode.value === 'coordinate') return run(() => WfRuntimeDemoService.coordinate(t.process.Id, t.node.NodeCode, t.seat, user.value, targets, extApproveMode.value, note), `已送會辦：${names}`, 'info');
+    if (extMode.value === 'preAdd') return run(() => WfRuntimeDemoService.preAdd(t.process.Id, t.node.NodeCode, t.seat, user.value, targets, extApproveMode.value, note, notify), `已前加簽：${names}`, 'info', notify.length);
+    if (extMode.value === 'coordinate') return run(() => WfRuntimeDemoService.coordinate(t.process.Id, t.node.NodeCode, t.seat, user.value, targets, extApproveMode.value, note, notify), `已送會辦：${names}`, 'info', notify.length);
     run(() => WfRuntimeDemoService.parallelAdd(t.process.Id, t.node.NodeCode, t.seat, user.value, targets, note), `已並行加簽：${names}`, 'info');
 }
 
@@ -175,6 +237,30 @@ function doWithdraw() {
         acceptProps: { label: '撤回', severity: 'danger' },
         accept: () => run(() => WfRuntimeDemoService.withdraw(props.processId!, user.value, null), '已撤回流程', 'info')
     });
+}
+
+//#endregion
+
+//#region 知會確認（被知會人本人，不經代理）
+
+function notifyKey(n: WfProcessSignNotify) {
+    return `${n.NodeCode}|${n.RoundId}|${n.SignSeq}|${n.NotifyUser_No}`;
+}
+
+function startConfirm(n: WfProcessSignNotify) {
+    confirmKey.value = notifyKey(n);
+    confirmComment.value = '';
+    confirmError.value = '';
+}
+
+function doConfirm(n: WfProcessSignNotify) {
+    try {
+        WfRuntimeDemoService.confirmNotify(props.processId!, n, user.value, confirmComment.value);
+        toast.add({ severity: 'success', summary: '已確認知會', detail: `${p.value?.Subject}（${p.value?.Id}）`, life: 3000 });
+        confirmKey.value = '';
+    } catch (e) {
+        confirmError.value = e instanceof WfRuleError ? e.message : String(e);
+    }
 }
 
 //#endregion
@@ -239,7 +325,8 @@ const timeline = computed(() => {
                 nodeName: nodeName(s.NodeCode),
                 actor: s.ActorType === 'SYSTEM' ? '系統' : (s.ActorNameSnapshot ?? userName(s.ApproveUser_No)),
                 onBehalf: s.ActorType === 'USER' && s.OriginalApproveUser_No && s.OriginalApproveUser_No !== s.ApproveUser_No ? userName(s.OriginalApproveUser_No) : null,
-                extra
+                extra,
+                notifies: WfRuntimeDemoService.notifiesOf(proc, s)
             };
         });
 });
@@ -289,6 +376,40 @@ const timeline = computed(() => {
                 />
                 <div v-if="todo.node.IsDigitalSignature" class="text-sm text-orange-500"><i class="pi pi-id-card mr-1"></i>此關卡需以自然人憑證數位簽章（DEMO 略過簽章步驟）</div>
                 <Textarea v-model="comment" rows="3" maxlength="500" placeholder="簽核意見（退件時必填）" autoResize />
+                <!-- 知會（WF_ttProcessSignNotify）：預設隱藏，勾選後比照行事曆自訂群組成員設定「選擇人員＋加入」 -->
+                <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-2">
+                        <Checkbox v-model="notifyEnabled" inputId="wf-notify" binary :disabled="!canNotify" />
+                        <label for="wf-notify" class="text-sm font-medium" :class="canNotify ? 'cursor-pointer' : 'text-muted-color'"><i class="pi pi-bell mr-1 text-muted-color"></i>知會</label>
+                        <span v-if="!canNotify" class="text-xs text-muted-color">並行加簽不是簽核決定，不可附帶知會；請於之後同意或退件時再知會</span>
+                        <span v-else-if="!notifyEnabled" class="text-xs text-muted-color">勾選後可指定知會對象，隨本次簽核一併送出</span>
+                    </div>
+                    <div v-if="notifyEnabled && canNotify" class="rounded-border border border-surface p-3">
+                        <div class="flex items-center justify-between mb-3">
+                            <div class="font-semibold text-sm"><i class="pi pi-users mr-2 text-muted-color"></i>知會對象（{{ notifyRows.length }}）</div>
+                            <span class="text-xs text-muted-color">僅供告知，不影響本關卡簽核</span>
+                        </div>
+                        <div class="flex flex-wrap gap-2 mb-3">
+                            <Select v-model="newNotify" :options="notifyCandidates" optionLabel="label" optionValue="value" placeholder="選擇人員" filter class="grow min-w-48" />
+                            <Button label="加入" icon="pi pi-user-plus" :disabled="!newNotify" @click="addNotify" />
+                        </div>
+                        <DataTable :value="notifyRows" dataKey="User_No" size="small" stripedRows>
+                            <template #empty><div class="text-center text-muted-color py-4">尚未加入知會對象</div></template>
+                            <Column header="知會對象">
+                                <template #body="{ data }">{{ data.User_No }} {{ data.Name }}</template>
+                            </Column>
+                            <Column header="單位／職稱">
+                                <template #body="{ data }"><span class="text-xs text-muted-color">{{ data.Title }}</span></template>
+                            </Column>
+                            <Column style="width: 4rem">
+                                <template #body="{ data }">
+                                    <Button icon="pi pi-times" text rounded severity="danger" size="small" aria-label="移除" title="移除此知會對象" @click="removeNotify(data.User_No)" />
+                                </template>
+                            </Column>
+                        </DataTable>
+                        <div class="text-xs text-muted-color mt-2">知會隨本次簽核動作一併送出。被知會人會收到本次處置、意見與處置後流程狀態的快照，並可確認與留言；確認只能由本人進行，不經代理。</div>
+                    </div>
+                </div>
                 <div v-if="extMode !== 'none'" class="flex flex-col gap-2 rounded-border bg-surface-50 dark:bg-surface-800 p-3">
                     <label class="text-sm font-medium"><i :class="EXT_INFO[extMode].icon" class="mr-1"></i>{{ EXT_INFO[extMode].label }}對象</label>
                     <Select v-if="extMode === 'transfer'" v-model="transferTo" :options="transferOptions" optionLabel="label" optionValue="value" filter placeholder="請選擇轉簽對象" class="w-full md:w-96" />
@@ -409,6 +530,29 @@ const timeline = computed(() => {
                             </div>
                             <div class="text-xs text-muted-color">{{ item.s.SignTime }}<template v-if="item.extra"> · {{ item.extra }}</template></div>
                             <div v-if="item.s.SignComment" class="text-sm mt-1 rounded-border bg-surface-50 dark:bg-surface-800 px-3 py-2 whitespace-pre-line">{{ item.s.SignComment }}</div>
+                            <div v-if="item.notifies.length" class="mt-2 flex flex-col gap-1">
+                                <div v-for="n in item.notifies" :key="notifyKey(n)" class="text-xs">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <i class="pi pi-bell text-muted-color text-xs!"></i>
+                                        <span>知會 {{ n.NotifyNameSnapshot ?? userName(n.NotifyUser_No) }}</span>
+                                        <Tag v-if="n.ConfirmTime" :value="`已確認 ${n.ConfirmTime.slice(0, 16)}`" severity="success" class="text-xs! py-0!" />
+                                        <Tag v-else value="未確認" severity="warn" class="text-xs! py-0!" />
+                                        <Button v-if="!n.ConfirmTime && n.NotifyUser_No === user && confirmKey !== notifyKey(n)" v-tooltip.top="'確認已知悉此次處置，可附留言；確認後不可修改'" label="確認知會" icon="pi pi-check" size="small" text class="py-0!" @click="startConfirm(n)" />
+                                    </div>
+                                    <div v-if="n.ConfirmComment" class="ml-5 mt-1 text-muted-color whitespace-pre-line">留言：{{ n.ConfirmComment }}</div>
+                                    <div v-if="confirmKey === notifyKey(n)" class="ml-5 mt-2 flex flex-col gap-2 rounded-border border border-surface-200 dark:border-surface-700 p-3">
+                                        <div class="text-muted-color">
+                                            知會內容（{{ n.NotifyContent.SignTime }}）：{{ n.NotifyContent.ActorName }} 於「{{ n.NotifyContent.NodeName }}」{{ n.NotifyContent.SignStatusText }}<template v-if="n.NotifyContent.RejectToNodeName">，退回「{{ n.NotifyContent.RejectToNodeName }}」</template>；處置後流程{{ n.NotifyContent.ProcessStatusText }}<template v-if="n.NotifyContent.CurrentNodeNames.length">，待處理：{{ n.NotifyContent.CurrentNodeNames.join('、') }}</template>
+                                        </div>
+                                        <Textarea v-model="confirmComment" rows="2" maxlength="500" placeholder="確認留言（選填）" autoResize />
+                                        <Message v-if="confirmError" severity="error" size="small" variant="simple">{{ confirmError }}</Message>
+                                        <div class="flex gap-2">
+                                            <Button label="確認" icon="pi pi-check" size="small" @click="doConfirm(n)" />
+                                            <Button label="取消" size="small" severity="secondary" text @click="confirmKey = ''" />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </template>
                 </Timeline>

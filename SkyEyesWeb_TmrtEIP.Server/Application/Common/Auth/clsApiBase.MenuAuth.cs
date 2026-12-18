@@ -543,6 +543,10 @@ public partial class clsApiBase
             #region 頁面權限
             #endregion
 
+            #region 記錄選單頁面進入（權限驗證通過後）
+            RecMenuAccess(path, user.User_No);
+            #endregion
+
             Res.Add("user", user);
             Res.Add("HeadImg", GetUserHeadimg(user.User_No));
             Res.Add("Token_Time", user.datetime);
@@ -557,6 +561,37 @@ public partial class clsApiBase
         _ = DoAppRecLog(WsMethodName, PostData.ToJson(), Res);
         return Res;
 
+    }
+
+    /// <summary>
+    /// 記錄選單頁面進入（SYS_ttMenuAccessLog），供統計各功能使用狀況。
+    /// 僅在 path 比對到 SYS_tbMenu（Type='app'）時寫入；寫入失敗不影響權限驗證結果。
+    /// </summary>
+    /// <param name="path">前端路由路徑</param>
+    /// <param name="userNo">帳號</param>
+    [NonAction]
+    public void RecMenuAccess(string path, string userNo)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(userNo)) return;
+
+        try
+        {
+            clsPostgreDB.execNonQuery(
+                @"
+                    Insert Into SYS_ttMenuAccessLog (MenuId, Path, User_No)
+                    Select Id, Path, @User_No
+                    From SYS_tbMenu
+                    Where Path=@Path And Type='app'
+                    Order By Id
+                    Limit 1;
+                ",
+                new { Path = path, User_No = userNo }
+            );
+        }
+        catch (Exception)
+        {
+            // 使用紀錄為統計用途，寫入失敗不阻擋頁面進入
+        }
     }
 
     /// <summary>

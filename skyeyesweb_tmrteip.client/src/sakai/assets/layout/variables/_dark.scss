@@ -5,7 +5,14 @@
     --menu-bg: var(--menu-bg-dark, var(--surface-overlay));
     --menu-hover: var(--menu-hover-dark, var(--p-content-hover-background));
     --menu-text: var(--menu-text-dark, var(--overlay-text-color));
-    --topbar-bg: var(--topbar-bg-dark, var(--p-content-background));
-    --topbar-hover: var(--topbar-hover-dark, var(--p-content-hover-background));
-    --topbar-text: var(--topbar-text-dark, var(--p-text-color));
+    /*
+     * Header 深色預設比照 system_web 設計稿 tokens.css（app-dark）：底色、文字、hover。
+     * 主題設定器有指定 Header 色時，applyHeaderVars 寫入的 --topbar-*-dark 優先。
+     */
+    --topbar-bg: var(--topbar-bg-dark, #0f1828);
+    --topbar-hover: var(--topbar-hover-dark, rgba(201, 212, 225, 0.09));
+    --topbar-text: var(--topbar-text-dark, #c9d4e1);
+    /* 深色版：深綠 → 深藍（設計稿 topbar-demo.html 方案 B） */
+    --topbar-grad-a: #0f3525;
+    --topbar-grad-b: #0b2b4d;
 }

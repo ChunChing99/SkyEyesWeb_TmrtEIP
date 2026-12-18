@@ -84,6 +84,8 @@ const model = ref<MenuItem[]>([
             },
             // 排程管理：SYS_tbSchedule／SYS_tbScheduleTrigger／SYS_ttScheduleLog（DEMO，含模擬 BackgroundWorker）
             { label: '排程管理', icon: 'pi pi-fw pi-stopwatch', to: '/SYS/Schedule' },
+            // WEB API 監控：SYS_tbApiMonitor／SYS_ttApiMonitorLog／SYS_tbApiMonitorNotify（DEMO，含模擬外部呼叫）
+            { label: 'WEB API 監控', icon: 'pi pi-fw pi-wave-pulse', to: '/SYS/ApiMonitor' },
             demoItem('操作日誌', 'pi-list')
         ]
     }

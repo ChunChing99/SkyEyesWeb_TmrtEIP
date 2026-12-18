@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // 排程工作內容（SYS_tbSchedule＋SYS_tbScheduleTrigger），仿 Windows 工作排程器「內容」對話框的頁籤：
-// 一般／觸發程序／動作／設定／歷程記錄。觸發程序在對話框內編輯，按「儲存」時與工作一起寫入（NextRunTime 由服務層計算）。
-// LastRun*、LockedBy／LockedUntil、ForceRun 等由 BackgroundWorker 維護，畫面只顯示不編輯。
+// 一般／觸發程序／動作／設定／失敗通知／歷程記錄。觸發程序在對話框內編輯，按「儲存」時與工作一起寫入（NextRunTime 由服務層計算）。
+// LastRun*、ConsecutiveFailCount、LockedBy／LockedUntil、ForceRun 等由 BackgroundWorker 維護，畫面只顯示不編輯。
+// 失敗通知對象（SYS_tbScheduleNotify）在對話框內編輯，按「儲存」時與工作一起寫入。
+import SysFailNotifyTable from '@/components/sys/SysFailNotifyTable.vue';
 import SysScheduleLogTable from '@/components/sys/SysScheduleLogTable.vue';
 import SysTriggerDialog from '@/components/sys/SysTriggerDialog.vue';
-import { computeNextRun, describeTrigger, fmtDateTime, fmtMinutes, HANDLERS, handlerOf, INSTANCE_POLICIES, RUN_RESULTS, ScheduleDemoService, ScheduleRuleError, TRIGGER_TYPES, validateSchedule, type InstancePolicy, type ScheduleDraft, type TriggerDraft } from '@/pages/SYS/sysScheduleDemoService';
+import { computeNextRun, describeTrigger, fmtDateTime, fmtMinutes, handlerOf, INSTANCE_POLICIES, RUN_RESULTS, ScheduleDemoService, ScheduleRuleError, TRIGGER_TYPES, validateSchedule, type InstancePolicy, type ScheduleDraft, type TriggerDraft } from '@/pages/SYS/sysScheduleDemoService';
+import { toFormRows, toRules, validateFailNotifies, type FailNotifyFormRow } from '@/pages/SYS/sysFailNotifyDemo';
 import { useToast } from 'primevue/usetoast';
 import { computed, ref, watch } from 'vue';
 
@@ -37,6 +40,8 @@ const form = ref<Form>(blankForm());
 /** 對話框內編輯中的觸發程序（儲存時才寫入）；_key 供列表識別，新增者 TriggerSeq 為 null */
 const triggers = ref<(TriggerDraft & { _key: number })[]>([]);
 const removedSeqs = ref<number[]>([]);
+/** 對話框內編輯中的失敗通知對象（儲存時整批寫入） */
+const notifies = ref<FailNotifyFormRow[]>([]);
 /** 開啟時各觸發程序的原值，儲存時只寫入有異動者（未異動的不重算 NextRunTime，以免吃掉尚未領取的排程） */
 const originals = new Map<number, string>();
 let keySeq = 0;
@@ -54,6 +59,7 @@ watch(visible, (v) => {
     if (!s) {
         form.value = blankForm();
         triggers.value = [];
+        notifies.value = [];
         return;
     }
     form.value = {
@@ -69,6 +75,7 @@ watch(visible, (v) => {
         RestartIntervalMinutes: s.RestartIntervalMinutes ?? 10,
         RunMissed: s.RunMissed === 'Y'
     };
+    notifies.value = toFormRows(ScheduleDemoService.notifies(s.TaskName));
     originals.clear();
     triggers.value = s.triggers.map((t) => {
         const rest: TriggerDraft = { TriggerSeq: t.TriggerSeq, Enabled: t.Enabled, TriggerType: t.TriggerType, StartBoundary: t.StartBoundary, EndBoundary: t.EndBoundary, RecurEvery: t.RecurEvery, DaysOfWeek: t.DaysOfWeek, MonthsOfYear: t.MonthsOfYear, DaysOfMonth: t.DaysOfMonth, RepeatIntervalMinutes: t.RepeatIntervalMinutes, RepeatDurationMinutes: t.RepeatDurationMinutes, RandomDelayMinutes: t.RandomDelayMinutes };
@@ -104,16 +111,17 @@ const errors = computed(() =>
 
 /** 錯誤欄位所在頁籤 */
 const ERROR_TAB: Record<string, string> = { TaskName: 'general', Description: 'general', HandlerName: 'action', Parameters: 'action', ExecutionTimeLimitMinutes: 'settings', RestartCount: 'settings', RestartIntervalMinutes: 'settings' };
+const notifyError = computed(() => validateFailNotifies(toRules(notifies.value)));
 const tabHasError = (t: string) => submitted.value && Object.keys(errors.value).some((k) => ERROR_TAB[k] === t);
 
-const handlerOptions = HANDLERS.map((h) => ({ value: h.name, label: h.name, desc: h.label }));
 const timeLimitOptions = [10, 30, 60, 120, 180, 240, 480, 720, 1440, 4320].map((m) => ({ value: m, label: fmtMinutes(m) }));
 const restartIntervalOptions = [1, 2, 5, 10, 15, 30, 60, 120].map((m) => ({ value: m, label: fmtMinutes(m) }));
 const policyOptions = (Object.keys(INSTANCE_POLICIES) as InstancePolicy[]).map((k) => ({ value: k, ...INSTANCE_POLICIES[k] }));
 
-function onHandlerChange(name: string) {
-    // 參數空白時帶入 Handler 的預設參數
-    if (!form.value.Parameters.trim()) form.value.Parameters = handlerOf(name)?.defaultParameters ?? '';
+/** 輸入的 Handler 為 DEMO 已知方法時，參數空白則帶入其預設參數 */
+function onHandlerBlur() {
+    form.value.HandlerName = form.value.HandlerName.trim();
+    if (!form.value.Parameters.trim()) form.value.Parameters = handlerOf(form.value.HandlerName)?.defaultParameters ?? '';
 }
 
 function formatJson() {
@@ -168,9 +176,14 @@ function save() {
         tab.value = ERROR_TAB[firstKey] ?? 'general';
         return;
     }
+    if (notifyError.value) {
+        tab.value = 'notify';
+        return;
+    }
     try {
         ScheduleDemoService.saveSchedule(draft.value, isNew.value);
         const name = draft.value.TaskName;
+        ScheduleDemoService.saveNotifies(name, toRules(notifies.value));
         for (const seq of removedSeqs.value) ScheduleDemoService.deleteTrigger(name, seq);
         for (const { _key, ...t } of triggers.value) {
             if (originals.get(_key) !== JSON.stringify(t)) ScheduleDemoService.saveTrigger(name, t);
@@ -191,6 +204,7 @@ function save() {
                 <Tab value="triggers">觸發程序（{{ triggers.length }}）</Tab>
                 <Tab value="action" :class="{ 'text-red-500!': tabHasError('action') }">動作</Tab>
                 <Tab value="settings" :class="{ 'text-red-500!': tabHasError('settings') }">設定</Tab>
+                <Tab value="notify" :class="{ 'text-red-500!': submitted && notifyError }">失敗通知（{{ notifies.length }}）</Tab>
                 <Tab v-if="!isNew" value="history">歷程記錄</Tab>
             </TabList>
             <TabPanels class="px-0!">
@@ -219,6 +233,8 @@ function save() {
                                 <span v-else>-</span>
                             </div>
                             <div class="md:col-span-2"><span class="text-muted-color">上次執行訊息：</span>{{ current.LastRunMessage ?? '-' }}</div>
+                            <div><span class="text-muted-color">連續失敗次數：</span><span :class="{ 'text-red-500 font-semibold': current.ConsecutiveFailCount }">{{ current.ConsecutiveFailCount }}</span></div>
+                            <div><span class="text-muted-color">失敗通知：</span>{{ current.notifyCount ? `${current.notifyCount} 人` : '未設定' }}</div>
                             <div><span class="text-muted-color">下次執行時間：</span>{{ current.nextRunTime ?? '-' }}</div>
                             <div><span class="text-muted-color">執行鎖：</span>{{ current.LockedBy ? `${current.LockedBy}（至 ${current.LockedUntil}）` : '無' }}</div>
                             <div><span class="text-muted-color">建立時間：</span>{{ current.CreateDate }}</div>
@@ -272,15 +288,11 @@ function save() {
                     <div class="flex flex-col gap-4">
                         <div class="flex flex-col gap-2">
                             <label class="font-medium">動作（Handler） <span class="text-red-500">*</span></label>
-                            <Select v-model="form.HandlerName" :options="handlerOptions" optionLabel="label" optionValue="value" placeholder="請選擇 BackgroundWorker 的處理方法" filter :invalid="submitted && !!errors.HandlerName" @update:modelValue="onHandlerChange">
-                                <template #option="{ option }">
-                                    <div>
-                                        <div class="font-mono">{{ option.label }}</div>
-                                        <div class="text-xs text-muted-color">{{ option.desc }}</div>
-                                    </div>
-                                </template>
-                            </Select>
-                            <small class="text-muted-color">BackgroundWorker 以反射呼叫此方法；{{ handlerOf(form.HandlerName)?.label ?? '清單為目前已實作的 Handler' }}</small>
+                            <InputText v-model="form.HandlerName" class="font-mono" maxlength="100" placeholder="BackgroundWorker 的方法名稱，例如 TaskDeleteLog" :invalid="submitted && !!errors.HandlerName" @blur="onHandlerBlur" />
+                            <small class="text-muted-color">
+                                BackgroundWorker 以反射呼叫同名方法，Handler 由程式碼實作、沒有對應資料表；儲存時後端檢查方法是否存在。
+                                <template v-if="form.HandlerName && handlerOf(form.HandlerName)"><br /><i class="pi pi-check-circle text-green-500 text-xs! mr-1"></i>{{ handlerOf(form.HandlerName)?.label }}</template>
+                            </small>
                             <Message v-if="submitted && errors.HandlerName" severity="error" size="small" variant="simple">{{ errors.HandlerName }}</Message>
                         </div>
                         <div class="flex flex-col gap-2">
@@ -329,6 +341,17 @@ function save() {
                             </div>
                         </div>
                     </div>
+                </TabPanel>
+
+                <!-- 失敗通知 -->
+                <TabPanel value="notify">
+                    <SysFailNotifyTable
+                        v-model:rows="notifies"
+                        :failCount="current ? current.ConsecutiveFailCount : null"
+                        countRule="每次排程執行的最終結果（重試用盡後）為失敗或逾時時，連續失敗次數加一，成功時歸零，略過與重試中的失敗不計；"
+                        :submitted="submitted"
+                        :error="notifyError"
+                    />
                 </TabPanel>
 
                 <!-- 歷程記錄 -->

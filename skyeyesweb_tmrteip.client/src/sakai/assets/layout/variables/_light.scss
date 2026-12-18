@@ -8,4 +8,8 @@
     --topbar-bg: var(--topbar-bg-light, var(--p-content-background));
     --topbar-hover: var(--topbar-hover-light, var(--p-content-hover-background));
     --topbar-text: var(--topbar-text-light, var(--p-text-color));
+    /* Header 流動漸層與底部品牌線（system_web 設計稿 tokens.css） */
+    --topbar-grad-a: #f8ffea;
+    --topbar-grad-b: #edfaff;
+    --topbar-brand-line: linear-gradient(90deg, #8fc31f 0%, #0095d8 55%, #004a75 100%);
 }

@@ -71,6 +71,22 @@
 >
 > 模組代碼（如 `SYS_tbDelegate.ModuleCode` 的 `WF`）與單據類型碼（如 `SYS_ttIssuedSerialNumber.DocType` 的 `WFD`）共用同一份清單，不另分類。本表**只作為清單**，其他資料表的 `DocType`、`ModuleCode` 欄位**不建立實體 FK** 參照本表，值的合法性仍由應用層驗證；新增模組或單據類型時，除程式碼外也應同步新增本表資料。`Code` 以 `CHECK` 約束限制為 2~10 碼大寫英數字。
 
+### SYS_ttMenuAccessLog (選單頁面進入紀錄表)
+
+每列記錄一次帳號進入某個選單頁面（`SYS_tbMenu`），供統計各功能使用狀況。由前端路由守衛每次切換頁面時呼叫的 `CmpAuth`（`clsApiBase.MenuAuth.cs`）寫入：Token 驗證與頁面權限檢查皆通過後，以傳入的 `path` 比對 `SYS_tbMenu.Path`（僅 `Type = 'app'`），找到對應選單才寫入一列；比對不到的路徑（如 `/login`、首頁）不記錄。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | - | 流水號 (PK) |
+| MenuId | integer | - | NO | - | 選單id（邏輯上參照 `SYS_tbMenu.Id`，不建立強制 FK，詳見下方「關聯說明」） |
+| Path | varchar | 50 | NO | - | 進入時的頁面路徑快照（長度同 `SYS_tbMenu.Path`）；選單日後改路徑或刪除時，歷史紀錄仍可辨識 |
+| User_No | varchar | 20 | NO | - | 帳號（邏輯上參照 `SYS_tbUser.User_No`，不建立強制 FK） |
+| AccessTime | timestamptz | - | NO | now() | 進入時間 |
+
+> **寫入原則**：append-only，只新增不修改；不去重，每進入一次即一列（同一帳號重新整理或再次切回同一頁也會記錄）。進入次數、使用人數、最近使用時間等統計於查詢時以 `GROUP BY MenuId`／`User_No` 計算。寫入失敗不影響頁面權限驗證結果。
+>
+> **現況**：`CmpAuth` 的「頁面權限」區塊尚未實作，目前只要 Token 有效即視為通過並寫入；頁面權限實作後，應維持「權限檢查通過後才寫入」的順序。資料量隨使用次數成長，可依 `AccessTime` 由排程（比照 `TaskDeleteLog`）定期清理舊資料。
+
 ## 編碼/序號管理資料表
 
 各模組（表單、電子簽核、知識管理…）產生單據編號、圖檔編號時，統一透過此紀錄表發號，而非各模組自行 `DateTime.Now.ToString()` 拼字串；對應的發號服務規劃放在 `Application/Common` 底下（介面命名 `ICodeGeneratorService`，尚未實作）。
@@ -859,7 +875,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | PrevNodeCode | varchar | 20 | YES | - | 上一流程節點；同一流程版本的另一個 `NodeCode`，起始關卡為 `NULL` |
 | RejectNodeCode | varchar | 20 | YES | - | 退回流程節點；同一流程版本的另一個 `NodeCode`，必須為本關卡的上游節點（由應用層驗證）；`NULL` 時預設退回 `Start` |
 | NodeSeq | integer | - | NO | - | 拓撲排序快取；由系統依流程圖計算後填入，同一版本下不重複 |
-| NodeType | varchar | 20 | NO | - | 設計期節點類型：`Start`、`Approve`、`Notify`、`Gateway`、`Condition`（條件分歧）、`Initiator`、`End`；會辦不屬於流程設計節點 |
+| NodeType | varchar | 20 | NO | - | 設計期節點類型：`Start`、`Approve`、`Notify`、`Gateway`、`Condition`（條件分歧）、`Initiator`、`RejectNotify`（退回知會）、`End`；會辦不屬於流程設計節點 |
 | ApproveMode | varchar | 20 | YES | - | 決策／過關規則：`Approve` 使用 `Single`、`AndSign`、`OrSign`；其他節點為 `NULL` |
 | TimeoutDays | integer | - | NO | 7 | 逾時天數；超過後觸發 `TimeoutAction` |
 | TimeoutAction | varchar | 20 | YES | 'RETURN_TO_INITIATOR' | 逾時處理類型：`NULL`（不作動）、`RETURN_TO_INITIATOR`（退回 `Start`，由發起人處理）、`FORWARD_TO_SUPERIOR`、`AUTO_APPROVE_NEXT`；`NULL` 時逾時不自動處理、不寫入 `TIMEOUT` 事件 |
@@ -874,9 +890,16 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > `PrevNodeCode` 只能表示每個節點的一個直接父節點；平行分支以分流 `Gateway` 作為共同父節點，合流 `Gateway` 也指向該分流節點。`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode` 明確記錄分流 Gateway、合流 Gateway 及合流前必須完成的末端節點（例如 A2、B、C2），不依賴 `NodeSeq` 推測等待集合。Gateway 不配置簽核人。正式送出時，系統在同一交易將群組與等待節點清單複製至 `WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`；合流引擎依執行期快照判斷等待節點是否成功完成（`AND` 須全部完成；`XOR` 只看條件分歧選取的分支），並在同一交易更新 Gateway 與後續流程。條件分歧也可作為群組的分流點（`JoinMode = 'XOR'`，擇一合流），讓各條件分支完成後收攏到同一個合流 Gateway，再共用後段關卡。多層分流以多筆群組表示，內層合流 Gateway 可作為外層群組的等待節點；群組結構與等待清單須於版本發行前驗證。
 >
-> **設計期節點行為／流程控制類型 (NodeType)**：`Start`（簽核發起）為流程起點，不配置簽核人，首次正式送出時隨發起人的 `SUBMIT` 通過；被退件退回時不自動通過，改為 `PENDING` 等待發起人修改後重新送出（`SUBMIT`）或撤回流程；`Approve`（審核）為阻塞式關卡，需完成才可推進；`Notify`（知會）為非阻塞分支，發出通知後主流程直接通過、不等待回覆；`Gateway`（網關）為純邏輯分流或合流點，無簽核人；`Condition`（條件分歧）為純邏輯判斷點，無簽核人，依 `ConditionJson` 與表單值擇一分支前進；`Initiator`（發起人處理）通常在正常流程中自動通過，但流程由其他節點退件至此時，改由發起人處理，可選擇修改後重送、取消流程或依系統提供的其他處置方式，完成後再進入其下一個節點；`End`（結案）為流程終點，由系統自動完成且不配置簽核人。本表以 `CHECK` 約束限制上述七種值；`Start`、`Gateway`、`Condition`、`Initiator`、`End` 不可於 `WF_tbDefineNodeApprover` 配置簽核人。會辦只能在簽核發起後以執行期動態節點 `COORDINATE` 加入，不是此處的流程定義節點。
+> **設計期節點行為／流程控制類型 (NodeType)**：`Start`（簽核發起）為流程起點，不配置簽核人，首次正式送出時隨發起人的 `SUBMIT` 通過；被退件退回時不自動通過，改為 `PENDING` 等待發起人修改後重新送出（`SUBMIT`）或撤回流程；`Approve`（審核）為阻塞式關卡，需完成才可推進；`Notify`（知會）為非阻塞分支，發出通知後主流程直接通過、不等待回覆；`Gateway`（網關）為純邏輯分流或合流點，無簽核人；`Condition`（條件分歧）為純邏輯判斷點，無簽核人，依 `ConditionJson` 與表單值擇一分支前進；`Initiator`（發起人處理）通常在正常流程中自動通過，但流程由其他節點退件至此時，改由發起人處理，可選擇修改後重送、取消流程或依系統提供的其他處置方式，完成後再進入其下一個節點；`RejectNotify`（退回知會）比照 `Initiator`，正常流程到達時不發通知、直接通過，只有被其他節點的 `RejectNodeCode` 指為退回目標、流程由該節點退件至此時，才依 `WF_tbDefineNodeApprover` 設定的被知會對象發出退件知會，不等待回覆，隨即通過並從其下一個節點重新往下走；`End`（結案）為流程終點，由系統自動完成且不配置簽核人。本表以 `CHECK` 約束限制上述八種值；`Start`、`Gateway`、`Condition`、`Initiator`、`End` 不可於 `WF_tbDefineNodeApprover` 配置簽核人（`Notify`／`RejectNotify` 則以該表設定被知會對象）。會辦只能在簽核發起後以執行期動態節點 `COORDINATE` 加入，不是此處的流程定義節點。
 >
-> **決策／過關規則 (ApproveMode)**：`Single`（單人）代表關卡預設只有一位簽核人；`AndSign`（會簽／全過）代表名單上所有人都須同意；`OrSign`（或簽／一人過）代表任一人同意後關卡即完成，其餘人自動設為 `Skipped`。`Approve` 節點必須指定其中一種規則；`Start`／`Notify`／`Gateway`／`Condition`／`Initiator`／`End` 不適用，固定為 `NULL`。
+> **退回知會 (`RejectNotify`)**：比照 `Initiator`「正常流程自動通過、退件退回至此才作用」的設計，用於「流程被退回某一段時，需通知特定人員」的情境。
+> - **只有被指為退回目標時才作用**：退件關卡的 `RejectNodeCode` 指向 R（`RejectNotify`）時，該關卡（及沿用其 `RejectNodeCode` 的前加簽／會辦／轉簽動態節點）退件，R 依設定的被知會對象發出退件知會、不等待回覆，隨即通過並從 R 的下一節點重新往下走；效果相當於「退回 R 的下一節點，同時知會」。例：`A → R → B → C`，C 的 `RejectNodeCode = R`，C 退件時知會 R 的對象，再由 B 重新簽核。
+> - **設定限制**：須於 `WF_tbDefineNodeApprover` 設定至少一筆被知會對象（應用層於發行時驗證）；`ApproveMode`／`ConditionJson` 為 `NULL`、`IsDigitalSignature = false`（`CHECK`）；不會進入 `PENDING`，逾時設定不適用；不可發動轉簽、前加簽、會辦或並行加簽。
+> - **發行前警示**（不阻擋發行，由流程設計師決定）：(1) R 未被任何節點的 `RejectNodeCode` 指為退回目標，永遠不會作用；(2) R 與退件關卡之間沒有其他有人簽的關卡，退件後由退件關卡自己重簽。
+> - **不會觸發的情形**：逾時 `RETURN_TO_INITIATOR` 固定退回 `Start`，前加簽退回新插入的加簽節點，兩者都不會觸發 `RejectNotify`；流程前進經過 R 時也不發通知。
+> - **知會紀錄**：與 `Notify` 相同，本設計未定義知會紀錄的保存方式；如需保存「誰於何時收到知會」，另案設計。
+>
+> **決策／過關規則 (ApproveMode)**：`Single`（單人）代表關卡預設只有一位簽核人；`AndSign`（會簽／全過）代表名單上所有人都須同意；`OrSign`（或簽／一人過）代表任一人同意後關卡即完成，其餘人自動設為 `Skipped`。`Approve` 節點必須指定其中一種規則；`Start`／`Notify`／`Gateway`／`Condition`／`Initiator`／`RejectNotify`／`End` 不適用，固定為 `NULL`。
 >
 > **條件分歧 (`Condition`／`ConditionJson`)**：`Condition` 節點的直接下一關（`PrevNodeCode` 指向它的節點）即為候選分支；流程抵達時由系統依 `ConditionJson` 與流程實例表單值（`WF_ttProcessFormValue`，以 `FieldCode` 對應）判斷，**只走其中一條分支**，其餘分支的執行期節點設為 `SKIPPED`。判斷完成後本節點由系統自動通過，不配置簽核人、不設退回關卡、也不可作為退回目標；逾時設定不適用。`ConditionJson` 格式如下：
 >
@@ -947,7 +970,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 ### WF_tbDefineNodeApprover (流程定義關卡簽核人表)
 
-`WF_tbDefineNode` 的一對多子表；一個 `Approve` 關卡可對應多筆簽核對象設定（指定人員、發起人主管、某部門主管等，見下方「簽核對象類型與解析規則」）。`Notify` 節點則以本表設定被知會對象，系統僅發出通知、不等待回覆。`Start`、`Gateway`、`Condition`、`Initiator`、`End` 為流程控制或發起人處理節點，不配置簽核對象。會辦不在流程設計階段配置，須於流程發起後以執行期動態節點 `COORDINATE` 加入。只有一位簽核人時，本表就只有一筆列。
+`WF_tbDefineNode` 的一對多子表；一個 `Approve` 關卡可對應多筆簽核對象設定（指定人員、發起人主管、某部門主管等，見下方「簽核對象類型與解析規則」）。`Notify` 節點則以本表設定被知會對象，系統僅發出通知、不等待回覆；`RejectNotify` 節點同樣以本表設定被知會對象，但只在退件退回該節點時才通知。`Start`、`Gateway`、`Condition`、`Initiator`、`End` 為流程控制或發起人處理節點，不配置簽核對象。會辦不在流程設計階段配置，須於流程發起後以執行期動態節點 `COORDINATE` 加入。只有一位簽核人時，本表就只有一筆列。
 
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
@@ -955,7 +978,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | VersionNo | integer | - | NO | - | 流程版本號 (PK，FK: `WF_tbDefineNode.VersionNo`) |
 | NodeCode | varchar | 20 | NO | - | 關卡代碼 (PK，FK: `WF_tbDefineNode.NodeCode`) |
 | ApproverSeq | integer | - | NO | - | 簽核人序號 (PK)，同一關卡下由 1 起算；僅代表資料列識別，不代表簽核順序 |
-| ApproverType | varchar | 20 | NO | - | 簽核（`Notify` 時為被知會）對象類型：`USER`(指定人員)、`INITIATOR_MGR`(發起人主管)、`INITIATOR_UPPER_MGR`(發起部門往上某級單位主管)、`ORG_RANK`(某部門某職級)、`ORG_MGR`(某部門主管)、`ORG_ALL`(某部門全體)；解析方式見下方「簽核對象類型與解析規則」 |
+| ApproverType | varchar | 20 | NO | - | 簽核（`Notify`／`RejectNotify` 時為被知會）對象類型：`USER`(指定人員)、`INITIATOR_MGR`(發起人主管)、`INITIATOR_UPPER_MGR`(發起部門往上某級單位主管)、`ORG_RANK`(某部門某職級)、`ORG_MGR`(某部門主管)、`ORG_ALL`(某部門全體)；解析方式見下方「簽核對象類型與解析規則」 |
 | ApproveUser_No | varchar | 20 | YES | - | `USER` 時必填：指定人員帳號 (FK: `SYS_tbUser.User_No`)；其他類型為 `NULL` |
 | ApproveOrg_id | integer | - | YES | - | `ORG_RANK`／`ORG_MGR`／`ORG_ALL` 時必填：指定部門 (FK: `SYS_tbOrg.Id`)，僅該部門本身、不含下層單位；其他類型為 `NULL` |
 | ApproveRank_id | integer | - | YES | - | `ORG_RANK` 時必填：指定職級 (FK: `SYS_tcRank.Id`)，完全相符；其他類型為 `NULL` |
@@ -965,7 +988,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | insert_dt | timestamp | - | NO | now() | 新增時間 |
 | insert_user | varchar | 20 | YES | - | 新增人員 |
 
-> PK 為 `(DefineId, VersionNo, NodeCode, ApproverSeq)`，前 3 欄整組對 `WF_tbDefineNode` 建立實體 FK，表示該筆設定所屬的流程版本與關卡。`ApproverType` 與對應欄位以 `CHECK` 約束確保一致（見下方「簽核對象類型與解析規則」）。`Notify` 節點中，各列改表示被知會對象，系統解析後發出通知，不建立簽核待辦、也不等待回覆。`Start`／`Gateway`／`Condition`／`Initiator`／`End` 不建立本表資料；`Initiator` 只有在退件進入發起人處理時由應用層建立待辦或作業狀態，完成後依流程定義進入下一節點。已發行版本的設定不得編輯或更新，版本控制由應用層負責。
+> PK 為 `(DefineId, VersionNo, NodeCode, ApproverSeq)`，前 3 欄整組對 `WF_tbDefineNode` 建立實體 FK，表示該筆設定所屬的流程版本與關卡。`ApproverType` 與對應欄位以 `CHECK` 約束確保一致（見下方「簽核對象類型與解析規則」）。`Notify` 節點中，各列改表示被知會對象，系統解析後發出通知，不建立簽核待辦、也不等待回覆；`RejectNotify` 節點相同，但僅在退件退回該節點時解析並通知。`Start`／`Gateway`／`Condition`／`Initiator`／`End` 不建立本表資料；`Initiator` 只有在退件進入發起人處理時由應用層建立待辦或作業狀態，完成後依流程定義進入下一節點。已發行版本的設定不得編輯或更新，版本控制由應用層負責。
 
 > **簽核對象類型與解析規則**：每一列只代表一個簽核對象，依 `ApproverType` 只填寫該類型所需欄位（以 `CHECK` 約束限制，其餘欄位必須為 `NULL`）；需要多個對象時新增多列，多列之間的關係由節點 `ApproveMode` 決定。關卡每次到達時才解析（非正式送出時），以 `WF_ttProcess.InitiatorOrg_id`（發起人送出時選定的任職單位）為「發起部門」，人員任職一律取到達當日有效者（`SYS_tbUserPosition.Enabled`、`StartDate`～`EndDate` 涵蓋當日）且帳號 `SYS_tbUser.IsActive = true`：
 >
@@ -981,7 +1004,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - **發起人不排除**：解析結果包含發起人時，發起人與其他人同樣須簽核，不自動排除或自動通過（例如課長發起、節點設「課級主管」，由該課長簽核）。
 > - **合併與去重**：同一關卡各列解析結果合併並去除重複帳號後，以同一 `RoundId` 寫入 `WF_ttProcessNodeAssignee`。
 > - **找不到人時跳過**：同一關卡全部規則合併後仍為零人（任何類型皆同，例如往上找不到指定層級的單位、`ORG_MGR` 指定部門未設主管、部門無符合人員、指定人員已停用），系統不寫入指派名單與 `PENDING`，改寫入一筆關卡層級系統 `SKIP` 事件（`ActorType = 'SYSTEM'`、`OriginalApproveUser_No = NULL`、`RoundId` 為本次到達產生的輪次編號），將節點設為 `SKIPPED` 並推進至下一節點；合流判斷以此 `SKIP` 事件視為成功。部分規則解析為零、但其他規則有人時，僅由有人的規則產生名單，節點照常簽核。本規則適用於流程**前進**到達節點；**退件**的退回目標解析為零人時不跳過，改退回 `Start`（見 `WF_ttProcessNode`「退件」）。
-> - `Notify` 節點使用相同類型與解析方式決定被知會對象。
+> - `Notify`／`RejectNotify` 節點使用相同類型與解析方式決定被知會對象。
 >
 > | 需求範例 | 設定方式 |
 > |------|---------|
@@ -1135,7 +1158,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | PrevNodeCode | varchar | 20 | YES | - | 上一流程節點（同一流程實例內的自我參考；起始關卡為 `NULL`）；複製自樣板後，執行期若插入前加簽/會辦/轉簽關卡，會由簽核引擎改寫為新關卡的代碼（前加簽改寫原關卡本身，會辦／轉簽改寫原關卡的後繼關卡） |
 | RejectNodeCode | varchar | 20 | YES | - | 退回流程節點（同一流程實例內的另一個 `NodeCode`，指定本關卡被退件時應返回的關卡）；複製自樣板的 `WF_tbDefineNode.RejectNodeCode`；前加簽／會辦／轉簽插入的動態節點沿用提出加簽／會辦／轉簽之原節點的 `RejectNodeCode`（原節點為 `NULL` 時亦為 `NULL`），不另行指定；必須為本關卡的上游節點（由應用層驗證）；`NULL` 時預設退回 `Start` |
 | NodeSeq | integer | - | NO | - | 拓撲排序快取；由系統依 `PrevNodeCode` 與流程圖計算後填入，比照 `WF_tbDefineNode.NodeSeq` 慣例 |
-| NodeType | varchar | 20 | NO | - | 設計期複製的關卡為 `Start`、`Approve`、`Notify`、`Gateway`、`Condition`、`Initiator`、`End`；流程發起後另可動態插入 `PRE_ADD`（前加簽）、`COORDINATE`（會辦，取代原「後加簽」）、`TRANSFER`（轉簽），共 10 種（並行加簽不新增關卡列，故無對應的 `NodeType` 值） |
+| NodeType | varchar | 20 | NO | - | 設計期複製的關卡為 `Start`、`Approve`、`Notify`、`Gateway`、`Condition`、`Initiator`、`RejectNotify`、`End`；流程發起後另可動態插入 `PRE_ADD`（前加簽）、`COORDINATE`（會辦，取代原「後加簽」）、`TRANSFER`（轉簽），共 11 種（並行加簽不新增關卡列，故無對應的 `NodeType` 值） |
 | ApproveMode | varchar | 20 | YES | - | 決策／過關規則：`Approve`、`PRE_ADD`、`COORDINATE`、`TRANSFER` 使用 `Single`、`AndSign`、`OrSign`；其他節點為 `NULL` |
 | TimeoutDays | integer | - | NO | 7 | 逾時天數（複製自樣板，或加簽/會辦動作指定） |
 | TimeoutAction | varchar | 20 | YES | 'RETURN_TO_INITIATOR' | 逾時處理類型；`NULL`（不動作）/`RETURN_TO_INITIATOR`（退回 `Start`）/`FORWARD_TO_SUPERIOR`/`AUTO_APPROVE_NEXT`，同 `WF_tbDefineNode.TimeoutAction` 列舉 |
@@ -1154,7 +1177,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > 本表**不**對 `WF_tbDefineNode` 建立實體 FK：`NodeName`/`NodeType`/`TimeoutDays`/`TimeoutAction`/`IsDigitalSignature`/`ConditionJson` 皆為簽核發起當下的**複製快照**，樣板日後若被修改或發行新版本，不應回溯影響已在執行/已完成的流程實例，比照 `SYS_ttIssuedSerialNumber.IssuedCode`「保留當時實際發出的樣子」的慣例。
 >
-> **節點行為／流程控制類型 (NodeType) 列舉範圍**：樣板複製而來的設計期關卡沿用 `WF_tbDefineNode` 的 `Start`(簽核發起)、`Approve`(審核)、`Notify`(知會)、`Gateway`(分流或合流)、`Condition`(條件分歧)、`Initiator`(發起人處理)、`End`(結案) 七種；其中 `Start`、`Gateway`、`Condition`、`Initiator`、`End` 不配置簽核人，`Condition` 由系統依 `ConditionJson` 擇一分支並將其餘分支設為 `SKIPPED`（若為擇一合流群組的分流點，同時將合流 Gateway 設為 `PENDING`），`Initiator` 在正常流程通過時直接進入下一節點，但收到退件時則等待發起人處理、重送或取消。執行期動態插入的關卡另有 `PRE_ADD`(前加簽)、`COORDINATE`(會辦)、`TRANSFER`(轉簽) 三種（原「後加簽」與會辦行為相同，統一以會辦 `COORDINATE` 取代，不再有 `POST_ADD`）；會辦僅在簽核發起後以 `COORDINATE` 動態加入，本表就是這些動作實際發生、留下紀錄的地方，通常會同時將 `IsDynamicNode` 設為 `true`。**並行加簽不在此列舉中**：並行加簽不插入新的關卡列，只在既有關卡下的 `WF_ttProcessNodeApprover` 新增規則並將人員加入該輪 `WF_ttProcessNodeAssignee`、並將該關卡既有的 `ApproveMode` 改為會簽（`AndSign`），因此 `NodeType` 不會出現 `PARALLEL_ADD` 這個值。
+> **節點行為／流程控制類型 (NodeType) 列舉範圍**：樣板複製而來的設計期關卡沿用 `WF_tbDefineNode` 的 `Start`(簽核發起)、`Approve`(審核)、`Notify`(知會)、`Gateway`(分流或合流)、`Condition`(條件分歧)、`Initiator`(發起人處理)、`RejectNotify`(退回知會)、`End`(結案) 八種；其中 `Start`、`Gateway`、`Condition`、`Initiator`、`End` 不配置簽核人，`Condition` 由系統依 `ConditionJson` 擇一分支並將其餘分支設為 `SKIPPED`（若為擇一合流群組的分流點，同時將合流 Gateway 設為 `PENDING`），`Initiator` 在正常流程通過時直接進入下一節點，但收到退件時則等待發起人處理、重送或取消；`RejectNotify` 在正常流程通過時同樣直接進入下一節點、不發通知，收到退件時則知會其被知會對象後通過，從下一節點重新往下走。執行期動態插入的關卡另有 `PRE_ADD`(前加簽)、`COORDINATE`(會辦)、`TRANSFER`(轉簽) 三種（原「後加簽」與會辦行為相同，統一以會辦 `COORDINATE` 取代，不再有 `POST_ADD`）；會辦僅在簽核發起後以 `COORDINATE` 動態加入，本表就是這些動作實際發生、留下紀錄的地方，通常會同時將 `IsDynamicNode` 設為 `true`。**並行加簽不在此列舉中**：並行加簽不插入新的關卡列，只在既有關卡下的 `WF_ttProcessNodeApprover` 新增規則並將人員加入該輪 `WF_ttProcessNodeAssignee`、並將該關卡既有的 `ApproveMode` 改為會簽（`AndSign`），因此 `NodeType` 不會出現 `PARALLEL_ADD` 這個值。
 >
 > 本表刻意不含逐位簽核人員欄位：一個關卡節點對應多位簽核人（`或簽`/`會簽`）的名單，比照樣板端 `WF_tbDefineNode`→`WF_tbDefineNodeApprover` 的拆分方式，另建執行期子表：`WF_ttProcessNodeApprover`（執行期關卡簽核規則表，見下）存放「應該由誰簽」的規則，`WF_ttProcessNodeAssignee`（節點簽核人員表，見下）存放每一輪解析出的實際帳號。
 >
@@ -1184,11 +1207,11 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **退件**：節點狀態不設「已退回」。
 >
-> **退回目標**：為退件關卡的 `RejectNodeCode`；`NULL` 時預設退回 `Start`。退回目標必須是退件關卡的**上游節點**，也就是自退回目標出發、依下方第 1 步的子節點邊與合流邊可抵達退件關卡；不得為退件關卡本身、其下游，或另一條平行分支上的節點。設計期由應用層於發行版本時驗證 `WF_tbDefineNode.RejectNodeCode`；執行期前加簽／會辦／轉簽插入的動態節點，`RejectNodeCode` 一律沿用提出加簽／會辦／轉簽之原節點的值（見上方「動態節點的退回目標」）；會辦／轉簽節點位於原節點下游，前加簽節點則插在原節點與其原上游之間，原節點的退回目標對動態節點同樣是上游。退回 `Start`（或 `Initiator`）後不自動通過，等待發起人修改後重新送出（`SUBMIT`）或撤回流程。
+> **退回目標**：為退件關卡的 `RejectNodeCode`；`NULL` 時預設退回 `Start`。退回目標必須是退件關卡的**上游節點**，也就是自退回目標出發、依下方第 1 步的子節點邊與合流邊可抵達退件關卡；不得為退件關卡本身、其下游，或另一條平行分支上的節點。設計期由應用層於發行版本時驗證 `WF_tbDefineNode.RejectNodeCode`；執行期前加簽／會辦／轉簽插入的動態節點，`RejectNodeCode` 一律沿用提出加簽／會辦／轉簽之原節點的值（見上方「動態節點的退回目標」）；會辦／轉簽節點位於原節點下游，前加簽節點則插在原節點與其原上游之間，原節點的退回目標對動態節點同樣是上游。退回 `Start`（或 `Initiator`）後不自動通過，等待發起人修改後重新送出（`SUBMIT`）或撤回流程；退回 `RejectNotify` 時則發出退件知會後自動通過，從其下一節點重新往下走（見下方第 4、7 步）。
 >
-> **退回目標不是簽核關卡時改退回 `Start`**：前進與退件的處理方式不同——前進時遇到沒有人簽的節點（`Notify`、`Gateway`、`Condition`）會依其行為直接通過、進入下一節點；退件時若退回目標**執行當下**的 `NodeType` 不是有人簽的關卡（`Start`、`Initiator`、`Approve`、`PRE_ADD`、`COORDINATE`、`TRANSFER` 以外，例如 `Notify`、`Gateway`、`Condition`），一律改為退回 `Start`，避免退回後立即通過又回到退件關卡、形成空轉。常見情形：退回目標已因轉簽改為 `Notify`。發行版本時，應用層對 `RejectNodeCode` 指向非簽核關卡的設計提出警示。
+> **退回目標不是簽核關卡時改退回 `Start`**：前進與退件的處理方式不同——前進時遇到沒有人簽的節點（`Notify`、`Gateway`、`Condition`）會依其行為直接通過、進入下一節點；退件時若退回目標**執行當下**的 `NodeType` 不是有人簽的關卡，也不是 `RejectNotify`（`Start`、`Initiator`、`Approve`、`PRE_ADD`、`COORDINATE`、`TRANSFER`、`RejectNotify` 以外，例如 `Notify`、`Gateway`、`Condition`），一律改為退回 `Start`，避免退回後立即通過又回到退件關卡、形成空轉。常見情形：退回目標已因轉簽改為 `Notify`。發行版本時，應用層對 `RejectNodeCode` 指向非簽核關卡（`RejectNotify` 除外）的設計提出警示。`RejectNotify` 是刻意設計的例外：它必為退件關卡的上游，通過後往下推進最晚會在退件關卡本身停下等待簽核，不會空轉。
 >
-> **退回目標解析為零人時改退回 `Start`**：退回目標為有人簽的關卡，但依 `WF_ttProcessNodeApprover` 有效規則以當下人事資料解析後為零人（例如主管出缺、指定人員已停用）時，不適用前進時的「找不到人時跳過」，一律改為退回 `Start`，避免退回目標自動跳過後又回到退件關卡。因此退件交易須**先確定最終退回目標**（依序判斷節點類型與解析人數，必要時改為 `Start`），再以最終目標執行下列步驟（重設範圍依最終目標計算）；`Start`／`Initiator` 的指派人員固定為發起人，不做此判斷。
+> **退回目標解析為零人時改退回 `Start`**：退回目標為有人簽的關卡，但依 `WF_ttProcessNodeApprover` 有效規則以當下人事資料解析後為零人（例如主管出缺、指定人員已停用）時，不適用前進時的「找不到人時跳過」，一律改為退回 `Start`，避免退回目標自動跳過後又回到退件關卡。因此退件交易須**先確定最終退回目標**（依序判斷節點類型與解析人數，必要時改為 `Start`），再以最終目標執行下列步驟（重設範圍依最終目標計算）；`Start`／`Initiator` 的指派人員固定為發起人，不做此判斷；`RejectNotify` 只發知會、不需簽核人，被知會對象解析為零人時不發通知，也不改退回 `Start`。
 >
 > **退回 `Start`／`Initiator` 時發起人已離職**：`Start`／`Initiator` 的指派人員固定為發起人，不適用「找不到人時跳過」。發起人已離職或帳號停用（`SYS_tbUser.IsActive = false`）時，退件仍照常以新的 `RoundId` 寫入發起人指派與 `PENDING`，流程停在該關卡，**由資訊部門以具管理權限的後台處置**（例如撤回流程），處置事件於 `WF_ttProcessSign` 記為 `ActorType = 'ADMIN'`。系統應於後台提供「發起人已停用、停在發起人關卡」的流程清單供資訊部門查詢處理；一般使用者介面不提供替代處置。
 >
@@ -1197,13 +1220,16 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > 1. **計算重設範圍**：自退回目標出發，沿兩種邊找出所有下游節點：(a) 子節點邊——`PrevNodeCode` 指向該節點的節點；(b) 合流邊——該節點若為某 `WF_ttProcessGatewayGroupNode` 的等待節點，則加入該群組的合流 Gateway（`GatewayNodeCode`）。合流 Gateway 的 `PrevNodeCode` 指向分流 Gateway，不指向分支末端，只沿 `PrevNodeCode` 會漏掉合流 Gateway 及其後續節點，因此必須同時走合流邊。重設範圍不含退回目標本身。
 > 2. **關閉未回應的待簽**：重設範圍內及退件關卡本身，凡目前狀態為 `PENDING` 的節點，對其最新一輪中尚未被回應的 `PENDING` 列逐筆寫入系統 `WITHDRAW` 事件（`ActorType = 'SYSTEM'`、`OriginalApproveUser_No` = 該席位、`PendingSignSeq` 指向該 `PENDING`）。之後若有人仍對該待簽送出動作，會因部分唯一索引衝突而失敗。
 > 3. **重設節點狀態**：重設範圍內狀態不是 `WAITING` 的節點（含退件關卡本身）一律改回 `WAITING` 並清空 `CompleteTime`。
-> 4. **啟動退回目標**（已依上方規則確定，必為有人簽且解析至少一人的關卡）：退回目標改為 `PENDING`，以先前解析出的名單，並以新的 `RoundId` 寫入新一輪指派名單與 `PENDING`（退回 `Initiator`／`Start` 時，指派人員為發起人）。
+> 4. **啟動退回目標**（已依上方規則確定，為有人簽且解析至少一人的關卡，或 `RejectNotify`）：退回目標改為 `PENDING`，以先前解析出的名單，並以新的 `RoundId` 寫入新一輪指派名單與 `PENDING`（退回 `Initiator`／`Start` 時，指派人員為發起人）。退回目標為 `RejectNotify` 時改為：依其有效規則解析被知會對象並發出退件知會（零人時不通知），不寫入指派名單與 `PENDING`，將其設為 `APPROVED` 並寫入 `CompleteTime`，推進留待第 7 步。
 > 5. **仍在進行中的分流區段**：若某 Gateway 群組的分流 Gateway 不在重設範圍內（仍為 `APPROVED`），但其合流 Gateway 在重設範圍內，表示退回目標位於該群組的分支內；此時將該合流 Gateway 改回 `PENDING`，重新等待合流（等待清單不變，已完成的其他分支維持 `APPROVED`）。
 > 6. **更新 `CurrentNodeCode`**：若有第 5 步改回 `PENDING` 的合流 Gateway，`CurrentNodeCode` 設為其中最外層者；否則設為退回目標。
+> 7. **自 `RejectNotify` 推進**（僅退回目標為 `RejectNotify` 時）：第 1～6 步完成後，自退回目標依一般前進規則推進（含 `Gateway`／`Condition` 行為、合流判斷與「找不到人時跳過」），並依前進規則更新 `CurrentNodeCode`。推進須在第 5 步之後進行，避免合流 Gateway 放行後又被第 5 步改回 `PENDING`。
 >
 > 以 `P → X`、`X → {A→A2, B, C→C2} → Y → Next` 為例：分支內 A2 退回 A，重設 A2，Y 維持 `PENDING`，`CurrentNodeCode` 維持 Y；合流後 Next 退回 A2，經合流邊重設 Y、Next，Y 改回 `PENDING`，`CurrentNodeCode` 設為 Y，A2 重簽後重新合流；退回 X 之前的 P 時，X、各分支、Y、Next 全部改回 `WAITING`，`CurrentNodeCode` 設為 P。
 >
-> 退件的來源關卡、簽核人、意見及退回目標，以及各次簽核結果，一律以 `WF_ttProcessSign` 的歷程為準；最終退回目標記於 `REJECT`／逾時退回事件的 `RejectToNodeCode`。流程總狀態沒有「退件結案」，退件後一定是重走，或由發起人取消（撤回）。逾時 `RETURN_TO_INITIATOR`（退回發起人）等同系統退件，**退回目標固定為 `Start`**（不依該關卡的 `RejectNodeCode`，也不退回 `Initiator`），適用相同步驟；`TIMEOUT` 事件的 `RejectToNodeCode` 記 `Start` 關卡。
+> 退回 `RejectNotify` 的例子：`A → R → B → C`，C 的 `RejectNodeCode = R`。C 退件時重設 B、C（改回 `WAITING`）；R 知會其被知會對象後設為 `APPROVED`，第 7 步推進至 B，B 改為 `PENDING` 由 B 的簽核人重新簽核，`CurrentNodeCode` 設為 B。REJECT 事件的 `RejectToNodeCode` 記 R。
+>
+> 退件的來源關卡、簽核人、意見及退回目標，以及各次簽核結果，一律以 `WF_ttProcessSign` 的歷程為準；最終退回目標記於 `REJECT`／逾時退回事件的 `RejectToNodeCode`。流程總狀態沒有「退件結案」，退件後一定是重走，或由發起人取消（撤回）。逾時 `RETURN_TO_INITIATOR`（退回發起人）等同系統退件，**退回目標固定為 `Start`**（不依該關卡的 `RejectNodeCode`，也不退回 `Initiator`／`RejectNotify`），適用相同步驟；`TIMEOUT` 事件的 `RejectToNodeCode` 記 `Start` 關卡。
 >
 > **轉簽 (`TRANSFER`)**：
 > - **僅限單人關卡**：只有本輪簽核人為一人的關卡可以轉簽（以該關卡最大 `RoundId` 一輪的 `WF_ttProcessNodeAssignee` 人數判斷，`ApproveMode` 為 `AndSign`／`OrSign` 但本輪僅一人者亦視為單人）。**多人關卡禁用轉簽**，應用層須拒絕其 `TRANSFER` 事件並於介面隱藏轉簽功能。
@@ -1211,6 +1237,8 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - **退件重走時**：轉簽節點不刪除（依「動態節點於退件重走時保留」）。原關卡此時已是 `Notify`，重新到達時依知會節點行為處理：解析其規則、通知原簽核人，不寫入 `PENDING`、不等待回覆，直接設為 `APPROVED` 並推進至轉簽節點；轉簽節點依保留的規則解析新一輪人員，由轉簽對象簽核。原簽核人不再簽核，只收到知會。
 >
 > **知會節點 (`Notify`) 的執行期狀態**：流程到達 `Notify` 節點時，依 `WF_ttProcessNodeApprover` 有效規則解析被知會對象並發出通知，不寫入 `PENDING`、不等待回覆，同一交易將節點設為 `APPROVED`、寫入 `CompleteTime` 並推進至下一節點；合流判斷視為成功。
+>
+> **退回知會節點 (`RejectNotify`) 的執行期狀態**：流程前進到達時不解析規則、不發通知、不寫入 `PENDING`，也不適用「找不到人時跳過」（不寫 `SKIP` 事件），同一交易設為 `APPROVED`、寫入 `CompleteTime` 並推進；合流判斷視為成功。只有作為退件的最終退回目標時，才解析 `WF_ttProcessNodeApprover` 有效規則並發出退件知會（見上方「退件」第 4、7 步）。
 >
 > **動態節點於退件重走時保留**：前加簽／會辦／轉簽插入的動態節點（`IsDynamicNode = true`）一經寫入本表即成為本流程實例的正式路徑，退件時**不刪除、不還原**——節點列本身及其 `PrevNodeCode` 等結構、以及因插入而改寫的後繼關卡 `PrevNodeCode` 均維持原狀，`WF_ttProcessGatewayGroupNode` 中因此新增的等待節點亦保留。退件只依上述步驟重設其 `NodeStatus`／`CompleteTime`；重走時動態節點與樣板節點一樣依序重新到達，並以 `WF_ttProcessNodeApprover` 中保留的規則解析新一輪簽核人員。已被轉簽的原關卡因已改為 `Notify`，重新到達時只知會原簽核人並直接通過，見上方「轉簽」。
 >
@@ -1294,7 +1322,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Id | varchar | 40 | NO | - | 所屬流程實例鍵 (PK，與 `NodeCode` 組成 FK: `WF_ttProcessNode.(Id, NodeCode)`) |
 | NodeCode | varchar | 20 | NO | - | 關卡代碼 (PK) |
 | ApproverSeq | integer | - | NO | - | 規則序號 (PK)，同一關卡下由 1 起算；僅代表資料列識別，不代表簽核順序；樣板規則沿用 `WF_tbDefineNodeApprover.ApproverSeq`，執行期新增者接續取號 |
-| ApproverType | varchar | 20 | NO | - | 簽核（`Notify` 時為被知會）對象類型：`USER`(指定人員)、`INITIATOR_MGR`(發起人主管)、`INITIATOR_UPPER_MGR`(發起部門往上某級單位主管)、`ORG_RANK`(某部門某職級)、`ORG_MGR`(某部門主管)、`ORG_ALL`(某部門全體)；解析方式見下方「簽核對象類型與解析規則」 |
+| ApproverType | varchar | 20 | NO | - | 簽核（`Notify`／`RejectNotify` 時為被知會）對象類型：`USER`(指定人員)、`INITIATOR_MGR`(發起人主管)、`INITIATOR_UPPER_MGR`(發起部門往上某級單位主管)、`ORG_RANK`(某部門某職級)、`ORG_MGR`(某部門主管)、`ORG_ALL`(某部門全體)；解析方式見下方「簽核對象類型與解析規則」 |
 | ApproveUser_No | varchar | 20 | YES | - | `USER` 時必填：指定人員帳號 (FK: `SYS_tbUser.User_No`)；其他類型為 `NULL` |
 | ApproveOrg_id | integer | - | YES | - | `ORG_RANK`／`ORG_MGR`／`ORG_ALL` 時必填：指定部門 (FK: `SYS_tbOrg.Id`)，僅該部門本身、不含下層單位；其他類型為 `NULL` |
 | ApproveRank_id | integer | - | YES | - | `ORG_RANK` 時必填：指定職級 (FK: `SYS_tcRank.Id`)，完全相符；其他類型為 `NULL` |
@@ -1423,6 +1451,44 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - `FormSnapshot` 必須為 JSON 物件；`SignSeq > 0`。
 >
 > `WITHDRAW` 代表流程或關卡撤回，亦包含發起人選擇取消流程；`SKIP` 代表因或簽完成、流程分支判定或其他受控規則而跳過，不應使用 `TimeoutAction` 假裝成逾時。`ClientIp` 僅可由伺服器端可信的連線資訊或已設定的反向代理取得，不得直接信任任意用戶端傳入的轉送標頭。快照可能含個人資料或機密業務資料，應限制讀取權限並避免收錄密碼、Token 等認證機密。
+
+### WF_ttProcessSignNotify (簽核知會紀錄表)
+
+簽核人在簽核關卡執行簽核動作時，可**手動指定知會對象**，隨該筆簽核動作於同一交易一併送出；本表一列代表「某一筆簽核動作知會了某一位人員」，並記錄該人員是否已確認、確認時間及確認留言。知會**僅供告知，不影響簽核關卡**：被知會人不是簽核席位，不寫入 `WF_ttProcessNodeAssignee`、不寫入 `PENDING`，關卡完成判斷與 `ApproveMode` 都不讀取本表；被知會人是否確認、何時確認，都不會阻擋或推進流程。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | varchar | 40 | NO | - | 所屬流程實例鍵 (PK，與 `NodeCode, RoundId, SignSeq` 組成 FK: `WF_ttProcessSign`) |
+| NodeCode | varchar | 20 | NO | - | 關卡代碼 (PK) |
+| RoundId | varchar | 20 | NO | - | 簽核動作所屬的關卡輪次編號 (PK)，與 `WF_ttProcessSign.RoundId` 同值 |
+| SignSeq | integer | - | NO | - | 發出知會的簽核動作流水號 (PK)，指向 `WF_ttProcessSign.SignSeq` |
+| NotifyUser_No | varchar | 20 | NO | - | 被知會人帳號 (PK，FK: `SYS_tbUser.User_No`) |
+| NotifyNameSnapshot | varchar | 100 | YES | - | 知會當下被知會人顯示名稱快照 |
+| NotifyContent | jsonb | - | NO | - | 知會內容快照：知會發出當下案件如何被處置的不可變紀錄（JSON 物件，`CHECK`）；由應用層於寫入時組成，寫入後不可修改（trigger），內容見下方「知會內容快照」 |
+| ConfirmTime | timestamptz | - | YES | - | 被知會人確認時間；`NULL` 代表尚未確認，有值代表已確認；由應用層以資料庫時間（`clock_timestamp()`）寫入 |
+| ConfirmComment | varchar | 500 | YES | - | 被知會人確認時的留言；僅能於確認時一併寫入（`CHECK`：`ConfirmTime` 為 `NULL` 時必須為 `NULL`） |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(Id, NodeCode, RoundId, SignSeq, NotifyUser_No)`，前四欄整組對 `WF_ttProcessSign` 的 PK 建立實體 FK，表示知會隨哪一筆簽核動作發出；同一筆簽核動作不會重複知會同一人。`NotifyUser_No` 對 `SYS_tbUser.User_No` 建立 FK。
+>
+> **可發出知會的簽核動作**：知會必須跟著簽核動作一起送出，不能單獨發出。只有簽核人回應 `PENDING` 的人工簽核動作可附帶知會：`ActorType = 'USER'` 且 `SignStatus` 為 `APPROVE`／`REJECT`／`TRANSFER`／`ADD_SIGN`／`COORDINATE`；`PENDING`、`SUBMIT`、`PARALLEL_ADD`、系統與 `ADMIN` 事件不得附帶知會。此為跨表條件，由應用層驗證。簽核動作與其知會列須於同一交易寫入：先寫 `WF_ttProcessSign`，再寫本表。代理人代為簽核時，知會隨代理人寫入的該筆事件發出。
+>
+> **知會內容快照 (`NotifyContent`)**：讓被知會人看到「知會當下」案件的處置情形，不受之後流程推進、退件、撤回或結案而改變。應用層於寫入知會列的同一交易中，在簽核動作寫入並完成流程推進**之後**組成快照，至少包含：`Subject`（簽核主旨）、`NodeName`（關卡名稱）、`SignStatus` 與其顯示文字（處置）、`SignComment`（簽核意見）、`ActorName`／`OriginalApproverName`（處置人／原簽核人）、`SignTime`、`RejectToNodeName`（退件／前加簽時的目標關卡），以及處置後的 `ProcessStatus` 與目前待處理關卡名稱。同一筆簽核動作的各知會列內容相同。表單資料不重複保存，以 FK 關聯 `WF_ttProcessSign.FormSnapshot` 取得當下表單內容；`WF_ttProcessSign` 本身也是 append-only，簽核動作的原始紀錄不會變動，本欄補足的是名稱等顯示文字與處置後的流程狀態（`WF_ttProcess`／`WF_ttProcessNode` 會隨後續簽核更新，事後查不到當下狀態）。快照可能含業務資訊，讀取權限比照表單內容。
+>
+> **知會對象**：由簽核人於簽核當下直接指定為具體帳號（不存角色規則）；應用層驗證帳號為有效使用者，並排除重複帳號。
+>
+> **確認**：只有被知會人本人可以確認，**不經 `SYS_tbDelegate` 代理**。確認時於同一筆更新寫入 `ConfirmTime`，並可一併寫入 `ConfirmComment`；`update_user` 記確認人帳號。每列只能確認一次。
+>
+> **異動限制（trigger）**：本表與 `WF_ttProcessSign` 不同，允許更新，但只能做「確認」這個動作：禁止 `DELETE`；禁止修改 PK 欄位、`NotifyNameSnapshot`、`NotifyContent`、`insert_dt`、`insert_user`；`ConfirmTime` 只能由 `NULL` 改為有值一次，已確認後 `ConfirmTime` 與 `ConfirmComment` 皆不可再變更或清除。
+>
+> **退件、撤回與結案**：知會屬於歷程紀錄，流程退件重走、撤回或核准結案時**不刪除、不作廢**，未確認的知會仍可確認。退件重走時原關卡以新的 `RoundId` 開始新一輪，舊輪次的知會列保留在原簽核動作下。
+>
+> **閱讀權限**：被知會人須能檢視該流程實例與表單內容。應用層的檢視權限判斷除了發起人與簽核人，也須納入本表的 `NotifyUser_No`。
+>
+> **查詢**：「我的待確認知會」以 `NotifyUser_No = :User_No AND ConfirmTime IS NULL` 查詢（部分索引），與待簽清單（`WF_ttProcessSign` 的 `PENDING`）分開顯示；知會意見與簽核意見可由 FK 關聯 `WF_ttProcessSign` 取得。
 
 ### WF_tbUserCertBinding (帳號與憑證綁定表)
 
@@ -1903,6 +1969,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 立即執行（Run） | `ForceRun` |
 | 歷程記錄 | `SYS_ttScheduleLog` |
 | 上次執行時間／結果、下次執行時間 | `LastRunTime`／`LastRunResult`、觸發程序的 `NextRunTime` |
+| （本設計新增）失敗通知對象 | `SYS_tbScheduleNotify`（一對多，連續失敗達門檻時通知） |
 
 `BackgroundWorker` 每個輪詢週期（例如 1 分鐘）找出 `NextRunTime` 已到的觸發程序，執行對應工作，並於每次執行寫入 `SYS_ttScheduleLog`。
 
@@ -1923,6 +1990,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | LastRunTime | timestamp | - | YES | - | 上次執行開始時間 |
 | LastRunResult | varchar | 10 | YES | - | 上次執行結果：`RUNNING`／`SUCCESS`／`FAIL`／`TIMEOUT` |
 | LastRunMessage | text | - | YES | - | 上次執行訊息（失敗時為錯誤訊息） |
+| ConsecutiveFailCount | integer | - | NO | 0 | 連續失敗次數：一次排程執行的最終結果（重試用盡後）為 `FAIL`／`TIMEOUT` 時加一，`SUCCESS` 時歸零，`SKIPPED` 與重試過程中的失敗不計；供 `SYS_tbScheduleNotify` 判斷是否通知 |
 | LockedBy | varchar | 100 | YES | - | 目前執行中的主機／程序識別（`IGNORE_NEW` 於多實例部署時避免重複執行） |
 | LockedUntil | timestamp | - | YES | - | 執行鎖到期時間（依 `ExecutionTimeLimitMinutes`，不限制時使用 Worker 心跳逾時）；逾時視為異常中斷，可被接手 |
 | CreateDate | timestamp | - | NO | now() | 新增時間 |
@@ -1971,6 +2039,99 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | Message | text | - | YES | - | 執行結果或錯誤訊息 |
 
 > 本表為執行歷程（開始時 `INSERT`、結束時回填 `EndTime`/`Status`/`Message`），可依 `StartTime` 定期清理舊資料（例如由 `TaskDeleteLog` 類排程處理）。
+
+### SYS_tbScheduleNotify (排程失敗通知對象表)
+
+設定排程連續失敗達 N 次時要通知的人員。一個排程可設定多位人員，每位人員一列，(`TaskName`, `User_No`) 為 PK。通知對象只限系統帳號（`SYS_tbUser`），不支援群組、單位或外部 Email。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| TaskName | varchar | 50 | NO | - | 工作名稱 (PK，FK: `SYS_tbSchedule.TaskName`，`ON DELETE CASCADE`) |
+| User_No | varchar | 20 | NO | - | 通知對象帳號 (PK，FK: `SYS_tbUser.User_No`) |
+| FailThreshold | integer | - | NO | 3 | 連續失敗達幾次時通知（≥ 1）；可依人員設定不同門檻做逐級通報（如 3 次通知承辦、10 次通知主管） |
+| NotifyRecovery | varchar | 1 | NO | 'N' | 已發過失敗通知後，恢復成功時是否再通知一次 (`Y`/`N`) |
+| Enabled | varchar | 1 | NO | 'Y' | 是否啟用 (`Y`/`N`) |
+| CreateDate | timestamptz | - | NO | now() | 新增時間 |
+| UpdateDate | timestamptz | - | NO | now() | 最後異動時間 |
+
+> **發送時機**：每次排程執行結束更新 `SYS_tbSchedule.ConsecutiveFailCount` 後，若新的連續失敗次數**剛好等於**某列的 `FailThreshold`，即通知該人員；同一段連續失敗對同一人只通知一次，不會每次失敗都通知。恢復成功（次數由大於 0 歸零）時，對 `NotifyRecovery = 'Y'` 且歸零前次數已達 `FailThreshold`（即曾收到失敗通知）的人員發送恢復通知。
+>
+> **其他規則**：`Enabled = 'N'` 或帳號已停用（`SYS_tbUser.IsActive = false`）者不發送。通知管道（Email、站內通知等）由應用層決定，本表不記錄；發送結果只寫實體 LOG，不另建發送紀錄表。通知失敗不影響排程執行結果。
+
+## WEB API 監控資料表
+
+監控**本系統對外提供**的 WEB API（外部系統呼叫本系統），供平台顯示每支 API 的最後執行狀態與執行歷程。只記錄實際呼叫的結果（被動記錄），不做主動健康檢查；連續失敗達門檻時，通知 `SYS_tbApiMonitorNotify` 設定的人員。
+
+**詳細內容不進資料庫**：Request／Response body、Header、Exception stack trace 等完整內容只寫實體 LOG 檔（沿用 `clsApiBase` 既有路徑 `log/yyyyMMdd/{Api}/yyyyMMddHHmmssffff.log`，由 `TaskDeleteLog` 定期清除）。資料庫只存摘要，並以 `LogFile`／`TraceId` 指向實體 LOG，供平台查看或據以搜尋。
+
+### SYS_tbApiMonitor (WEB API 監控主檔)
+
+每支被監控的 API 一列，只有本表已登錄且 `Enabled = 'Y'` 的 API 才寫入歷程。`Last*` 欄位是最後一次呼叫的快照，平台列表直接讀本表，不必彙總歷程（比照 `SYS_tbSchedule.LastRunTime`／`LastRunResult`）。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Api | varchar | 100 | NO | - | API 識別名稱 (PK)；與程式記錄 LOG 時使用的 `api` 名稱相同（即 `SYS_ttLog.Api`、實體 LOG 目錄名稱） |
+| ApiName | varchar | 100 | NO | - | 顯示名稱 |
+| Description | varchar | 200 | YES | - | 說明（如：提供給哪個外部系統、用途） |
+| ModuleCode | varchar | 10 | YES | - | 所屬模組（邏輯參照 `SYS_tcModule.Code`，比照既有規則不建立實體 FK） |
+| HttpMethod | varchar | 10 | YES | - | `GET`／`POST`／`PUT`／`PATCH`／`DELETE`，僅供顯示 |
+| Route | varchar | 200 | YES | - | API 路由（如 `/api/Hr/SyncEmployee`），僅供顯示 |
+| Enabled | varchar | 1 | NO | 'Y' | 是否監控 (`Y`/`N`)；`N` 時不寫歷程、不更新快照 |
+| Ord | integer | - | NO | 0 | 排序 |
+| LastCallTime | timestamptz | - | YES | - | 最後呼叫時間（請求開始時間） |
+| LastStatus | varchar | 10 | YES | - | 最後狀態：`SUCCESS`／`FAIL` |
+| LastHttpStatus | smallint | - | YES | - | 最後回傳的 HTTP 狀態碼 |
+| LastReturnNumber | varchar | 5 | YES | - | 最後回傳的業務狀態代碼（同 `SYS_ttLog.ReturnNumber`） |
+| LastDurationMs | integer | - | YES | - | 最後一次處理耗時（毫秒） |
+| LastMessage | varchar | 500 | YES | - | 最後訊息摘要 |
+| LastSuccessTime | timestamptz | - | YES | - | 最後成功時間 |
+| ConsecutiveFailCount | integer | - | NO | 0 | 連續失敗次數；成功時歸零；供 `SYS_tbApiMonitorNotify` 判斷是否通知 |
+| CreateDate | timestamptz | - | NO | now() | 新增時間 |
+| UpdateDate | timestamptz | - | NO | now() | 最後異動時間（設定異動或快照更新） |
+
+> **平台顯示狀態**只依 `LastStatus` 顯示「正常」／「失敗」（`ConsecutiveFailCount` 可作為嚴重程度）；從未被呼叫時不顯示狀態。API 為被動被呼叫，「多久沒有被呼叫」取決於呼叫端與業務量，不代表本系統 API 異常，因此不判定為狀態，只以 `LastCallTime`（如「X 分鐘前」）呈現供人判斷。`Enabled` 是監控設定而非 API 狀態，與狀態分開顯示。
+
+### SYS_ttApiMonitorLog (WEB API 執行歷程表)
+
+每次呼叫一列，只存摘要。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | - | 流水號 (PK) |
+| Api | varchar | 100 | NO | - | API 識別名稱 (FK: `SYS_tbApiMonitor.Api`) |
+| RequestTime | timestamptz | - | NO | now() | 請求開始時間 |
+| DurationMs | integer | - | YES | - | 處理耗時（毫秒） |
+| Status | varchar | 10 | NO | - | `SUCCESS`／`FAIL` |
+| HttpStatus | smallint | - | YES | - | 回傳的 HTTP 狀態碼 |
+| ReturnNumber | varchar | 5 | YES | - | 回傳的業務狀態代碼（同 `SYS_ttLog.ReturnNumber`） |
+| Message | varchar | 500 | YES | - | 訊息摘要；錯誤訊息超過長度時截斷，完整內容見實體 LOG |
+| ClientIp | inet | - | YES | - | 呼叫端來源 IP（僅信任已設定的反向代理提供的來源 IP） |
+| CallerId | varchar | 50 | YES | - | 呼叫端識別（如外部系統代碼、API Key 名稱或帳號）；**不存金鑰或 Token 本身** |
+| HostName | varchar | 100 | YES | - | 處理請求的主機／程序識別（多實例部署時區分） |
+| TraceId | varchar | 50 | YES | - | 關聯識別碼（如 ASP.NET Core `HttpContext.TraceIdentifier`），同一值寫入實體 LOG 供搜尋 |
+| LogFile | varchar | 260 | YES | - | 實體 LOG 檔相對路徑，如 `log/20261218/HrSyncEmployee/202612181030001234.log`；未寫實體 LOG 時為 NULL |
+
+> **成功／失敗判定**：HTTP 2xx 且業務狀態代碼為成功才記為 `SUCCESS`，其餘（含未處理例外）記為 `FAIL`；判定規則由應用層統一實作。
+>
+> **寫入原則**：請求處理結束時寫入一次（不使用 `RUNNING` 狀態），在同一交易中 `INSERT` 一筆歷程，並 `UPDATE` 主檔的 `Last*` 欄位與 `ConsecutiveFailCount`（成功歸零、失敗加一）、`LastSuccessTime`（成功時）。append-only，歷程不修改。監控寫入失敗只記錄於實體 LOG，不影響 API 本身的回應。
+>
+> **保留期限**：歷程依 `RequestTime` 由排程定期清理（新增排程或擴充 `TaskDeleteLog`，保留天數另訂）。實體 LOG 先於歷程被清除時，平台點開 `LogFile` 應顯示「檔案已清除」，資料庫摘要照常保留。
+
+### SYS_tbApiMonitorNotify (WEB API 失敗通知對象表)
+
+設定 API 連續失敗達 N 次時要通知的人員，結構與規則同 `SYS_tbScheduleNotify`。一支 API 可設定多位人員，每位人員一列，(`Api`, `User_No`) 為 PK；通知對象只限系統帳號（`SYS_tbUser`）。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Api | varchar | 100 | NO | - | API 識別名稱 (PK，FK: `SYS_tbApiMonitor.Api`，`ON DELETE CASCADE`) |
+| User_No | varchar | 20 | NO | - | 通知對象帳號 (PK，FK: `SYS_tbUser.User_No`) |
+| FailThreshold | integer | - | NO | 3 | 連續失敗達幾次時通知（≥ 1）；可依人員設定不同門檻做逐級通報 |
+| NotifyRecovery | varchar | 1 | NO | 'N' | 已發過失敗通知後，恢復成功時是否再通知一次 (`Y`/`N`) |
+| Enabled | varchar | 1 | NO | 'Y' | 是否啟用 (`Y`/`N`) |
+| CreateDate | timestamptz | - | NO | now() | 新增時間 |
+| UpdateDate | timestamptz | - | NO | now() | 最後異動時間 |
+
+> **發送時機**：寫入歷程並更新 `SYS_tbApiMonitor.ConsecutiveFailCount` 後，若新的連續失敗次數**剛好等於**某列的 `FailThreshold`，即通知該人員；同一段連續失敗對同一人只通知一次。恢復成功時，對 `NotifyRecovery = 'Y'` 且歸零前次數已達門檻的人員發送恢復通知。`Enabled = 'N'`、帳號已停用、或 `SYS_tbApiMonitor.Enabled = 'N'` 時不發送。通知在交易提交後發送，通知失敗只寫實體 LOG，不影響 API 回應。
 
 ## 資料表關聯圖
 ```mermaid
@@ -2077,6 +2238,9 @@ erDiagram
     SYS_tbUser ||--o{ WF_ttProcessSign : "executes"
     %% 回應事件指向同一輪、同一席位的 PENDING 待簽列
     WF_ttProcessSign ||--o| WF_ttProcessSign : "responds-to"
+    %% 一筆簽核動作可附帶多位知會對象；知會不影響簽核關卡
+    WF_ttProcessSign ||--o{ WF_ttProcessSignNotify : "notifies"
+    SYS_tbUser ||--o{ WF_ttProcessSignNotify : "notified"
     %% 一個帳號可有多筆憑證綁定紀錄（實體／行動各自綁定，換發後新增，歷史保留）
     SYS_tbUser ||--o{ WF_tbUserCertBinding : "binds-cert"
     %% 知識分類自我參考（樹狀、多層級）
@@ -2525,6 +2689,18 @@ erDiagram
         varchar RejectToNodeCode FK
     }
 
+    WF_ttProcessSignNotify {
+        varchar Id PK FK
+        varchar NodeCode PK FK
+        varchar RoundId PK FK
+        integer SignSeq PK FK
+        varchar NotifyUser_No PK FK
+        varchar NotifyNameSnapshot
+        jsonb NotifyContent
+        timestamptz ConfirmTime
+        varchar ConfirmComment
+    }
+
     WF_tbUserCertBinding {
         integer Id PK
         varchar User_No FK
@@ -2633,6 +2809,15 @@ erDiagram
         timestamp SystemTime
     }
 
+    SYS_tbMenu ||--o{ SYS_ttMenuAccessLog : "accessed"
+    SYS_ttMenuAccessLog {
+        bigint Id PK
+        integer MenuId FK
+        varchar Path
+        varchar User_No FK
+        timestamptz AccessTime
+    }
+
     SYS_ttToken {
         varchar TokenTime PK
         varchar Token
@@ -2670,6 +2855,7 @@ erDiagram
         timestamp LastRunTime
         varchar LastRunResult
         varchar LockedBy
+        integer ConsecutiveFailCount
         timestamp LockedUntil
     }
 
@@ -2697,11 +2883,58 @@ erDiagram
         varchar Status
     }
 
+    %% WEB API 監控
+    SYS_tbApiMonitor ||--o{ SYS_ttApiMonitorLog : "records"
+    SYS_tbApiMonitor {
+        varchar Api PK
+        varchar ApiName
+        varchar Route
+        varchar Enabled
+        timestamptz LastCallTime
+        varchar LastStatus
+        integer ConsecutiveFailCount
+    }
+
+    SYS_ttApiMonitorLog {
+        bigint Id PK
+        varchar Api FK
+        timestamptz RequestTime
+        integer DurationMs
+        varchar Status
+        smallint HttpStatus
+        varchar TraceId
+        varchar LogFile
+    }
+
+    %% 失敗通知對象（排程／WEB API，一對多的單一人員）
+    SYS_tbSchedule ||--o{ SYS_tbScheduleNotify : "notifies"
+    SYS_tbUser ||--o{ SYS_tbScheduleNotify : "receives"
+    SYS_tbScheduleNotify {
+        varchar TaskName PK,FK
+        varchar User_No PK,FK
+        integer FailThreshold
+        varchar NotifyRecovery
+        varchar Enabled
+    }
+
+    SYS_tbApiMonitor ||--o{ SYS_tbApiMonitorNotify : "notifies"
+    SYS_tbUser ||--o{ SYS_tbApiMonitorNotify : "receives"
+    SYS_tbApiMonitorNotify {
+        varchar Api PK,FK
+        varchar User_No PK,FK
+        integer FailThreshold
+        varchar NotifyRecovery
+        varchar Enabled
+    }
+
 ```
 
 ### 關聯說明
 
-- `SYS_ttScheduleLog.TaskName` 為一般強制 FK 參照 `SYS_tbSchedule.TaskName`（一個工作對應多筆執行紀錄）；`SYS_tbScheduleTrigger.TaskName` 亦為 FK（`ON DELETE CASCADE`，刪除工作時連同觸發程序刪除）。`SYS_ttScheduleLog.TriggerSeq` 僅為邏輯參照（`MANUAL`／`RETRY` 無觸發程序，且觸發程序被刪除後歷程仍須保留）。排程資料表與其他業務資料表無關聯。
+- `SYS_ttScheduleLog.TaskName` 為一般強制 FK 參照 `SYS_tbSchedule.TaskName`（一個工作對應多筆執行紀錄）；`SYS_tbScheduleTrigger.TaskName` 亦為 FK（`ON DELETE CASCADE`，刪除工作時連同觸發程序刪除）。`SYS_ttScheduleLog.TriggerSeq` 僅為邏輯參照（`MANUAL`／`RETRY` 無觸發程序，且觸發程序被刪除後歷程仍須保留）。排程資料表除 `SYS_tbScheduleNotify` 外，與其他業務資料表無關聯。
+
+- `SYS_ttApiMonitorLog.Api` 為一般強制 FK 參照 `SYS_tbApiMonitor.Api`（一支 API 對應多筆歷程；停用監控請改 `Enabled = 'N'`，有歷程的 API 不可刪除）。`SYS_tbApiMonitor.ModuleCode` 邏輯參照 `SYS_tcModule.Code`，不建立實體 FK。`SYS_tbApiMonitor.Api` 與 `SYS_ttLog.Api` 使用同一個 API 名稱，但兩表互不參照。
+- `SYS_tbScheduleNotify.TaskName`／`SYS_tbApiMonitorNotify.Api` 為 FK（`ON DELETE CASCADE`，刪除排程或監控 API 時連同通知設定刪除）；兩表的 `User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（通知對象必為實際使用者；有通知設定的帳號不可刪除，離職以 `IsActive` 停用，發送時略過）。
 
 - `SYS_tbMenu` 透過 `ParentId` 自我參考，組成選單樹狀結構（`ParentId=0` 代表頂層節點）。
 - `SYS_tcModule` 為獨立的代碼清單，不參照其他資料表，也不被任何資料表以實體 FK 參照；`SYS_ttIssuedSerialNumber.DocType`、各模組主檔的 `DocType`、`SYS_tbDelegate.ModuleCode` 與其代碼對應僅為邏輯關係，由應用層驗證。
@@ -2720,6 +2953,7 @@ erDiagram
 - `SYS_tbUserPosition`（人員任職資料表）為 `SYS_tbUser`、`SYS_tbOrg`、`SYS_tcRank` 的多對多關聯表：`User_No`、`Org_id`、`Rank_id` 皆為 `NOT NULL` 的強制 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`。一人可有多筆任職（兼任部門／職級），以 `IsPrimary` 標示主要任職；單位主管以 `IsManager` 標示，主管必為該單位的任職人員。期間重疊限制以 `EXCLUDE` 約束保證（見該表說明）。
 - `SYS_tbOrg` 與 `SYS_tbUser` 之間不直接互相參照（主管關係改由 `SYS_tbUserPosition.IsManager` 表達），因此沒有循環相依，建表順序為 `SYS_tbOrg`／`SYS_tcRank`／`SYS_tbGroup` → `SYS_tbUser` → `SYS_tbUserGroup`／`SYS_tbUserPosition`。
 - `SYS_ttLog.User_No` 概念上對應 `SYS_tbUser.User_No`，但依現行程式碼（`clsApiBase.DoAppRecLog`），未登入的請求會寫入空字串 `''` 而非 `NULL`，若建立強制 FK 會導致匿名操作的寫入失敗，因此維持邏輯關聯、不建立強制 FK 約束。
+- `SYS_ttMenuAccessLog.MenuId`／`User_No` 概念上分別對應 `SYS_tbMenu.Id`、`SYS_tbUser.User_No`，但為紀錄表，選單或帳號刪除後使用紀錄仍須保留，因此維持邏輯關聯、不建立強制 FK 約束（比照 `DOC_ttDocumentLog`）；另以 `Path` 保存進入當下的路徑快照。
 - `SYS_ttToken` 沒有直接的 FK 欄位；`TokenTime` 與登入時產生的使用者 Token payload（`User.datetime`）對應，屬性上是一組使用者 session 的識別鍵，而非結構化外鍵。
 - `SYS_ttImpersonation.AdminUser_No`／`TargetUser_No` 均參照 `SYS_tbUser.User_No`；Token 指紋不建立 FK，操作明細的關聯待後續實作。
 - `DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'DOC'`）；`DocumentId` 為該複合鍵衍生的 `UNIQUE` 欄位。`DOC_ttDocumentVersion.DocumentId` 參照主檔；主檔的 `(DocumentId, LatestVersionNo)` 參照版本表 `(DocumentId, VersionNo)`，確保目前版本屬於該文件。發布狀態及最新版判斷由應用層在同一交易內驗證。
@@ -2732,13 +2966,14 @@ erDiagram
 - `WF_tbDefineProcess.(DefineId, VersionNo)` 為流程定義的版本內容，`DefineId` 對 `WF_tbDefine.DefineId` 建立一般強制 FK。`Published_dt` 為 `NULL` 時可編輯；一旦 `Published_dt` 非 `NULL`，即代表版本曾被發行，已發行版本及其關聯資料不得編輯或更新，版本控制與發行規則一致由應用層處理，修改時須新增版本。`WF_tbDefine.VersionNo` 非 `NULL` 時，應由應用層驗證其指向同一 `DefineId` 下已存在且已發行的版本。
 - `WF_tbDefineNode.(DefineId, VersionNo)` 整組參照 `WF_tbDefineProcess` 的同名複合鍵，表示該關卡所屬的流程版本。`PrevNodeCode`／`RejectNodeCode` 皆以 `(DefineId, VersionNo, NodeCode)` 對本表建立複合自我 FK；多個節點可共用 `PrevNodeCode`，因此可表示平行分支。
 - `WF_tbDefineGatewayGroup.(DefineId, VersionNo)` 參照 `WF_tbDefineProcess`；`SplitNodeCode`／`GatewayNodeCode` 分別參照同一流程版本的 `WF_tbDefineNode`，由應用層驗證兩者為不同節點，且合流為 `Gateway`、分流依 `JoinMode` 為 `Gateway`（`AND`）或 `Condition`（`XOR`）。`WF_tbDefineGatewayGroupNode` 以群組複合 FK 參照群組表、以 `(DefineId, VersionNo, NodeCode)` 參照節點表，明確保存合流前應等待的末端節點。
-- `WF_tbDefineNodeApprover.(DefineId, VersionNo, NodeCode)` 整組參照 `WF_tbDefineNode` 的同名複合鍵。`Approve` 節點中，該表表示簽核對象設定；`Notify` 節點中，則表示被知會對象，系統發出通知後不等待回覆。`ApproveUser_No`、`ApproveOrg_id`、`ApproveRank_id` 為可為空 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`，依 `ApproverType` 擇用；`ApproveOrgLevel` 對應 `SYS_tbOrg.OrgLevel` 的層級數值（`CHECK` 1～7），不建立 FK。`Gateway` 節點由 trigger 禁止配置簽核人。
+- `WF_tbDefineNodeApprover.(DefineId, VersionNo, NodeCode)` 整組參照 `WF_tbDefineNode` 的同名複合鍵。`Approve` 節點中，該表表示簽核對象設定；`Notify`／`RejectNotify` 節點中，則表示被知會對象（`RejectNotify` 僅在退件退回該節點時通知），系統發出通知後不等待回覆。`ApproveUser_No`、`ApproveOrg_id`、`ApproveRank_id` 為可為空 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`，依 `ApproverType` 擇用；`ApproveOrgLevel` 對應 `SYS_tbOrg.OrgLevel` 的層級數值（`CHECK` 1～7），不建立 FK。`Gateway` 節點由 trigger 禁止配置簽核人。
 - `WF_ttProcess.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'WF'`）。`(DefineId, DefineVersionNo)` 整組參照 `WF_tbDefineProcess.(DefineId, VersionNo)`，固定保存流程發起時採用的版本；正式送出時由應用層在同一交易內驗證該版本等於當時的 `WF_tbDefine.VersionNo` 且已發行。流程送出後不再要求該版本是目前版本，既有流程仍可依原版本完成或撤回。`InitiatorUser_No` 參照 `SYS_tbUser.User_No`；`InitiatorOrg_id` 參照 `SYS_tbOrg.Id`（發起部門）；`(Id, CurrentNodeCode)` 整組參照 `WF_ttProcessNode.(Id, NodeCode)`。
 - `WF_ttProcessNode.Id` 對 `WF_ttProcess.Id` 建立一般強制 FK，確保關卡節點必屬於指定的流程實例；`PrevNodeCode`／`RejectNodeCode` 皆以 `(Id, NodeCode)` 對本表建立複合自我 FK，比照 `WF_tbDefineNode` 的父子關係慣例。本表不對 `WF_tbDefineNode` 建立實體 FK（複製快照，避免樣板異動回溯影響已執行/已完成的流程實例）。
 - `WF_ttProcessGatewayGroup.Id` 參照 `WF_ttProcess.Id`；群組的分流／合流節點及 `WF_ttProcessGatewayGroupNode` 的等待節點皆以 `(Id, NodeCode)` 參照同一流程實例的 `WF_ttProcessNode`。群組與等待端點均為設計資料的執行期快照，不直接參照定義表；發起時須與執行期節點在同一交易複製，動態新增群組分支時也須同步維護等待端點清單。
 - `WF_ttProcessNodeApprover.(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，表示該筆規則所屬的執行期關卡；`ApproveUser_No`、`ApproveOrg_id`、`ApproveRank_id` 為可為空 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`；`ApproveOrgLevel` 對應 `SYS_tbOrg.OrgLevel` 的層級數值（`CHECK` 1～7），不建立 FK。本表為樣板規則的執行期快照加上執行期新增的規則，不對 `WF_tbDefineNodeApprover` 建立 FK。
 - `WF_ttProcessNodeAssignee.(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，表示該筆簽核人設定所屬的執行期關卡；`RoundId` 為輪次編號（關卡到達時產生的時間戳記字串），區分同一關卡的不同輪次（同一輪所有人員同值）；`ApproveUser_No` 參照 `SYS_tbUser.User_No`。本表沒有目前狀態欄位，也不作為逐人狀態投影；與樣板端 `WF_tbDefineNodeApprover` 不同，本表無角色欄位、也無需 `ApproverSeq` 序號——每一列都是引擎解析完成的確定帳號。
 - `WF_ttProcessSign.Id` 參照 `WF_ttProcess.Id`；`(Id, NodeCode)` 整組參照 `WF_ttProcessNode` 的同名複合鍵，確保簽核紀錄所屬的關卡存在。`(Id, NodeCode, RoundId, OriginalApproveUser_No)` 另整組參照 `WF_ttProcessNodeAssignee.(Id, NodeCode, RoundId, ApproveUser_No)`，確保原簽核人（席位）是該關卡該輪的指派簽核人之一；`ApproveUser_No` 參照 `SYS_tbUser.User_No`，記錄實際執行人（代理簽核時為代理人）；`(Id, NodeCode, RoundId, PendingSignSeq, OriginalApproveUser_No)` 自我參照 `(Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No)`，確保回應的是同一輪、同一席位的 `PENDING` 待簽列。`(Id, RejectToNodeCode)` 整組參照 `WF_ttProcessNode.(Id, NodeCode)`，記錄退件／逾時退回的最終目標關卡。`ActorType` 區分使用者、系統與後台處置（`ADMIN`）事件，並須與 `ApproveUser_No` 是否為 NULL 一致（系統事件為 NULL，使用者與後台處置事件必填）。每筆事件的 `FormSnapshot` 保存當下表單內容，`ClientIp`、`UserAgent`、`RequestId` 提供請求稽核線索；逐人簽核狀態以本表歷程為準，應用層分析後更新 `WF_ttProcess.CurrentNodeCode`。`OriginalApproveUser_No` 為 `NULL`（關卡／流程層級系統事件）時，複合 FK 依 PostgreSQL 預設的 `MATCH SIMPLE` 語意略過檢查。
+- `WF_ttProcessSignNotify.(Id, NodeCode, RoundId, SignSeq)` 整組參照 `WF_ttProcessSign` 的 PK，表示知會隨哪一筆簽核動作發出；`NotifyUser_No` 參照 `SYS_tbUser.User_No`。知會列不參照 `WF_ttProcessNodeAssignee`：被知會人不是簽核席位。
 - `WF_tbUserCertBinding.User_No` 為一般強制 FK 參照 `SYS_tbUser.User_No`（綁定對象必為實際使用者）；`EndUser_No` 為可為空 FK 參照 `SYS_tbUser.User_No`，系統自動結束綁定時為 `NULL`。憑證以 `(CertIssuer, CertSerialNo)` 識別，屬外部憑證資料，不對應任何資料表。
 - `WF_tbAttachmentRule` 為獨立設定表，不參照其他資料表，也不被其他資料表參照；上傳驗證由應用層讀取。
 - `KM_tbCategory` 透過 `ParentId` 自我參考，組成知識分類樹狀結構，慣例與 `SYS_tbOrg.ParentId` 相同（`ParentId=0` 代表頂層分類，不建立強制 FK）；父節點存在與不可形成循環由應用層驗證。`KM_ttKnowledgeVersion.Category_id` 以一般強制 FK 參照本表。
@@ -2792,6 +3027,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `WF_ttProcessNodeApprover`：`(Id, NodeCode, ApproverSeq)` 已是 PK；以唯一索引限制同一關卡的有效規則不重複（依對象類型及各對象欄位）；另在 `ApproveUser_No`、`ApproveOrg_id` 上建立索引
 - `WF_ttProcessNodeAssignee`：`(Id, NodeCode, RoundId, ApproveUser_No)` 已是 PK；另在 `ApproveUser_No` 上建立索引，供查詢「某人目前有哪些待簽關卡」使用
 - `WF_ttProcessSign`：`(Id, NodeCode, RoundId, SignSeq)` 已是 PK；`UNIQUE (Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No)` 供 `PendingSignSeq` 自我參照 FK 使用；另以部分唯一索引 `(Id, NodeCode, RoundId, PendingSignSeq) WHERE PendingSignSeq IS NOT NULL` 限制每筆 `PENDING` 只能被回應一次、`(Id, NodeCode, RoundId) WHERE SignStatus = 'SUBMIT'` 限制同一關卡每輪最多一筆送出，並在 `ApproveUser_No`、`OriginalApproveUser_No`、`SignStatus` 上建立索引，供查詢「某人簽過哪些單」／「某人（含被代理）有哪些待簽」／依狀態統計使用
+- `WF_ttProcessSignNotify`：`(Id, NodeCode, RoundId, SignSeq, NotifyUser_No)` 已是 PK；另以部分索引 `(NotifyUser_No) WHERE ConfirmTime IS NULL` 供查詢「我的待確認知會」，並在 `NotifyUser_No` 上建立一般索引供查詢知會歷程
 - `WF_tbUserCertBinding`：以部分唯一索引 `(CertIssuer, CertSerialNo) WHERE BindStatus = 'ACTIVE'` 確保一張憑證只綁定一個帳號、`(User_No, CertType) WHERE BindStatus = 'ACTIVE'` 確保同一帳號每種憑證類型只有一筆有效綁定；另在 `User_No`、`(CertIssuer, CertSerialNo)` 上建立一般索引，供查詢帳號綁定歷程及驗章時依憑證反查綁定紀錄
 - `WF_tbAttachmentRule`：`FileExtension` 為 `UNIQUE` 約束（自動具備索引），資料量極少，不另建索引
 - `KM_tbCategory`：`Code` 為 `UNIQUE` 約束、`(ParentId, Name)` 為 `UNIQUE` 約束（皆自動具備索引）；另在 `(ParentId, Ord)` 上建立索引，供依父節點依序列出子分類及遞迴查詢子樹
@@ -2801,15 +3037,20 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `KM_ttKnowledgeVersionPermission`：以部分唯一索引防止同一版本重複授予相同 `ALL`／`USER`／`GROUP`／`ORG` 對象及權限層級；另在 `(KnowledgeId, VersionNo)` 上建立索引，供查詢版本權限規則
 - `KM_ttKnowledgeLog`：在 `(KnowledgeId, EventTime)`、`(DocumentId, EventTime)`、`(ActorUser_No, EventTime)` 與 `RequestId` 上建立索引，供查詢知識歷程、附檔存取紀錄、操作者與請求
 - `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引
+- `SYS_ttMenuAccessLog`：在 `(MenuId, AccessTime)`、`(User_No, AccessTime)`、`AccessTime` 上建立索引，供統計各功能使用量、查詢個人使用紀錄與清理舊資料
 - `SYS_ttToken`：`TokenTime` 已是 PK（自動具備 unique 索引），若常以 `SignOut IS NULL` 查詢有效 Token，可另建立部分索引（partial index，`WHERE SignOut IS NULL`）
 - `SYS_ttImpersonation`：`ImpersonationTokenHash` 為唯一索引；另以 `(AdminUser_No, StartTime)`、`(TargetUser_No, StartTime)` 查詢切換歷程，`AdminTokenHash` 查詢原始工作階段的切換紀錄。
 - `SYS_tbSchedule`：`TaskName` 已是 PK
 - `SYS_tbScheduleTrigger`：`(TaskName, TriggerSeq)` 已是 PK；另建立部分索引 `(NextRunTime) WHERE Enabled = 'Y'`，供 Worker 輪詢到期觸發程序
 - `SYS_ttScheduleLog`：在 `(TaskName, StartTime)`、`StartTime` 上建立索引，供查詢單一排程歷程與清理舊資料
+- `SYS_tbScheduleNotify`：`(TaskName, User_No)` 已是 PK；另在 `User_No` 上建立索引，供查詢某人員的通知設定與 FK 檢查
+- `SYS_tbApiMonitor`：`Api` 已是 PK
+- `SYS_ttApiMonitorLog`：在 `(Api, RequestTime)`、`RequestTime` 上建立索引，供查詢單一 API 歷程與清理舊資料；另建立部分索引 `(RequestTime) WHERE Status = 'FAIL'`，供查詢跨 API 的失敗清單
+- `SYS_tbApiMonitorNotify`：`(Api, User_No)` 已是 PK；另在 `User_No` 上建立索引
 
 ## 命名規則
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbUserPosition`、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`）
-- **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttToken`、`SYS_ttScheduleLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`；規劃中的 `SYS_ttLoginLog` 亦同）
+- **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttMenuAccessLog`、`SYS_ttToken`、`SYS_ttScheduleLog`、`SYS_ttApiMonitorLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`／`SYS_tbScheduleNotify`，WEB API 監控設定為 `SYS_tbApiMonitor`／`SYS_tbApiMonitorNotify`；規劃中的 `SYS_ttLoginLog` 亦同）
 - **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`、`SYS_tcModule`）
 - **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
 - **書表報表 raw data 表**：`RPT_tt{NNN}_{分類}`，`NNN` 為 3 碼書表編號，`{分類}` 為書表分類縮寫（如 `HR`）；鍵值以外的資料欄位以 `A`～`Z` 命名（詳見「書表報表資料表」）
@@ -2821,14 +3062,17 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - 本文件涵蓋目前資料庫 schema 設計的所有資料表，依應用程式串接狀況分兩類：
   - 已有應用程式碼（Controller/Service）實際查詢使用：`SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_ttLog`、`SYS_ttToken`；其中 `SYS_tbMenu`/`SYS_ttLog`/`SYS_ttToken` 是由舊模版的 `Web_Menu`/`Web_Log`/`Web_Token` 正規化重新命名而來（詳見遷移對話紀錄）。
   - `SYS_ttImpersonation` 為新設計、尚未串接應用程式碼。
+  - `SYS_ttMenuAccessLog`（選單頁面進入紀錄表）為新設計，已由 `CmpAuth` 寫入，統計查詢功能尚未實作。
   - `DOC_ttDocumentLog` 為新設計、尚未串接應用程式碼。
+  - `SYS_tbApiMonitor`（WEB API 監控主檔）、`SYS_ttApiMonitorLog`（WEB API 執行歷程表）為新設計、尚未串接應用程式碼；只監控本系統對外提供的 API 的實際呼叫結果，詳細內容存實體 LOG。
+  - `SYS_tbScheduleNotify`（排程失敗通知對象表）、`SYS_tbApiMonitorNotify`（WEB API 失敗通知對象表）及 `SYS_tbSchedule.ConsecutiveFailCount` 為新設計、尚未串接應用程式碼；目前專案尚無 Email／站內通知發送機制，需另行實作。
   - `SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`、`SYS_tbCustomHomepageBlock` 為新增設計，組成「自訂首頁」三層架構（版塊清單 → 使用者版型 → 版型明細），每個使用者擁有自己的版型配置；系統預設版型使用 User_No = 'SYSTEM' 的記錄；無額外操作記錄表
   - `CAL_tbCustomGroup`（使用者自訂群組主檔）、`CAL_tbCustomGroupMember`（使用者自訂群組成員表）、`CAL_tbCalendar`（行事曆主檔）、`CAL_tbCalendarUserSetting`（使用者行事曆顯示設定表）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
   - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
-  - 目前資料表合計 61 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
-    - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+  - 目前資料表合計 68 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+    - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_ttProcessSignNotify`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。

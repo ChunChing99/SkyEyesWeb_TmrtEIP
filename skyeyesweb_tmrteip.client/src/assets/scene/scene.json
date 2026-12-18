@@ -1,0 +1,52 @@
+{
+  "train": {
+    "doors": [
+      64.05,
+      147.2,
+      244.8,
+      327.95
+    ],
+    "doorWidth": 21.5,
+    "doorTop": 8.5,
+    "doorBottom": 43.6,
+    "headlight": [
+      9.2,
+      35
+    ]
+  },
+  "station": {
+    "floor": 118,
+    "platform": [
+      27,
+      499
+    ]
+  },
+  "people": {
+    "cell": [
+      16,
+      36
+    ],
+    "height": 28,
+    "standing": [
+      "p1",
+      "p2",
+      "p3",
+      "p4",
+      "p5",
+      "p6"
+    ],
+    "female": [
+      "p2",
+      "p4",
+      "p6"
+    ],
+    "walkMale": [
+      "w1",
+      "w2"
+    ],
+    "walkFemale": [
+      "w3",
+      "w4"
+    ]
+  }
+}

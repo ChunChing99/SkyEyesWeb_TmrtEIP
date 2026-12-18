@@ -17,7 +17,8 @@ const route = useRoute();
 const homeCustomize = useHomeCustomize();
 const toast = useToast();
 
-const logoSrc = `${import.meta.env.BASE_URL}images/logo_header.png`;
+// 深色主題改用白字版 Logo（同 system_web 設計稿：淺色 sys_logo.svg／深色 sys_logo_w.svg）
+const logoSrc = computed(() => `${import.meta.env.BASE_URL}images/${isDarkTheme.value ? 'sys_logo_w.svg' : 'sys_logo.svg'}`);
 
 const notifyPanel = ref<InstanceType<typeof Popover> | null>(null);
 const userMenu = ref<InstanceType<typeof Menu> | null>(null);
@@ -56,6 +57,7 @@ function showDemo(label: string) {
             </button>
             <router-link to="/home" class="layout-topbar-logo">
                 <!-- 圖檔放在 public/images；正式環境部署於子路徑，需加上 BASE_URL -->
+                <!-- 高度比照 system_web 設計稿（60px Banner 配 47px Logo）；Header 4rem，扣掉底部 3px 品牌線後仍有上下留白 -->
                 <img :src="logoSrc" alt="台中捷運 EIP" class="h-20 w-auto" />
             </router-link>
         </div>

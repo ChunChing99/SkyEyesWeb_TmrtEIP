@@ -175,6 +175,19 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // 系統管理 → WEB API 監控（DEMO，同上暫以靜態路由註冊）；SYS_tbApiMonitor／SYS_ttApiMonitorLog／SYS_tbApiMonitorNotify。
+  {
+    path: '/SYS/ApiMonitor',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'SYS_ApiMonitor',
+        component: () => import('@/pages/SYS/ApiMonitor/ApiMonitor.vue'),
+        meta: { title: 'WEB API 監控' },
+      },
+    ],
+  },
   // Sakai 前端範本/模版（僅供參考、開發時瀏覽用），見 docs/client/README.md
   ...sakaiRoutes,
   // 其他路由配置（依 Menu 動態註冊，見下方 fetchDynamicRoutes）
