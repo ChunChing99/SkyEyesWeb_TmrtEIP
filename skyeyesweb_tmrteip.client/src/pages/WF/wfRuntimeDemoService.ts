@@ -319,8 +319,6 @@ export interface DemoUser {
     Title: string;
     /** 所屬使用者群組（發起權限 GROUP 判斷用） */
     Groups: number[];
-    /** 主管認定（INITIATOR_MGR 解析用；DEMO 簡化，正式版依 SYS_tbUserPosition 與 SYS_tbOrg.ParentId 往上尋找） */
-    Manager: string | null;
 }
 
 /** DEMO 組織樹（正式版由 SYS_tbOrg 的 ParentId／OrgLevel 與 SYS_tbUserPosition.IsManager 提供） */
@@ -333,22 +331,29 @@ export interface DemoOrg {
 }
 
 export const DEMO_USERS: DemoUser[] = [
-    { User_No: 'E10021', Rank_id: 6, Name: '王小明', Org_id: 10, Title: '資訊處 工程師', Groups: [1], Manager: 'E30008' },
-    { User_No: 'E10035', Rank_id: 7, Name: '陳怡君', Org_id: 10, Title: '資訊處 資訊承辦', Groups: [1, 4], Manager: 'E30008' },
-    { User_No: 'E20012', Rank_id: 7, Name: '林志豪', Org_id: 20, Title: '人資處 人資承辦', Groups: [1, 4], Manager: 'E40017' },
-    { User_No: 'E30008', Rank_id: 4, Name: '張家瑋', Org_id: 30, Title: '工務處 課長', Groups: [1, 2], Manager: 'E40017' },
-    { User_No: 'E40017', Rank_id: 3, Name: '黃佩琪', Org_id: 40, Title: '營運處 經理', Groups: [1, 2, 4], Manager: 'E60011' },
-    { User_No: 'E50003', Rank_id: 7, Name: '李雅婷', Org_id: 50, Title: '財務處 財務承辦', Groups: [1], Manager: 'E40017' },
-    { User_No: 'E60011', Rank_id: 2, Name: '吳建宏', Org_id: 60, Title: '維修處 處長／總務', Groups: [1, 2], Manager: null }
+    { User_No: 'E10021', Rank_id: 6, Name: '王小明', Org_id: 10, Title: '資訊處 工程師', Groups: [1] },
+    { User_No: 'E10035', Rank_id: 7, Name: '陳怡君', Org_id: 10, Title: '資訊處 資訊承辦', Groups: [1, 4] },
+    { User_No: 'E20012', Rank_id: 7, Name: '林志豪', Org_id: 20, Title: '人資處 人資承辦', Groups: [1, 4] },
+    { User_No: 'E30008', Rank_id: 4, Name: '張家瑋', Org_id: 30, Title: '工務處 課長', Groups: [1, 2] },
+    { User_No: 'E40017', Rank_id: 3, Name: '黃佩琪', Org_id: 40, Title: '營運處 經理', Groups: [1, 2, 4] },
+    { User_No: 'E50003', Rank_id: 7, Name: '李雅婷', Org_id: 50, Title: '財務處 財務承辦', Groups: [1] },
+    { User_No: 'E60011', Rank_id: 2, Name: '吳建宏', Org_id: 60, Title: '維修處 處長／總務', Groups: [1, 2] }
 ];
 
+/**
+ * 組織樹（INITIATOR_MGR 沿 ParentId 往上找到頂層）：
+ * 1(E60011) ─┬ 60(E60011)
+ *            └ 40(E40017) ─┬ 20、50（未設主管）
+ *                          └ 30(E30008) ─ 10（未設主管）
+ * 解析結果：王小明／陳怡君 → 張家瑋；林志豪／李雅婷／張家瑋 → 黃佩琪；黃佩琪 → 吳建宏；吳建宏 → 無（到頂層仍只有本人）
+ */
 export const DEMO_ORGS: DemoOrg[] = [
     { Id: 1, ParentId: null, OrgLevel: 2, Manager: 'E60011' },
-    { Id: 10, ParentId: 1, OrgLevel: 4, Manager: null },
-    { Id: 20, ParentId: 1, OrgLevel: 4, Manager: null },
-    { Id: 30, ParentId: 1, OrgLevel: 4, Manager: 'E30008' },
-    { Id: 40, ParentId: 1, OrgLevel: 4, Manager: 'E40017' },
-    { Id: 50, ParentId: 1, OrgLevel: 4, Manager: null },
+    { Id: 10, ParentId: 30, OrgLevel: 5, Manager: null },
+    { Id: 20, ParentId: 40, OrgLevel: 4, Manager: null },
+    { Id: 30, ParentId: 40, OrgLevel: 4, Manager: 'E30008' },
+    { Id: 40, ParentId: 1, OrgLevel: 3, Manager: 'E40017' },
+    { Id: 50, ParentId: 40, OrgLevel: 4, Manager: null },
     { Id: 60, ParentId: 1, OrgLevel: 4, Manager: 'E60011' }
 ];
 
@@ -662,8 +667,10 @@ function resolveApprover(p: WfProcess, a: WfDefineNodeApprover): string[] {
         case 'USER':
             return a.ApproveUser_No ? [a.ApproveUser_No] : [];
         case 'INITIATOR_MGR': {
-            const mgr = demoUser(p.InitiatorUser_No)?.Manager;
-            return mgr ? [mgr] : [];
+            // 取發起部門主管；部門未設主管或主管即發起人時，沿 ParentId 往上找到頂層，不限層數
+            let org = demoOrg(initiatorOrg);
+            while (org && (!org.Manager || org.Manager === p.InitiatorUser_No)) org = demoOrg(org.ParentId);
+            return org?.Manager ? [org.Manager] : [];
         }
         case 'INITIATOR_UPPER_MGR': {
             // 從發起部門本身往上找第一個符合層級的單位；該單位未設主管時續往上找第一個設有主管的單位

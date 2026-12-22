@@ -299,6 +299,17 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > | （無） | `SysCode` | 本系統自訂代號，不由人事系統帶入；同步新增時為 `NULL`，由管理者設定，之後同步不得覆寫 |
 > | `UnitManager` | `SYS_tbUserPosition.IsManager` | 主管寫為該單位一筆 `IsManager = true` 的任職；同一人主管多個單位（如一人兼任處長與其下某課課長）時各寫一筆 |
 >
+> **`ParentId` 循環防護**：本系統各處沿 `ParentId` 往上尋找時都不限層數、直到頂層（`ParentId = 0`），包括「主管認定」、`INITIATOR_MGR`／`INITIATOR_UPPER_MGR` 解析、資源申請審核人、編號 `OrgCode` 取上層 `SysCode`。`ParentId` 未建立 FK，資料錯誤時可能形成循環，導致往上尋找無法結束，因此分兩層防護：
+>
+> 1. **寫入時阻擋**：人事同步與管理者維護組織時，`ParentId` 須為 `0` 或既有單位的 `Id`，不可為本身，也不可指到自己的下層單位（即沿新的 `ParentId` 往上，不得回到本單位）。違反的單位不寫入，由同步程序記錄錯誤，或由畫面提示管理者；同步時其他單位照常寫入。
+> 2. **尋找時偵測**：往上尋找時記錄已走過的單位 `Id`，遇到已走過的單位（循環），或 `ParentId` 指向不存在的單位（斷鏈），立即停止並視為**組織資料異常**，寫入錯誤記錄供資訊部門處理。不以層數上限判斷。
+>
+> 組織資料異常**不視為「找不到」**，以免資料錯誤時簽核關卡被靜默跳過：
+>
+> - **電子簽核**：發起送出、簽核推進或退件時，解析遇到異常就整筆交易回復，畫面提示「組織資料異常，請洽資訊部門」，流程維持原狀，待資料修正後再操作。
+> - **資源申請**：拒絕送出。
+> - **編號**：比照「直到頂層都找不到」，拒絕發號。
+>
 > **`OrgLevel` 分級與換算規則**：人事系統的 `UnitLevel` 將處與董事長室、總經理室、副總經理室同列為 1，簽核設定無法區分處長、副總經理與總經理，因此本系統另行分為 7 級（層級名稱由應用程式以常數定義，如設定畫面顯示「處級主管」；日後增加層級須同步修改 `CHECK` 約束與程式常數）：
 >
 > | 人事 `UnitLevel` | 單位 | `OrgLevel` |
@@ -361,7 +372,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **資料來源（`DataSource`）**：人事系統介接同步寫入的任職為 `SYNC`，於本系統畫面人工建立的任職為 `SYSTEM`（預設值，同步程序寫入時須明確指定 `SYNC`）。同步程序只新增、異動或結束 `DataSource = 'SYNC'` 的任職，不覆寫 `SYSTEM` 的任職。
 >
-> **主管認定**：單位主管查詢方式為 `SELECT User_No FROM SYS_tbUserPosition WHERE Org_id = @Org AND IsManager AND Enabled AND (StartDate IS NULL OR StartDate <= CURRENT_DATE) AND (EndDate IS NULL OR EndDate >= CURRENT_DATE)`。某人的上級主管依「該筆任職所屬單位」的主管認定；若本人即為該單位主管，或該單位未設主管，則沿 `SYS_tbOrg.ParentId` 往上層單位尋找，由應用層處理。原主管在任但暫時無法簽核（請假等）時，以 `SYS_tbDelegate` 代理機制處理，不變更 `IsManager`；主管出缺由他人實際代理時，才將代理人的任職列設為 `IsManager = true`。
+> **主管認定**：單位主管查詢方式為 `SELECT User_No FROM SYS_tbUserPosition WHERE Org_id = @Org AND IsManager AND Enabled AND (StartDate IS NULL OR StartDate <= CURRENT_DATE) AND (EndDate IS NULL OR EndDate >= CURRENT_DATE)`。某人的上級主管依「該筆任職所屬單位」的主管認定；若本人即為該單位主管，或該單位未設主管，則沿 `SYS_tbOrg.ParentId` 往上層單位尋找第一個設有主管的單位，不限層數，直到頂層（`ParentId = 0`）為止，由應用層處理；遇到循環或斷鏈依 `SYS_tbOrg`「`ParentId` 循環防護」處理。原主管在任但暫時無法簽核（請假等）時，以 `SYS_tbDelegate` 代理機制處理，不變更 `IsManager`；主管出缺由他人實際代理時，才將代理人的任職列設為 `IsManager = true`。
 >
 > **兼任身分的使用**：權限判斷（如 `TargetType = ORG` 的授權）取該使用者所有有效任職單位的聯集；發起簽核、提出申請等需要「以哪個單位身分」的動作，由使用者從其有效任職中選定，預設為主要任職。
 
@@ -995,7 +1006,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > | `ApproverType` | 需求 | 填寫欄位 | 解析方式 |
 > |---|---|---|---|
 > | `USER` | 單人 | `ApproveUser_No` | 該帳號；帳號已停用則不產生人員 |
-> | `INITIATOR_MGR` | 發起人主管 | 無 | 依 `SYS_tbUserPosition` 的「主管認定」：取發起部門的主管；發起人即為該部門主管或該部門未設主管時，沿 `SYS_tbOrg.ParentId` 往上層單位尋找 |
+> | `INITIATOR_MGR` | 發起人主管 | 無 | 依 `SYS_tbUserPosition` 的「主管認定」：取發起部門的主管；發起人即為該部門主管或該部門未設主管時，沿 `SYS_tbOrg.ParentId` 往上層單位尋找第一個設有主管的單位，**不限層數**，直到頂層（`ParentId = 0`）仍無主管才不產生人員 |
 > | `INITIATOR_UPPER_MGR` | 發起部門往上某級主管（如課級主管、處級主管） | `ApproveOrgLevel` | 從發起部門**本身**開始沿 `ParentId` 往上，找到第一個 `OrgLevel = ApproveOrgLevel` 的單位，取該單位主管（`IsManager`）；到頂層仍找不到該層級單位則不產生人員（跳過）；找到該層級單位但未設主管時，續沿 `ParentId` 往上，由第一個設有主管的上層單位主管簽核，到頂層仍無主管才不產生人員 |
 > | `ORG_RANK` | 某部門職級 | `ApproveOrg_id`、`ApproveRank_id` | 在該部門（不含下層單位）有該職級有效任職的所有人員；職級完全相符（`SYS_tcRank.Level` 不作為簽核層級判斷），兼任／代理職級各為不同職級，需要時以多列設定 |
 > | `ORG_MGR` | 某部門主管 | `ApproveOrg_id` | 該部門（不含下層單位）`IsManager` 的有效任職人員；未設主管則不產生人員 |

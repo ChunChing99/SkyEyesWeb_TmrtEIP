@@ -173,6 +173,23 @@ const pickerValue = computed(() => {
     return picker.value.kind === 'USER' ? a.ApproveUser_No : a.ApproveOrg_id !== null ? String(a.ApproveOrg_id) : null;
 });
 
+//#region 頁籤：基本屬性／簽核人（知會對象）／可編輯欄位
+// 元件以 NodeCode 為 key，切換關卡時頁籤自動回到「基本屬性」；變更節點類型使目前頁籤不適用時也回到基本屬性。
+
+type PropTab = 'basic' | 'approver' | 'fields';
+const tab = ref<PropTab>('basic');
+const tabs = computed(() => [
+    { value: 'basic' as PropTab, label: '基本屬性', icon: 'pi pi-cog' },
+    ...(info.value.hasApprover ? [{ value: 'approver' as PropTab, label: isNotifyType(props.node.NodeType) ? '知會對象' : '簽核人', icon: 'pi pi-users' }] : []),
+    ...(props.node.NodeType === 'Approve' ? [{ value: 'fields' as PropTab, label: '可編輯欄位', icon: 'pi pi-pencil' }] : [])
+]);
+const activeTab = computed<PropTab>({
+    get: () => (tabs.value.some((t) => t.value === tab.value) ? tab.value : 'basic'),
+    set: (v) => (tab.value = v)
+});
+
+//#endregion
+
 function removeApprover(index: number) {
     props.node.Approvers.splice(index, 1);
     props.node.Approvers.forEach((a, i) => (a.ApproverSeq = i + 1));
@@ -187,6 +204,19 @@ function removeApprover(index: number) {
             <div class="font-semibold flex-1">關卡屬性</div>
         </div>
 
+        <Tabs v-model:value="activeTab" scrollable>
+            <TabList>
+                <Tab v-for="t in tabs" :key="t.value" :value="t.value" class="text-sm">
+                    <i :class="t.icon" class="mr-1 text-xs!"></i>{{ t.label }}
+                    <Badge v-if="t.value === 'approver' && node.Approvers.length" :value="node.Approvers.length" severity="secondary" size="small" class="ml-1" />
+                    <i v-else-if="t.value === 'approver'" v-tooltip.top="'尚未設定'" class="pi pi-exclamation-circle text-red-500 ml-1 text-xs!"></i>
+                    <Badge v-if="t.value === 'fields' && node.EditableFields.length" :value="node.EditableFields.length" severity="secondary" size="small" class="ml-1" />
+                </Tab>
+            </TabList>
+            <TabPanels class="px-0! pb-0!">
+                <!-- 基本屬性 -->
+                <TabPanel value="basic">
+                    <div class="flex flex-col gap-4">
         <div class="flex flex-col gap-2">
             <label class="font-medium text-sm">關卡代碼</label>
             <InputText :modelValue="node.NodeCode" readonly disabled class="font-mono" />
@@ -262,8 +292,27 @@ function removeApprover(index: number) {
             </div>
         </div>
 
-        <div v-if="info.hasApprover">
-            <Divider class="mt-0!" />
+        <!-- 不配置簽核人的節點說明 -->
+        <Message v-if="isGateway" severity="secondary" size="small">
+            <div v-if="splitGroup">分流 Gateway（{{ splitGroup.GatewayGroupCode }}）：通過後同時啟動各分支。</div>
+            <div v-else-if="joinGroup?.JoinMode === 'XOR'">
+                擇一合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：條件分歧 {{ nodeLabel(joinGroup.SplitNodeCode) }} 選取的分支完成即放行；未選取的分支已被跳過，不列入判斷（XOR）。等待節點：{{ joinWaitText || '（尚未設定）' }}
+            </div>
+            <div v-else-if="joinGroup">合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：等待 {{ joinWaitText || '（尚未設定）' }} 全數完成後才放行（AND）。</div>
+            <div v-else>尚未加入分流／合流群組。</div>
+            <div class="mt-1">網關為純邏輯節點，不配置簽核人，也沒有退回關卡。</div>
+        </Message>
+        <Message v-else-if="node.NodeType === 'Initiator'" severity="secondary" size="small">
+            流程到達時停在本關卡，由發起人修改表單內容後送出才往下一關，也可取消（撤回）流程；被退件至此時處理方式相同。簽核人固定為發起人，不需設定，逾時設定不適用。
+        </Message>
+        <Message v-else-if="isStart" severity="secondary" size="small">流程起點，發起人送出即通過；被退件至此時由發起人修改重送或取消。逾時設定不適用。</Message>
+        <Message v-else-if="!info.hasApprover" severity="secondary" size="small">「{{ info.label }}」節點由系統處理，不配置簽核人。</Message>
+                    </div>
+                </TabPanel>
+
+                <!-- 簽核人／知會對象 -->
+                <TabPanel v-if="info.hasApprover" value="approver">
+        <div>
             <div class="flex items-center justify-between mb-1">
                 <div class="font-semibold text-sm">{{ isNotifyType(node.NodeType) ? '知會對象' : '簽核人' }}</div>
                 <Button v-if="!readonly" label="新增" icon="pi pi-plus" size="small" text @click="addApprover" />
@@ -332,25 +381,11 @@ function removeApprover(index: number) {
                 </div>
             </div>
         </div>
-        <Message v-else-if="isGateway" severity="secondary" size="small">
-            <div v-if="splitGroup">分流 Gateway（{{ splitGroup.GatewayGroupCode }}）：通過後同時啟動各分支。</div>
-            <div v-else-if="joinGroup?.JoinMode === 'XOR'">
-                擇一合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：條件分歧 {{ nodeLabel(joinGroup.SplitNodeCode) }} 選取的分支完成即放行；未選取的分支已被跳過，不列入判斷（XOR）。等待節點：{{ joinWaitText || '（尚未設定）' }}
-            </div>
-            <div v-else-if="joinGroup">合流 Gateway（{{ joinGroup.GatewayGroupCode }}）：等待 {{ joinWaitText || '（尚未設定）' }} 全數完成後才放行（AND）。</div>
-            <div v-else>尚未加入分流／合流群組。</div>
-            <div class="mt-1">網關為純邏輯節點，不配置簽核人，也沒有退回關卡。</div>
-        </Message>
-        <Message v-else-if="node.NodeType === 'Initiator'" severity="secondary" size="small">
-            流程到達時停在本關卡，由發起人修改表單內容後送出才往下一關，也可取消（撤回）流程；被退件至此時處理方式相同。簽核人固定為發起人，不需設定，逾時設定不適用。
-        </Message>
-        <Message v-else-if="isStart" severity="secondary" size="small">流程起點，發起人送出即通過；被退件至此時由發起人修改重送或取消。逾時設定不適用。</Message>
-        <Message v-else severity="secondary" size="small">「{{ info.label }}」節點由系統處理，不配置簽核人。</Message>
+                </TabPanel>
 
-        <!-- 可編輯欄位（WF_tbDefineNodeField）：僅審核關卡 -->
-        <div v-if="node.NodeType === 'Approve'">
-            <Divider class="mt-0!" />
-            <div class="font-semibold text-sm mb-1">可編輯欄位</div>
+                <!-- 可編輯欄位（WF_tbDefineNodeField）：僅審核關卡 -->
+                <TabPanel v-if="node.NodeType === 'Approve'" value="fields">
+        <div>
             <div class="text-muted-color text-xs mb-2">勾選的表單欄位開放本關卡簽核人修改（隨同意或會辦送出），未勾選者唯讀；「本關必填」表示同意時該欄位須有值，與欄位本身的必填各自獨立。</div>
             <div v-if="sortedFields.length === 0" class="text-muted-color text-sm py-2">尚未設計表單欄位</div>
             <div v-for="f in sortedFields" :key="f.FieldCode" class="flex items-center gap-2 py-1">
@@ -362,6 +397,9 @@ function removeApprover(index: number) {
                 </template>
             </div>
         </div>
+                </TabPanel>
+            </TabPanels>
+        </Tabs>
 
         <Button v-if="!readonly && !isStart" label="刪除此關卡" icon="pi pi-trash" severity="danger" outlined size="small" @click="emit('delete', node.NodeCode)" />
 
