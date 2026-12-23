@@ -1,10 +1,12 @@
 ﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 70 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 77 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 模組代碼表（新設計，DDL 已備妥，應用程式碼尚未串接）：
---       SYS_tcModule（系統各模組／單據類型英文代碼清單，不被實體 FK 參照）
+--       SYS_tcModule（系統各模組／單據類型英文代碼清單，不被實體 FK 參照） /
+--       SYS_tcStation（車站代碼表：車站代碼、工程代碼、車站名稱，系統參考用） /
+--       SYS_tcStationDistance（車站站間距離表：起站、迄站、站間距離 KM）
 --   - 編碼/序號管理資料表（新設計，DDL 已備妥，ICodeGeneratorService 尚未實作）：
 --       SYS_ttIssuedSerialNumber（每發行一個號碼一列，非計數器，見表註解）
 --   - 人事組織資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -52,7 +54,12 @@
 --   - 書表報表資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       RPT_tbReportType（書表類型設定表：各類型的專責單位） /
 --       RPT_tbReport（書表主檔：HTML 書表內容與簽核狀態，編號沿用統一發號，DocType='RPT'） /
---       RPT_tt001_HR（人力資源月報原始資料表，書表編號 001）
+--       RPT_tt001_HR（人力資源月報原始資料表，書表編號 001） /
+--       RPT_tt002_HR（用人費用原始資料表，書表編號 002） /
+--       RPT_tt003_TD（年度旅運量原始資料表，書表編號 003） /
+--       RPT_tt004_TD（國內捷運同業平均延人公里原始資料表，書表編號 004） /
+--       RPT_tt005_TD（台中捷運進出站原始資料表，書表編號 005） /
+--       RPT_tt006_TD（台灣各捷運長度原始資料表，書表編號 006）
 --
 -- ⚠️ 這是目標 PostgreSQL Schema（尚未實際建立/遷移）；目前實際運行中的資料庫
 -- 仍是 SQL Server，詳見 docs/server/README.md「資料庫引擎（PostgreSQL 遷移中）」。
@@ -190,6 +197,68 @@ INSERT INTO SYS_tcModule (Code, Name, Ord, insert_user) VALUES
     ('RES', '資源管理',     50, 'SYSTEM'),
     ('KM',  '知識管理',     60, 'SYSTEM'),
     ('RPT', '書表報表',     70, 'SYSTEM');
+
+-- ----------------------------------------------------------------------------
+-- SYS_tcStation（車站代碼表）
+-- 捷運車站的車站代碼、工程代碼與名稱（如 103a / G0 / 北屯總站），供系統各模組參考。
+-- 僅 SYS_tcStationDistance 以實體 FK 參照。
+-- ----------------------------------------------------------------------------
+CREATE TABLE SYS_tcStation (
+    Code             varchar(10) NOT NULL PRIMARY KEY,
+    EngineeringCode  varchar(10) NOT NULL,
+    Name             varchar(50) NOT NULL,
+    Ord              integer     NOT NULL DEFAULT 0,
+    Enabled          boolean     NOT NULL DEFAULT true,
+    update_dt        timestamp,
+    update_user      varchar(20),
+    insert_dt        timestamp   NOT NULL DEFAULT now(),
+    insert_user      varchar(20),
+    CONSTRAINT uq_sys_tcstation_engineeringcode UNIQUE (EngineeringCode)
+);
+
+COMMENT ON TABLE  SYS_tcStation              IS '車站代碼表；系統參考用的車站清單，僅 SYS_tcStationDistance 以實體 FK 參照';
+COMMENT ON COLUMN SYS_tcStation.Code            IS '車站代碼 (PK)，如 103a';
+COMMENT ON COLUMN SYS_tcStation.EngineeringCode IS '工程代碼 (UNIQUE)，如 G0';
+COMMENT ON COLUMN SYS_tcStation.Name         IS '車站名稱，如 北屯總站';
+COMMENT ON COLUMN SYS_tcStation.Ord          IS '排序';
+COMMENT ON COLUMN SYS_tcStation.Enabled      IS '是否啟用';
+COMMENT ON COLUMN SYS_tcStation.update_dt    IS '更新時間';
+COMMENT ON COLUMN SYS_tcStation.update_user  IS '更新人員';
+COMMENT ON COLUMN SYS_tcStation.insert_dt    IS '新增時間';
+COMMENT ON COLUMN SYS_tcStation.insert_user  IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）：Code 已是 PK、EngineeringCode 已是 UNIQUE
+CREATE INDEX ix_sys_tcstation_enabled ON SYS_tcStation (Enabled);
+
+-- ----------------------------------------------------------------------------
+-- SYS_tcStationDistance（車站站間距離表）
+-- 每列一組車站之間的距離（公里）；不分方向，每組車站只存一筆：起站代碼須小於迄站代碼，
+-- 寫入與查詢時以 LEAST/GREATEST 排序兩個站碼。
+-- ----------------------------------------------------------------------------
+CREATE TABLE SYS_tcStationDistance (
+    FromStationCode  varchar(10)   NOT NULL REFERENCES SYS_tcStation (Code),
+    ToStationCode    varchar(10)   NOT NULL REFERENCES SYS_tcStation (Code),
+    DistanceKm       numeric(8,3)  NOT NULL,
+    update_dt        timestamp,
+    update_user      varchar(20),
+    insert_dt        timestamp     NOT NULL DEFAULT now(),
+    insert_user      varchar(20),
+    CONSTRAINT pk_sys_tcstationdistance PRIMARY KEY (FromStationCode, ToStationCode),
+    CONSTRAINT ck_sys_tcstationdistance_order CHECK (FromStationCode < ToStationCode),
+    CONSTRAINT ck_sys_tcstationdistance_km   CHECK (DistanceKm > 0)
+);
+
+COMMENT ON TABLE  SYS_tcStationDistance                 IS '車站站間距離表；距離不分方向，每組車站只存一筆（起站代碼 < 迄站代碼）';
+COMMENT ON COLUMN SYS_tcStationDistance.FromStationCode IS '起站代碼 (PK, FK: SYS_tcStation.Code)；兩站中代碼較小者';
+COMMENT ON COLUMN SYS_tcStationDistance.ToStationCode   IS '迄站代碼 (PK, FK: SYS_tcStation.Code)；兩站中代碼較大者';
+COMMENT ON COLUMN SYS_tcStationDistance.DistanceKm      IS '站間距離（公里），須大於 0，保留 3 位小數';
+COMMENT ON COLUMN SYS_tcStationDistance.update_dt       IS '更新時間';
+COMMENT ON COLUMN SYS_tcStationDistance.update_user     IS '更新人員';
+COMMENT ON COLUMN SYS_tcStationDistance.insert_dt       IS '新增時間';
+COMMENT ON COLUMN SYS_tcStationDistance.insert_user     IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）：PK 已涵蓋 FromStationCode
+CREATE INDEX ix_sys_tcstationdistance_to ON SYS_tcStationDistance (ToStationCode);
 
 -- ----------------------------------------------------------------------------
 -- SYS_ttIssuedSerialNumber（已發行序號紀錄表）
@@ -2625,7 +2694,7 @@ CREATE TABLE WF_ttProcessSign (
         REFERENCES WF_ttProcessSign (Id, NodeCode, RoundId, SignSeq, OriginalApproveUser_No)
 );
 
-COMMENT ON TABLE  WF_ttProcessSign                  IS '簽核意見與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；保存每筆事件的表單快照及操作者/請求稽核資訊，為逐人簽核狀態的唯一歷程來源';
+COMMENT ON TABLE  WF_ttProcessSign                  IS '簽核意見與紀錄表；append-only，只允許 INSERT，禁止 UPDATE/DELETE；保存每筆事件的表單快照及操作者/請求稽核資訊，為逐人簽核狀態的唯一歷程來源；管理員切換帳號時禁止寫入人工簽核事件（應用層檢查）';
 COMMENT ON COLUMN WF_ttProcessSign.Id                IS '所屬流程實例鍵 (PK，FK: WF_ttProcess.Id)';
 COMMENT ON COLUMN WF_ttProcessSign.NodeCode          IS '關卡代碼 (PK)';
 COMMENT ON COLUMN WF_ttProcessSign.RoundId           IS '事件所屬的關卡輪次編號 (PK)，格式 yyyyMMddHHmmssffff，僅作為編號（事件時間以 SignTime 為準）；等於該輪 WF_ttProcessNodeAssignee.RoundId (與 Id, NodeCode, OriginalApproveUser_No 組成 FK)';
@@ -3673,23 +3742,190 @@ COMMENT ON COLUMN RPT_tt001_HR.insert_dt   IS '新增時間';
 COMMENT ON COLUMN RPT_tt001_HR.insert_user IS '新增人員';
 
 -- ----------------------------------------------------------------------------
+-- RPT_tt002_HR（用人費用原始資料表，書表編號 002）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt002_HR (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt002_hr PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt002_hr_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt002_HR             IS '用人費用原始資料表（書表編號 002：用人費用）';
+COMMENT ON COLUMN RPT_tt002_HR.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt002_HR.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt002_HR.A           IS '預算數';
+COMMENT ON COLUMN RPT_tt002_HR.B           IS '執行數';
+COMMENT ON COLUMN RPT_tt002_HR.C           IS '執行率';
+COMMENT ON COLUMN RPT_tt002_HR.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt002_HR.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt002_HR.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt002_HR.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt003_TD（年度旅運量原始資料表，書表編號 003）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt003_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt003_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt003_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt003_TD             IS '年度旅運量原始資料表（書表編號 003：年度旅運量）';
+COMMENT ON COLUMN RPT_tt003_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt003_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt003_TD.A           IS '月運量';
+COMMENT ON COLUMN RPT_tt003_TD.B           IS '平均平日運量';
+COMMENT ON COLUMN RPT_tt003_TD.C           IS '平均假日運量';
+COMMENT ON COLUMN RPT_tt003_TD.D           IS '平均日運量';
+COMMENT ON COLUMN RPT_tt003_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt003_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt003_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt003_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt004_TD（國內捷運同業平均延人公里原始資料表，書表編號 004）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt004_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt004_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt004_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt004_TD             IS '國內捷運同業平均延人公里原始資料表（書表編號 004：國內捷運同業平均延人公里）';
+COMMENT ON COLUMN RPT_tt004_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt004_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt004_TD.A           IS '台北捷運';
+COMMENT ON COLUMN RPT_tt004_TD.B           IS '新北捷運';
+COMMENT ON COLUMN RPT_tt004_TD.C           IS '桃園捷運';
+COMMENT ON COLUMN RPT_tt004_TD.D           IS '高雄捷運(含輕軌)';
+COMMENT ON COLUMN RPT_tt004_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt004_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt004_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt004_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt005_TD（台中捷運進出站原始資料表，書表編號 005）
+-- 每列一筆進出站紀錄（交易明細），一個月多筆，因此以 Id 為 PK；DataDate 為資料所屬日期。
+-- 進出站車站工程代碼邏輯參照 SYS_tcStation.EngineeringCode，不建立 FK。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt005_TD (
+    Id           bigint      GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    DataDate     date        NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    G            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20)
+);
+
+COMMENT ON TABLE  RPT_tt005_TD             IS '台中捷運進出站原始資料表（書表編號 005：台中捷運進出站資料）；每列一筆進出站紀錄';
+COMMENT ON COLUMN RPT_tt005_TD.Id          IS '流水號 (PK)';
+COMMENT ON COLUMN RPT_tt005_TD.DataDate    IS '資料日期';
+COMMENT ON COLUMN RPT_tt005_TD.A           IS '卡號內碼';
+COMMENT ON COLUMN RPT_tt005_TD.B           IS '票證別';
+COMMENT ON COLUMN RPT_tt005_TD.C           IS '進站車站工程代碼（邏輯參照 SYS_tcStation.EngineeringCode）';
+COMMENT ON COLUMN RPT_tt005_TD.D           IS '進站時間';
+COMMENT ON COLUMN RPT_tt005_TD.E           IS '出站車站工程代碼（邏輯參照 SYS_tcStation.EngineeringCode）';
+COMMENT ON COLUMN RPT_tt005_TD.F           IS '出站時間';
+COMMENT ON COLUMN RPT_tt005_TD.G           IS '交易金額';
+COMMENT ON COLUMN RPT_tt005_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt005_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt005_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt005_TD.insert_user IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt005_td_datadate ON RPT_tt005_TD (DataDate);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt006_TD（台灣各捷運長度原始資料表，書表編號 006）
+-- 查詢某年月無資料時，應用層取該年月之前最近一筆複製新增為該年月資料
+-- （INSERT ... ON CONFLICT (DataYear, DataMonth) DO NOTHING）；之前完全無資料時不新增。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt006_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt006_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt006_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt006_TD             IS '台灣各捷運長度原始資料表（書表編號 006：台灣各捷運長度）；查詢某年月無資料時，由應用層以該年月之前最近一筆複製新增';
+COMMENT ON COLUMN RPT_tt006_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt006_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt006_TD.A           IS '台中捷運';
+COMMENT ON COLUMN RPT_tt006_TD.B           IS '台北捷運';
+COMMENT ON COLUMN RPT_tt006_TD.C           IS '新北捷運(含輕軌)';
+COMMENT ON COLUMN RPT_tt006_TD.D           IS '桃園捷運';
+COMMENT ON COLUMN RPT_tt006_TD.E           IS '高雄捷運';
+COMMENT ON COLUMN RPT_tt006_TD.F           IS '高雄捷運(含輕軌)';
+COMMENT ON COLUMN RPT_tt006_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt006_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt006_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt006_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
 -- SYS_ttLog（操作日誌表）
 -- ----------------------------------------------------------------------------
 CREATE TABLE SYS_ttLog (
     Id            bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     User_No       varchar(20),
+    ActorUser_No  varchar(20),
     WebPage       varchar(100),
     Api           varchar(100),
     PostData      text,
     Token         text,
     ReturnNumber  varchar(5),
     ReturnMsg     text,
-    SystemTime    timestamp    NOT NULL DEFAULT now()
+    SystemTime    timestamp    NOT NULL DEFAULT now(),
+    -- 管理員切換帳號時才填寫，且不得與 User_No 相同
+    CONSTRAINT ck_sys_ttlog_actor CHECK (ActorUser_No IS NULL OR ActorUser_No <> User_No)
 );
 
 COMMENT ON TABLE  SYS_ttLog               IS '操作日誌表';
 COMMENT ON COLUMN SYS_ttLog.Id            IS '流水號 (PK)';
-COMMENT ON COLUMN SYS_ttLog.User_No       IS '帳號 (邏輯上參照 SYS_tbUser.User_No；未登入時寫入空字串而非 NULL，若建立強制 FK 會導致匿名操作寫入失敗，故不建立 FK 約束)';
+COMMENT ON COLUMN SYS_ttLog.User_No       IS '帳號 (邏輯上參照 SYS_tbUser.User_No；未登入時寫入空字串而非 NULL，若建立強制 FK 會導致匿名操作寫入失敗，故不建立 FK 約束)；管理員切換帳號時為被切換的帳號';
+COMMENT ON COLUMN SYS_ttLog.ActorUser_No  IS '實際操作的管理員帳號；僅管理員切換帳號時填寫，取自切換 Token 的 ActorUser_No，一般操作為 NULL；邏輯參照 SYS_tbUser.User_No，不建立 FK';
 COMMENT ON COLUMN SYS_ttLog.WebPage       IS '網頁路徑';
 COMMENT ON COLUMN SYS_ttLog.Api           IS 'API';
 COMMENT ON COLUMN SYS_ttLog.PostData      IS '傳送資料';
@@ -3702,6 +3938,7 @@ COMMENT ON COLUMN SYS_ttLog.SystemTime    IS '系統時間';
 CREATE INDEX ix_sys_ttlog_userno     ON SYS_ttLog (User_No);
 CREATE INDEX ix_sys_ttlog_systemtime ON SYS_ttLog (SystemTime);
 CREATE INDEX ix_sys_ttlog_api        ON SYS_ttLog (Api);
+CREATE INDEX ix_sys_ttlog_actor_time ON SYS_ttLog (ActorUser_No, SystemTime) WHERE ActorUser_No IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- SYS_ttMenuAccessLog（選單頁面進入紀錄表）
@@ -3777,7 +4014,7 @@ CREATE TABLE SYS_ttImpersonation (
     )
 );
 
-COMMENT ON TABLE  SYS_ttImpersonation                        IS '管理員切換帳號工作階段；尚未串接應用程式';
+COMMENT ON TABLE  SYS_ttImpersonation                        IS '管理員切換帳號工作階段；尚未串接應用程式；切換期間唯讀，僅供瀏覽畫面，不得有任何資料異動，禁止下載檔案及匯出（應用層預設拒絕、只放行唯讀 API）';
 COMMENT ON COLUMN SYS_ttImpersonation.Id                     IS '流水號 (PK)';
 COMMENT ON COLUMN SYS_ttImpersonation.AdminUser_No           IS '實際操作的系統管理員帳號';
 COMMENT ON COLUMN SYS_ttImpersonation.TargetUser_No          IS '被切換的帳號';

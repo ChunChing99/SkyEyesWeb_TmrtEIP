@@ -71,6 +71,42 @@
 >
 > 模組代碼（如 `SYS_tbDelegate.ModuleCode` 的 `WF`）與單據類型碼（如 `SYS_ttIssuedSerialNumber.DocType` 的 `WFD`）共用同一份清單，不另分類。本表**只作為清單**，其他資料表的 `DocType`、`ModuleCode` 欄位**不建立實體 FK** 參照本表，值的合法性仍由應用層驗證；新增模組或單據類型時，除程式碼外也應同步新增本表資料。`Code` 以 `CHECK` 約束限制為 2~10 碼大寫英數字。
 
+### SYS_tcStation (車站代碼表)
+
+捷運車站的名稱、代碼與編號清單，供系統各模組參考（如畫面下拉選單、顯示車站名稱）。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Code | varchar | 10 | NO | - | 車站代碼 (PK)，如 `103a` |
+| EngineeringCode | varchar | 10 | NO | - | 工程代碼（UNIQUE），如 `G0` |
+| Name | varchar | 50 | NO | - | 車站名稱，如 `北屯總站` |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> 本表**只作為參考清單**；除 `SYS_tcStationDistance`（站間距離）以實體 FK 參照外，日後其他資料表需記錄車站時，以 `Code` 邏輯參照，由應用層驗證。車站不實體刪除，停用改設 `Enabled = false`。PK 為 `Code`（車站代碼）；`EngineeringCode`（工程代碼）以 `UNIQUE` 約束確保不重複。
+
+### SYS_tcStationDistance (車站站間距離表)
+
+每列記錄一組車站之間的距離（公里），供系統各模組參考（如計算延人公里、行駛里程）。距離不分方向，每組車站只存一筆。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| FromStationCode | varchar | 10 | NO | - | 起站代碼 (PK part 1，FK: `SYS_tcStation.Code`)；兩站中代碼較小者 |
+| ToStationCode | varchar | 10 | NO | - | 迄站代碼 (PK part 2，FK: `SYS_tcStation.Code`)；兩站中代碼較大者 |
+| DistanceKm | numeric | 8,3 | NO | - | 站間距離（公里），須大於 0（`CHECK`），保留 3 位小數（精確到公尺） |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(FromStationCode, ToStationCode)`；`CHECK (FromStationCode < ToStationCode)` 規定起站代碼必須小於迄站代碼，因此起迄站不能相同，`A → B` 與 `B → A` 也只能存成同一筆。兩個站碼皆以實體 FK 參照 `SYS_tcStation.Code`，車站有距離資料時不可刪除（車站本來就以 `Enabled = false` 停用、不實體刪除）。
+>
+> **不分方向**：寫入與查詢時，應用層一律先把兩個站碼排序（較小者為起站），例如查詢 `WHERE FromStationCode = LEAST(@A, @B) AND ToStationCode = GREATEST(@A, @B)`。代碼大小依資料庫字串排序比較，與實際行駛方向無關。
+
 ### SYS_ttMenuAccessLog (選單頁面進入紀錄表)
 
 每列記錄一次帳號進入某個選單頁面（`SYS_tbMenu`），供統計各功能使用狀況。由前端路由守衛每次切換頁面時呼叫的 `CmpAuth`（`clsApiBase.MenuAuth.cs`）寫入：Token 驗證與頁面權限檢查皆通過後，以傳入的 `path` 比對 `SYS_tbMenu.Path`（僅 `Type = 'app'`），找到對應選單才寫入一列；比對不到的路徑（如 `/login`、首頁）不記錄。
@@ -85,7 +121,7 @@
 
 > **寫入原則**：append-only，只新增不修改；不去重，每進入一次即一列（同一帳號重新整理或再次切回同一頁也會記錄）。進入次數、使用人數、最近使用時間等統計於查詢時以 `GROUP BY MenuId`／`User_No` 計算。寫入失敗不影響頁面權限驗證結果。
 >
-> **現況**：`CmpAuth` 的「頁面權限」區塊尚未實作，目前只要 Token 有效即視為通過並寫入；頁面權限實作後，應維持「權限檢查通過後才寫入」的順序。資料量隨使用次數成長，可依 `AccessTime` 由排程（比照 `TaskDeleteLog`）定期清理舊資料。
+> **現況**：`CmpAuth` 的「頁面權限」區塊尚未實作，目前只要 Token 有效即視為通過並寫入；頁面權限實作後，應維持「權限檢查通過後才寫入」的順序。管理員切換帳號期間（Token 帶有 `ActorUser_No`）不寫入本表，見 `SYS_ttImpersonation` 的「切換期間唯讀」。資料量隨使用次數成長，可依 `AccessTime` 由排程（比照 `TaskDeleteLog`）定期清理舊資料。
 
 ## 編碼/序號管理資料表
 
@@ -220,7 +256,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | UserAgent | text | - | YES | - | 請求 User-Agent；背景操作可為 `NULL` |
 | Detail | jsonb | - | YES | - | 經過濾的操作摘要，必須是 JSON 物件 |
 
-> **操作範圍**：`CREATE` 建立文件或版本；`UPDATE` 修改文件資料或草稿；`VIEW` 瀏覽文件明細或預覽檔案；`DOWNLOAD` 下載檔案；`DELETE` 刪除文件或草稿版本；`PUBLISH` 發行版本。已發行版本仍不可覆寫或刪除。文件清單查詢不視為個別文件的 `VIEW`；直接存取各文件時才記錄。多文件操作應對每個目標分別記錄結果。
+> **操作範圍**：`CREATE` 建立文件或版本；`UPDATE` 修改文件資料或草稿；`VIEW` 瀏覽文件明細或預覽檔案；`DOWNLOAD` 下載檔案（管理員切換帳號期間一律禁止，見 `SYS_ttImpersonation`）；`DELETE` 刪除文件或草稿版本；`PUBLISH` 發行版本。已發行版本仍不可覆寫或刪除。文件清單查詢不視為個別文件的 `VIEW`；直接存取各文件時才記錄。多文件操作應對每個目標分別記錄結果。
 >
 > **關聯與稽核**：文件、版本、帳號及切換紀錄均為邏輯關聯，不建立 FK，以保留刪除後、建立失敗或目標不存在的紀錄。成功操作必須有 `DocumentId`；填寫版本時也必須有 `DocumentId`。`USER` 一般操作的兩個帳號相同；管理員切換操作時分別記錄實際管理員、目標帳號及 `ImpersonationId`，由應用層驗證與切換紀錄一致。匿名與系統操作不得填寫帳號及切換紀錄。`Detail` 可記錄變更欄位名稱或錯誤代碼，不存文件內容、Token、密碼、完整請求資料或其他敏感資料；限制查閱權限，來源 IP 只信任伺服器及已設定的反向代理。
 >
@@ -1512,6 +1548,8 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **後台處置 (`ActorType = 'ADMIN'`)**：資訊部門以具管理權限的後台處置流程時（例如退回 `Start`／`Initiator` 時發起人已離職，由資訊部門撤回流程），事件記為 `ActorType = 'ADMIN'`：`ApproveUser_No` 記執行處置的資訊部門人員；處置特定席位時 `OriginalApproveUser_No` 記該席位（如發起人）並以 `PendingSignSeq` 指向其 `PENDING`，流程／關卡層級的處置則為 `NULL`；`ActorNameSnapshot` 保存管理者名稱。管理權限由應用層驗證，不經 `SYS_tbDelegate`，因此與代理簽核（`USER`，兩帳號不同）可明確區分。
 >
+> **切換帳號時禁止簽核**：切換帳號只能瀏覽（見 `SYS_ttImpersonation` 的「切換期間唯讀」），因此不得寫入任何人工簽核事件，包括 `SUBMIT`、`APPROVE`、`REJECT`、`TRANSFER`、`ADD_SIGN`、`COORDINATE`、`PARALLEL_ADD` 及人工 `WITHDRAW`，也不得確認知會（`WF_ttProcessSignNotify.ConfirmTime`）；可瀏覽流程、表單與簽核紀錄。本表因此不需記錄切換資訊。管理員需要處置流程時，應以本人帳號使用後台處置（`ActorType = 'ADMIN'`）。
+>
 > **退回目標紀錄**：`REJECT` 與逾時退回（`TIMEOUT` + `RETURN_TO_INITIATOR`）事件以 `RejectToNodeCode` 記錄實際退回的最終目標關卡，稽核時不需由後續事件推算；若因退回目標不是有人簽的關卡或解析為零人而改退回 `Start`，此欄記 `Start` 關卡，原設定可由退件關卡的 `RejectNodeCode` 比對。`ADD_SIGN` 事件亦以此欄記錄所插入並退回的加簽節點（`NodeType = 'PRE_ADD'`）。
 >
 > **前加簽、會辦與並行加簽事件**：
@@ -1563,7 +1601,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - **不擋流程**：知會關卡照常直接 `APPROVED` 並推進，被知會人是否確認不影響流程（包括合流判斷與結案）。
 > - **寫入**：與節點推進同一交易，先寫 `NOTIFY` 事件（新的 `RoundId`），再為每位被知會人寫一列本表；`NotifyContent` 的處置文字為「知會」、處置人為「系統」，其餘內容（主旨、關卡名稱、處置後流程狀態與待處理關卡）於推進後組成，規則同上。
 > - **重新知會**：退件重走再次到達知會關卡（或 `RejectNotify` 再次成為退回目標）時，以新的 `RoundId` 寫入新的 `NOTIFY` 與知會列，被知會人須再次確認；舊輪次的知會列保留，未確認者仍可確認。
-> - **確認方式**：與手動知會相同，只有被知會人本人可確認，**代理人不代為確認**，代理人的「待我簽核」也不列出被代理人的待確認知會。
+> - **確認方式**：與手動知會相同，只有被知會人本人可確認，**代理人不代為確認**，代理人的「待我簽核」也不列出被代理人的待確認知會；管理員切換帳號時也不得確認（見 `WF_ttProcessSign` 的「切換帳號時禁止簽核」）。
 >
 > **確認**：只有被知會人本人可以確認，**不經 `SYS_tbDelegate` 代理**。確認時於同一筆更新寫入 `ConfirmTime`，並可一併寫入 `ConfirmComment`；`update_user` 記確認人帳號。每列只能確認一次。
 >
@@ -1838,7 +1876,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - **稽核**：每次瀏覽寫入 `KM_ttKnowledgeLog`（`Action = 'VIEW'`），不另寫入 `DOC_ttDocumentLog`。
 > - **限制**：前端浮水印與禁止右鍵、拖曳等措施只能提高下載門檻，無法完全防止螢幕截圖或拍照，也可能被技術手段移除 Canvas 上的浮水印。若需更強保護，可改由伺服器輸出圖檔時即壓上浮水印。
 >
-> **下載原始檔**：僅 `DOWNLOAD`／`EDIT` 權限者可下載，與線上瀏覽是不同的入口；由伺服器檢查權限後輸出原始檔（不經 Canvas 渲染、不加浮水印），每次下載寫入 `KM_ttKnowledgeLog`（`Action = 'DOWNLOAD'`），不另寫入 `DOC_ttDocumentLog`。下載的原始檔是否也要加上閱讀者浮水印（例如 PDF 壓印），待需求確認。
+> **下載原始檔**：僅 `DOWNLOAD`／`EDIT` 權限者可下載，與線上瀏覽是不同的入口；管理員切換帳號期間一律禁止下載（見 `SYS_ttImpersonation` 的「切換期間唯讀」）；由伺服器檢查權限後輸出原始檔（不經 Canvas 渲染、不加浮水印），每次下載寫入 `KM_ttKnowledgeLog`（`Action = 'DOWNLOAD'`），不另寫入 `DOC_ttDocumentLog`。下載的原始檔是否也要加上閱讀者浮水印（例如 PDF 壓印），待需求確認。
 >
 > **預設值**：建立第一個版本時，應用層預設加入一筆建立人 `USER`／`EDIT` 規則（比照 `DOC_ttDocumentPermission` 規則 1）。分類不做權限管控，知識的存取只依本表判斷，不與分類合併計算。
 >
@@ -1899,6 +1937,11 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 書表編號 | 資料表 | 書表名稱 |
 |---|---|---|
 | 001 | `RPT_tt001_HR` | 人力資源月報 |
+| 002 | `RPT_tt002_HR` | 用人費用 |
+| 003 | `RPT_tt003_TD` | 年度旅運量 |
+| 004 | `RPT_tt004_TD` | 國內捷運同業平均延人公里 |
+| 005 | `RPT_tt005_TD` | 台中捷運進出站資料 |
+| 006 | `RPT_tt006_TD` | 台灣各捷運長度 |
 
 ### RPT_tbReportType (書表類型設定表)
 
@@ -1987,13 +2030,105 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料。鍵值欄位不使用 `Year`／`Month`，以避開 SQL 關鍵字（見「命名規則」）。`A`～`U` 以文字保存原始資料，包含比例和率（例如用人率、離職率）；數值格式和計算由應用層負責。
 
+### RPT_tt002_HR (用人費用原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 預算數 |
+| B | varchar | 20 | YES | - | 執行數 |
+| C | varchar | 20 | YES | - | 執行率 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`～`C` 以文字保存原始資料，執行率亦同；數值格式和計算由應用層負責。
+
+### RPT_tt003_TD (年度旅運量原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 月運量 |
+| B | varchar | 20 | YES | - | 平均平日運量 |
+| C | varchar | 20 | YES | - | 平均假日運量 |
+| D | varchar | 20 | YES | - | 平均日運量 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`；年度書表由應用層彙整當年各月資料產生。`A`～`D` 以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt004_TD (國內捷運同業平均延人公里原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 台北捷運 |
+| B | varchar | 20 | YES | - | 新北捷運 |
+| C | varchar | 20 | YES | - | 桃園捷運 |
+| D | varchar | 20 | YES | - | 高雄捷運(含輕軌) |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`～`D` 為各同業的平均延人公里，以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt005_TD (台中捷運進出站原始資料表)
+
+每列一筆旅客進出站紀錄（交易明細），同一個月有多筆資料，因此不同於 `RPT_tt001_HR`，改以流水號 `Id` 為 PK，`DataDate` 為資料所屬日期。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| DataDate | date | - | NO | - | 資料日期 |
+| A | varchar | 20 | YES | - | 卡號內碼 |
+| B | varchar | 20 | YES | - | 票證別 |
+| C | varchar | 20 | YES | - | 進站車站工程代碼（邏輯參照 `SYS_tcStation.EngineeringCode`） |
+| D | varchar | 20 | YES | - | 進站時間 |
+| E | varchar | 20 | YES | - | 出站車站工程代碼（邏輯參照 `SYS_tcStation.EngineeringCode`） |
+| F | varchar | 20 | YES | - | 出站時間 |
+| G | varchar | 20 | YES | - | 交易金額 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> 以 `DataDate` 建立索引，供依日期區間查詢與產生書表（月報以 `DataDate` 的月初～月底區間查詢）。`A`～`G` 比照其他 raw data 表以文字保存原始資料（時間、金額亦同），格式轉換與計算由應用層負責。進出站車站工程代碼為原始資料，不建立 FK，對應車站時以 `SYS_tcStation.EngineeringCode` 比對；無法對應的代碼照樣保存。
+>
+> 本表為交易明細，資料量遠大於其他書表 raw data 表（每月可達數十萬至上百萬筆），保留期限與清理方式待確認。
+
+### RPT_tt006_TD (台灣各捷運長度原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 台中捷運 |
+| B | varchar | 20 | YES | - | 台北捷運 |
+| C | varchar | 20 | YES | - | 新北捷運(含輕軌) |
+| D | varchar | 20 | YES | - | 桃園捷運 |
+| E | varchar | 20 | YES | - | 高雄捷運 |
+| F | varchar | 20 | YES | - | 高雄捷運(含輕軌) |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`～`F` 為各捷運系統的路網長度，以文字保存原始資料；數值格式和計算由應用層負責。
+>
+> **查無該年月時沿用最新資料**：路網長度不常變動，查詢某年月時若本表沒有該 `(DataYear, DataMonth)` 的資料，應用層取該年月之前最近一筆（`(DataYear, DataMonth) < 查詢年月` 中最大者），將 `A`～`F` 複製新增為該年月的資料後回傳；`insert_user` 記錄觸發查詢的帳號。新增時使用 `INSERT ... ON CONFLICT (DataYear, DataMonth) DO NOTHING`，同時多人查詢只會新增一筆。該年月之前完全沒有資料時不新增，回傳查無資料。
+
 ## 系統交易/紀錄表
 
 ### SYS_ttLog (操作日誌表)
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
 |---------|---------|------|---------|-------|------|
 | Id | bigint | - | NO | - | 流水號 (PK) |
-| User_No | varchar | 20 | YES | - | 帳號 (邏輯上參照 SYS_tbUser.User_No；未登入時寫入空字串而非 NULL，故不建立強制 FK，詳見下方「關聯說明」) |
+| User_No | varchar | 20 | YES | - | 帳號 (邏輯上參照 SYS_tbUser.User_No；未登入時寫入空字串而非 NULL，故不建立強制 FK，詳見下方「關聯說明」)；管理員切換帳號時為被切換的帳號 |
+| ActorUser_No | varchar | 20 | YES | - | 實際操作的管理員帳號；僅管理員切換帳號時填寫，一般操作為 `NULL`（邏輯參照 `SYS_tbUser.User_No`，不建立 FK） |
 | WebPage | varchar | 100 | YES | - | 網頁路徑 |
 | Api | varchar | 100 | YES | - | API |
 | PostData | text | - | YES | - | 傳送資料 |
@@ -2001,6 +2136,10 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | ReturnNumber | varchar | 5 | YES | - | 回傳狀態代碼 |
 | ReturnMsg | text | - | YES | - | 回傳訊息 |
 | SystemTime | timestamp | - | NO | now() | 系統時間 |
+
+> **管理員切換帳號**：切換 Token 必須帶 `ActorUser_No` claim，記錄管理員原本的 `User_No`；Token 的使用者帳號則為被切換的帳號。一般登入的 Token 不帶此 claim，有此 claim 即表示切換中，不得再切換。寫 LOG 時，`User_No` 記被切換的帳號，`ActorUser_No` 取自 Token 的 `ActorUser_No`；兩者不得相同（`CHECK` 約束），失敗的操作也要記錄。Token 內容僅作為 LOG 來源，每次請求仍須以 `SYS_ttImpersonation` 驗證切換工作階段有效。查詢管理員的切換操作以 `ActorUser_No` 為條件，不需解析 `Token` 欄位。
+>
+> 與 `DOC_ttDocumentLog`／`KM_ttKnowledgeLog` 的差異：那兩張表的 `ActorUser_No` 在一般操作時也要填寫，並另有 `EffectiveUser_No`；本表沿用既有 `User_No` 作為使用的帳號，`ActorUser_No` 只在切換時填寫。
 
 ### SYS_ttToken (Token管理表)
 | 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
@@ -2033,7 +2172,14 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **約束與生命週期**：帳號不得相同；`ExpiresAt` 必須晚於 `StartTime`，且不得晚於管理員原始 Token 與切換 Token 的到期時間；`EndTime` 不得早於 `StartTime`。是否有效須同時檢查 `EndTime IS NULL` 且目前時間早於 `ExpiresAt`；逾期即使尚未填寫 `EndTime` 也不可使用。管理員原始 Token 更新、登出或撤銷時，應結束既有切換工作階段；重新切換時建立新紀錄，不覆寫指紋。保留紀錄期間，FK 禁止刪除相關帳號。
 >
-> **後續實作要求**：切換前由伺服器驗證實際操作者的系統管理員權限與兩個帳號狀態，禁止巢狀切換；每次請求均驗證切換 Token、該紀錄及管理員原始工作階段仍有效，並以目標帳號權限進行授權，不授予額外管理員權限。操作稽核必須記錄實際管理員、目標帳號與本紀錄 `Id`，包含失敗操作；本表只記錄工作階段，現有 `SYS_ttLog` 尚未建立此關聯。限制稽核資料讀取權限，僅信任已設定的反向代理所提供的來源 IP。
+> **切換期間唯讀**：切換帳號僅供以目標帳號身分瀏覽系統畫面，不得有任何資料異動，包括新增、修改、刪除、送出、上傳、簽核、確認知會，以及個人設定（如首頁版型、行事曆顯示設定、密碼）。
+> - **禁止下載檔案**：不得下載任何檔案，包括文件原始檔（`DOC_ttDocumentLog` 的 `DOWNLOAD`）、知識附檔原始檔（`KM_ttKnowledgeLog` 的 `DOWNLOAD`）、電子簽核附檔，即使目標帳號具備下載權限也一樣。線上預覽（`VIEW`）屬瀏覽，可以使用。被拒絕的下載照常寫入稽核紀錄（`Result = 'DENIED'`）。
+> - **禁止匯出**：不得匯出或產生任何檔案，包括畫面資料匯出 Excel／CSV／PDF、報表與書表輸出、列印用檔案等；匯出 API 不得列為唯讀 API。被拒絕的匯出照常寫入 `SYS_ttLog`。
+> - **後端強制**：目前 API 一律使用 POST，無法以 HTTP 方法區分讀寫，因此採**預設拒絕**：Token 帶有 `ActorUser_No` 時，只允許明確標示為唯讀的 API，其餘一律拒絕；不能只靠前端隱藏按鈕。被拒絕的請求照常寫入 `SYS_ttLog`。新增 API 時須判斷是否列為唯讀，未標示者視為異動。
+> - **例外**：以下為系統自動寫入、非使用者資料異動，照常進行：`SYS_ttLog` 與 `DOC_ttDocumentLog`／`KM_ttKnowledgeLog` 等稽核紀錄、切換 Token 的工作階段管理，以及結束切換時更新本表。
+> - **不寫入**：`SYS_ttMenuAccessLog` 不記錄切換期間的頁面進入，避免計入目標帳號的使用統計。
+>
+> **後續實作要求**：切換前由伺服器驗證實際操作者的系統管理員權限與兩個帳號狀態，禁止巢狀切換；每次請求均驗證切換 Token、該紀錄及管理員原始工作階段仍有效，並以目標帳號權限進行授權，不授予額外管理員權限。切換期間唯讀，規則見上方「切換期間唯讀」；電子簽核的對應規則見 `WF_ttProcessSign` 的「切換帳號時禁止簽核」。操作稽核必須記錄實際管理員與目標帳號，包含失敗操作：`SYS_ttLog` 以 `ActorUser_No`（取自切換 Token 的 `ActorUser_No` claim）與 `User_No` 記錄，規則見 `SYS_ttLog` 說明；`DOC_ttDocumentLog`／`KM_ttKnowledgeLog` 另記錄本紀錄 `Id`。限制稽核資料讀取權限，僅信任已設定的反向代理所提供的來源 IP。
 
 ## 排程資料表
 
@@ -2381,6 +2527,21 @@ erDiagram
         varchar Name
         integer Ord
         boolean Enabled
+    }
+
+    SYS_tcStation {
+        varchar Code PK
+        varchar EngineeringCode UK
+        varchar Name
+        integer Ord
+        boolean Enabled
+    }
+
+    SYS_tcStation ||--o{ SYS_tcStationDistance : "from-to"
+    SYS_tcStationDistance {
+        varchar FromStationCode PK,FK
+        varchar ToStationCode PK,FK
+        numeric DistanceKm
     }
 
     SYS_ttIssuedSerialNumber {
@@ -2940,6 +3101,7 @@ erDiagram
     SYS_ttLog {
         bigint Id PK
         varchar User_No FK
+        varchar ActorUser_No
         varchar WebPage
         varchar Api
         varchar ReturnNumber
@@ -3075,6 +3237,8 @@ erDiagram
 
 - `SYS_tbMenu` 透過 `ParentId` 自我參考，組成選單樹狀結構（`ParentId=0` 代表頂層節點）。
 - `SYS_tcModule` 為獨立的代碼清單，不參照其他資料表，也不被任何資料表以實體 FK 參照；`SYS_ttIssuedSerialNumber.DocType`、各模組主檔的 `DocType`、`SYS_tbDelegate.ModuleCode` 與其代碼對應僅為邏輯關係，由應用層驗證。
+- `SYS_tcStation` 為車站參考清單，不參照其他資料表；僅 `SYS_tcStationDistance` 以實體 FK 參照。
+- `SYS_tcStationDistance.FromStationCode`／`ToStationCode` 皆為一般強制 FK 參照 `SYS_tcStation.Code`。
 - `SYS_ttIssuedSerialNumber` 以 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵識別每一次發行，`IssuedUser_No` 邏輯參照 `SYS_tbUser.User_No`（比照 `SYS_ttLog.User_No` 的處理方式，背景排程觸發時可為空，不建立強制 FK）。
 - `SYS_tbDelegate.Delegator_User_No`／`Delegate_User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（不像 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 有匿名/系統觸發的情況，代理雙方必為實際使用者，故直接建立約束）。
 - `CAL_tbCalendar.User_No`／`CustomGroup_id`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`CAL_tbCustomGroup.Id`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位（`PERSONAL` 填 `User_No`、`CUSTOM` 填 `CustomGroup_id`），`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（詳見 SQL 檔）。
@@ -3089,10 +3253,10 @@ erDiagram
 - `SYS_tbUserGroup`（使用者群組對應表）為 `SYS_tbUser` 與 `SYS_tbGroup` 的多對多關聯表：`User_No`、`UserGroup_id` 皆為強制 FK 並組成 PK，一個帳號可屬多個群組，權限取所屬啟用群組的聯集。`SYS_tbUser` 本身不再存群組欄位。
 - `SYS_tbUserPosition`（人員任職資料表）為 `SYS_tbUser`、`SYS_tbOrg`、`SYS_tcRank` 的多對多關聯表：`User_No`、`Org_id`、`Rank_id` 皆為 `NOT NULL` 的強制 FK，分別參照 `SYS_tbUser.User_No`、`SYS_tbOrg.Id`、`SYS_tcRank.Id`。一人可有多筆任職（兼任部門／職級），以 `IsPrimary` 標示主要任職；單位主管以 `IsManager` 標示，主管必為該單位的任職人員。期間重疊限制以 `EXCLUDE` 約束保證（見該表說明）。
 - `SYS_tbOrg` 與 `SYS_tbUser` 之間不直接互相參照（主管關係改由 `SYS_tbUserPosition.IsManager` 表達），因此沒有循環相依，建表順序為 `SYS_tbOrg`／`SYS_tcRank`／`SYS_tbGroup` → `SYS_tbUser` → `SYS_tbUserGroup`／`SYS_tbUserPosition`。
-- `SYS_ttLog.User_No` 概念上對應 `SYS_tbUser.User_No`，但依現行程式碼（`clsApiBase.DoAppRecLog`），未登入的請求會寫入空字串 `''` 而非 `NULL`，若建立強制 FK 會導致匿名操作的寫入失敗，因此維持邏輯關聯、不建立強制 FK 約束。
+- `SYS_ttLog.User_No` 概念上對應 `SYS_tbUser.User_No`，但依現行程式碼（`clsApiBase.DoAppRecLog`），未登入的請求會寫入空字串 `''` 而非 `NULL`，若建立強制 FK 會導致匿名操作的寫入失敗，因此維持邏輯關聯、不建立強制 FK 約束。`SYS_ttLog.ActorUser_No`（管理員切換帳號時的實際管理員）同樣僅邏輯參照 `SYS_tbUser.User_No`，以保留帳號刪除後的稽核紀錄。
 - `SYS_ttMenuAccessLog.MenuId`／`User_No` 概念上分別對應 `SYS_tbMenu.Id`、`SYS_tbUser.User_No`，但為紀錄表，選單或帳號刪除後使用紀錄仍須保留，因此維持邏輯關聯、不建立強制 FK 約束（比照 `DOC_ttDocumentLog`）；另以 `Path` 保存進入當下的路徑快照。
 - `SYS_ttToken` 沒有直接的 FK 欄位；`TokenTime` 與登入時產生的使用者 Token payload（`User.datetime`）對應，屬性上是一組使用者 session 的識別鍵，而非結構化外鍵。
-- `SYS_ttImpersonation.AdminUser_No`／`TargetUser_No` 均參照 `SYS_tbUser.User_No`；Token 指紋不建立 FK，操作明細的關聯待後續實作。
+- `SYS_ttImpersonation.AdminUser_No`／`TargetUser_No` 均參照 `SYS_tbUser.User_No`；Token 指紋不建立 FK。`SYS_ttLog` 以 `ActorUser_No`／`User_No` 記錄切換期間的操作，不直接參照本表。
 - `DOC_tbDocument.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'DOC'`）；`DocumentId` 為該複合鍵衍生的 `UNIQUE` 欄位。`DOC_ttDocumentVersion.DocumentId` 參照主檔；主檔的 `(DocumentId, LatestVersionNo)` 參照版本表 `(DocumentId, VersionNo)`，確保目前版本屬於該文件。發布狀態及最新版判斷由應用層在同一交易內驗證。
 - `DOC_ttDocumentTag.DocumentId` 參照 `DOC_tbDocument.DocumentId`；每列只屬於一份文件，PK `(DocumentId, TagName)` 確保同一文件不重複記錄相同標籤，不同文件可共用標籤名稱。
 - `DOC_ttDocumentLog` 的文件、版本、帳號與切換紀錄為邏輯關聯，不建立實體 FK，以保留失敗操作與刪除後的歷程。
@@ -3127,6 +3291,9 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `SYS_tbMenu`：在 `ParentId`、`Type`、`Enabled` 上建立索引
 - `SYS_tbPasswordValidationRules`：在 `IsActive` 上建立索引（查詢啟用中規則）
 - `SYS_tcModule`：`Code` 為 `UNIQUE` 約束（自動具備索引）；另在 `Enabled` 上建立索引
+- `SYS_tcStation`：`Code` 已是 PK；`EngineeringCode` 為 `UNIQUE` 約束（自動具備索引）；另在 `Enabled` 上建立索引
+- `RPT_tt005_TD`：在 `DataDate` 上建立索引
+- `SYS_tcStationDistance`：`(FromStationCode, ToStationCode)` 已是 PK；另在 `ToStationCode` 上建立索引（FK 查詢、反向查詢）
 - `SYS_ttIssuedSerialNumber`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK；另在 `IssuedCode`（唯一索引）、`IssuedUser_No`、`PeriodKey` 上建立索引
 - `SYS_tbDelegate`：在 `Delegator_User_No`、`Delegate_User_No` 上建立索引；`(Delegate_User_No, Enabled, StartDate, EndDate)` 建立複合索引，供「查目前正在代理我的人」這類高頻查詢使用
 - `CAL_tbCalendar`：在 `User_No`、`CustomGroup_id`、`Org_id`、`UserGroup_id` 上建立索引，供依擁有者（個人）／自訂群組／組織／權限群組查詢可見行事曆；另以部分唯一索引 `(User_No) WHERE IsDefault` 確保每位使用者最多一本預設個人行事曆、`(Resource_id) WHERE CalendarType = 'RESOURCE'` 確保每項資源最多一本資源行事曆（亦供依資源查找行事曆）
@@ -3177,7 +3344,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `KM_ttKnowledgeVersionTag`：`(KnowledgeId, VersionNo, TagName)` 已是 PK；另在 `TagName` 上建立索引，供依標籤搜尋
 - `KM_ttKnowledgeVersionPermission`：以部分唯一索引防止同一版本重複授予相同 `ALL`／`USER`／`GROUP`／`ORG` 對象及權限層級；另在 `(KnowledgeId, VersionNo)` 上建立索引，供查詢版本權限規則
 - `KM_ttKnowledgeLog`：在 `(KnowledgeId, EventTime)`、`(DocumentId, EventTime)`、`(ActorUser_No, EventTime)` 與 `RequestId` 上建立索引，供查詢知識歷程、附檔存取紀錄、操作者與請求
-- `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引
+- `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引；另以 `(ActorUser_No, SystemTime)` 建立部分索引（`WHERE ActorUser_No IS NOT NULL`），查詢管理員切換帳號期間的操作，一般 LOG 不進入索引
 - `SYS_ttMenuAccessLog`：在 `(MenuId, AccessTime)`、`(User_No, AccessTime)`、`AccessTime` 上建立索引，供統計各功能使用量、查詢個人使用紀錄與清理舊資料
 - `SYS_ttToken`：`TokenTime` 已是 PK（自動具備 unique 索引），若常以 `SignOut IS NULL` 查詢有效 Token，可另建立部分索引（partial index，`WHERE SignOut IS NULL`）
 - `SYS_ttImpersonation`：`ImpersonationTokenHash` 為唯一索引；另以 `(AdminUser_No, StartTime)`、`(TargetUser_No, StartTime)` 查詢切換歷程，`AdminTokenHash` 查詢原始工作階段的切換紀錄。
@@ -3192,7 +3359,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 ## 命名規則
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbUserPosition`、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`）
 - **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttMenuAccessLog`、`SYS_ttToken`、`SYS_ttScheduleLog`、`SYS_ttApiMonitorLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`／`SYS_tbScheduleNotify`，WEB API 監控設定為 `SYS_tbApiMonitor`／`SYS_tbApiMonitorNotify`；規劃中的 `SYS_ttLoginLog` 亦同）
-- **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`、`SYS_tcModule`）
+- **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`、`SYS_tcModule`、`SYS_tcStation`、`SYS_tcStationDistance`）
 - **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
 - **書表報表 raw data 表**：`RPT_tt{NNN}_{分類}`，`NNN` 為 3 碼書表編號，`{分類}` 為書表分類縮寫（如 `HR`）；鍵值以外的資料欄位以 `A`～`Z` 命名（詳見「書表報表資料表」）
 - 欄位命名不加資料表實體前綴（例如 `SYS_tbMenu` 用 `Name`/`Path` 而非 `Menu_Name`/`Menu_Path`），僅在下列情況加前綴：
@@ -3211,9 +3378,9 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `CAL_tbCustomGroup`（使用者自訂群組主檔）、`CAL_tbCustomGroupMember`（使用者自訂群組成員表）、`CAL_tbCalendar`（行事曆主檔）、`CAL_tbCalendarUserSetting`（使用者行事曆顯示設定表）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
-  - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
-  - 目前資料表合計 70 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
-    - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_tbDefineNodeField`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeField`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_ttProcessSignNotify`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
+  - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）、`RPT_tt002_HR`（用人費用原始資料表，書表編號 002）、`RPT_tt003_TD`（年度旅運量原始資料表，書表編號 003）、`RPT_tt004_TD`（國內捷運同業平均延人公里原始資料表，書表編號 004）、`RPT_tt005_TD`（台中捷運進出站原始資料表，書表編號 005）、`RPT_tt006_TD`（台灣各捷運長度原始資料表，書表編號 006）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
+  - 目前資料表合計 77 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+    - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tcStation`（車站代碼表）、`SYS_tcStationDistance`（車站站間距離表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_tbDefineNodeField`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeField`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_ttProcessSignNotify`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。
 - ⚠️ 上述型別為 **PostgreSQL Schema**，後端查詢執行層（`Application/Common/Infrastructure/Data/clsPostgreDB.cs`）已依此改寫；但尚未在真正的 PostgreSQL 伺服器上建立/驗證過這些資料表，詳見 `docs/server/README.md`。
