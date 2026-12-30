@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 77 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 89 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 模組代碼表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -59,7 +59,19 @@
 --       RPT_tt003_TD（年度旅運量原始資料表，書表編號 003） /
 --       RPT_tt004_TD（國內捷運同業平均延人公里原始資料表，書表編號 004） /
 --       RPT_tt005_TD（台中捷運進出站原始資料表，書表編號 005） /
---       RPT_tt006_TD（台灣各捷運長度原始資料表，書表編號 006）
+--       RPT_tt006_TD（台灣各捷運長度原始資料表，書表編號 006） /
+--       RPT_tt007_TD（台中捷運票價結構表，書表編號 007） /
+--       RPT_tt008_TD（台中捷運運價率原始資料表，書表編號 008） /
+--       RPT_tt009_TD（行動支付每日明細原始資料表，書表編號 009） /
+--       RPT_tt010_TD（優惠補貼彙總原始資料表，書表編號 010） /
+--       RPT_tt011_PD（販賣店契約列表原始資料表，書表編號 011） /
+--       RPT_tt012_PD（販賣店契約車站設定表，書表編號 012；RPT_tt011_PD 的明細） /
+--       RPT_tt013_PD（社群媒體互動統計原始資料表，書表編號 013） /
+--       RPT_tt014_PD（藝文廊及公益廣告統計原始資料表，書表編號 014） /
+--       RPT_tt015_IT（APP使用人次統計原始資料表，書表編號 015） /
+--       RPT_tt016_PD（旅客滿意度原始資料表，書表編號 016） /
+--       RPT_tt017_TD（每日行車運轉狀況原始資料表，書表編號 017） /
+--       RPT_tt018_TD（每日行車運轉狀況結果表，書表編號 018）
 --
 -- ⚠️ 這是目標 PostgreSQL Schema（尚未實際建立/遷移）；目前實際運行中的資料庫
 -- 仍是 SQL Server，詳見 docs/server/README.md「資料庫引擎（PostgreSQL 遷移中）」。
@@ -201,7 +213,7 @@ INSERT INTO SYS_tcModule (Code, Name, Ord, insert_user) VALUES
 -- ----------------------------------------------------------------------------
 -- SYS_tcStation（車站代碼表）
 -- 捷運車站的車站代碼、工程代碼與名稱（如 103a / G0 / 北屯總站），供系統各模組參考。
--- 僅 SYS_tcStationDistance 以實體 FK 參照。
+-- 僅 SYS_tcStationDistance、RPT_tt012_PD 以實體 FK 參照。
 -- ----------------------------------------------------------------------------
 CREATE TABLE SYS_tcStation (
     Code             varchar(10) NOT NULL PRIMARY KEY,
@@ -216,7 +228,7 @@ CREATE TABLE SYS_tcStation (
     CONSTRAINT uq_sys_tcstation_engineeringcode UNIQUE (EngineeringCode)
 );
 
-COMMENT ON TABLE  SYS_tcStation              IS '車站代碼表；系統參考用的車站清單，僅 SYS_tcStationDistance 以實體 FK 參照';
+COMMENT ON TABLE  SYS_tcStation              IS '車站代碼表；系統參考用的車站清單，僅 SYS_tcStationDistance、RPT_tt012_PD 以實體 FK 參照';
 COMMENT ON COLUMN SYS_tcStation.Code            IS '車站代碼 (PK)，如 103a';
 COMMENT ON COLUMN SYS_tcStation.EngineeringCode IS '工程代碼 (UNIQUE)，如 G0';
 COMMENT ON COLUMN SYS_tcStation.Name         IS '車站名稱，如 北屯總站';
@@ -3903,6 +3915,441 @@ COMMENT ON COLUMN RPT_tt006_TD.update_dt   IS '更新時間';
 COMMENT ON COLUMN RPT_tt006_TD.update_user IS '更新人員';
 COMMENT ON COLUMN RPT_tt006_TD.insert_dt   IS '新增時間';
 COMMENT ON COLUMN RPT_tt006_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt007_TD（台中捷運票價結構表，書表編號 007）
+-- 每列一個里程級距的現行票價，無年月欄位。
+-- A（開始里程）、B（結束里程）需比對大小，因此使用 numeric 而非 varchar。
+-- 級距規則：A < 里程 <= B；級距不得重疊，以 EXCLUDE 約束強制。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt007_TD (
+    A            numeric(8,3) NOT NULL,
+    B            numeric(8,3) NOT NULL,
+    C            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp    NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt007_td PRIMARY KEY (A),
+    CONSTRAINT ck_rpt_tt007_td_km CHECK (A >= 0 AND B > A),
+    CONSTRAINT ex_rpt_tt007_td_overlap EXCLUDE USING gist (
+        numrange(A, B, '(]') WITH &&
+    )
+);
+
+COMMENT ON TABLE  RPT_tt007_TD             IS '台中捷運票價結構表（書表編號 007：台中捷運票價結構）；每列一個里程級距的現行票價，A < 里程 <= B';
+COMMENT ON COLUMN RPT_tt007_TD.A           IS '開始里程（公里） (PK)，不含本值';
+COMMENT ON COLUMN RPT_tt007_TD.B           IS '結束里程（公里），含本值；須大於 A';
+COMMENT ON COLUMN RPT_tt007_TD.C           IS '現行票價';
+COMMENT ON COLUMN RPT_tt007_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt007_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt007_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt007_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt008_TD（台中捷運運價率原始資料表，書表編號 008）
+-- 每年一筆，PK 為 DataYear，無月份欄位。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt008_TD (
+    DataYear     smallint    NOT NULL,
+    A            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt008_td PRIMARY KEY (DataYear)
+);
+
+COMMENT ON TABLE  RPT_tt008_TD             IS '台中捷運運價率原始資料表（書表編號 008：台中捷運運價率）；每年一筆';
+COMMENT ON COLUMN RPT_tt008_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt008_TD.A           IS '合理運價率（元／人公里）';
+COMMENT ON COLUMN RPT_tt008_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt008_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt008_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt008_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt009_TD（行動支付每日明細原始資料表，書表編號 009）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt009_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    G            varchar(20),
+    H            varchar(20),
+    I            varchar(20),
+    J            varchar(20),
+    K            varchar(20),
+    L            varchar(20),
+    M            varchar(20),
+    N            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt009_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt009_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt009_TD             IS '行動支付每日明細原始資料表（書表編號 009：行動支付每日明細）';
+COMMENT ON COLUMN RPT_tt009_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt009_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt009_TD.A           IS '單程票使用率';
+COMMENT ON COLUMN RPT_tt009_TD.B           IS '悠遊卡使用率';
+COMMENT ON COLUMN RPT_tt009_TD.C           IS '一卡通使用率';
+COMMENT ON COLUMN RPT_tt009_TD.D           IS '愛金卡使用率';
+COMMENT ON COLUMN RPT_tt009_TD.E           IS '電子票證使用率小計';
+COMMENT ON COLUMN RPT_tt009_TD.F           IS '行政院公共運輸定期票使用率';
+COMMENT ON COLUMN RPT_tt009_TD.G           IS '旅遊票使用率';
+COMMENT ON COLUMN RPT_tt009_TD.H           IS '團體票使用率';
+COMMENT ON COLUMN RPT_tt009_TD.I           IS '攜帶自行車票使用率';
+COMMENT ON COLUMN RPT_tt009_TD.J           IS '其他使用率';
+COMMENT ON COLUMN RPT_tt009_TD.K           IS '信用卡使用率';
+COMMENT ON COLUMN RPT_tt009_TD.L           IS '乘車碼使用率';
+COMMENT ON COLUMN RPT_tt009_TD.M           IS 'MaaS使用率';
+COMMENT ON COLUMN RPT_tt009_TD.N           IS '自發QR使用率';
+COMMENT ON COLUMN RPT_tt009_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt009_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt009_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt009_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt010_TD（優惠補貼彙總原始資料表，書表編號 010）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt010_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    G            varchar(20),
+    H            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt010_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt010_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt010_TD             IS '優惠補貼彙總原始資料表（書表編號 010：優惠補貼彙總表）';
+COMMENT ON COLUMN RPT_tt010_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt010_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt010_TD.A           IS '敬老愛心卡人次';
+COMMENT ON COLUMN RPT_tt010_TD.B           IS '敬老愛心卡金額';
+COMMENT ON COLUMN RPT_tt010_TD.C           IS '敬老愛心卡點數';
+COMMENT ON COLUMN RPT_tt010_TD.D           IS '敬老愛心卡補助金額';
+COMMENT ON COLUMN RPT_tt010_TD.E           IS '臺中市兒童卡人次';
+COMMENT ON COLUMN RPT_tt010_TD.F           IS '臺中市兒童卡補助金額';
+COMMENT ON COLUMN RPT_tt010_TD.G           IS '社福卡人次小計';
+COMMENT ON COLUMN RPT_tt010_TD.H           IS '補助金額小計';
+COMMENT ON COLUMN RPT_tt010_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt010_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt010_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt010_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt011_PD（販賣店契約列表原始資料表，書表編號 011）
+-- 每列一份契約，以 Id 為 PK；適用車站記錄在 RPT_tt012_PD（一對多）。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt011_PD (
+    Id           bigint      GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    A            varchar(20),
+    B            varchar(200),
+    C            varchar(100),
+    D            varchar(200),
+    E            varchar(20),
+    F            varchar(20),
+    G            varchar(20),
+    H            varchar(20),
+    I            varchar(200),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20)
+);
+
+COMMENT ON TABLE  RPT_tt011_PD             IS '販賣店契約列表原始資料表（書表編號 011：販賣店契約列表）；每列一份契約';
+COMMENT ON COLUMN RPT_tt011_PD.Id          IS '流水號 (PK)';
+COMMENT ON COLUMN RPT_tt011_PD.A           IS '類型：店鋪長租、店鋪短租、場地租用';
+COMMENT ON COLUMN RPT_tt011_PD.B           IS '標案名稱';
+COMMENT ON COLUMN RPT_tt011_PD.C           IS '簽約廠商';
+COMMENT ON COLUMN RPT_tt011_PD.D           IS '營業項目';
+COMMENT ON COLUMN RPT_tt011_PD.E           IS '契約起日';
+COMMENT ON COLUMN RPT_tt011_PD.F           IS '契約迄日';
+COMMENT ON COLUMN RPT_tt011_PD.G           IS '租賃年限(月)';
+COMMENT ON COLUMN RPT_tt011_PD.H           IS '續約年限(月)';
+COMMENT ON COLUMN RPT_tt011_PD.I           IS '月租金';
+COMMENT ON COLUMN RPT_tt011_PD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt011_PD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt011_PD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt011_PD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt012_PD（販賣店契約車站設定表，書表編號 012）
+-- RPT_tt011_PD 的明細，每列一個契約車站。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt012_PD (
+    Contract_Id  bigint      NOT NULL REFERENCES RPT_tt011_PD (Id) ON DELETE CASCADE,
+    StationCode  varchar(10) NOT NULL REFERENCES SYS_tcStation (Code),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt012_pd PRIMARY KEY (Contract_Id, StationCode)
+);
+
+COMMENT ON TABLE  RPT_tt012_PD             IS '販賣店契約車站設定表（書表編號 012）；RPT_tt011_PD 的明細，一份契約可設定多個車站';
+COMMENT ON COLUMN RPT_tt012_PD.Contract_Id IS '契約流水號 (PK, FK: RPT_tt011_PD.Id)';
+COMMENT ON COLUMN RPT_tt012_PD.StationCode IS '車站代碼 (PK, FK: SYS_tcStation.Code)';
+COMMENT ON COLUMN RPT_tt012_PD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt012_PD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt012_PD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt012_PD.insert_user IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt012_pd_station ON RPT_tt012_PD (StationCode);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt013_PD（社群媒體互動統計原始資料表，書表編號 013）
+-- 每個月每種社群媒體類型一筆，因此 C（社群媒體類型）為 PK 的一部分。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt013_PD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20) NOT NULL,
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt013_pd PRIMARY KEY (DataYear, DataMonth, C),
+    CONSTRAINT ck_rpt_tt013_pd_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt013_PD             IS '社群媒體互動統計原始資料表（書表編號 013：社群媒體互動統計）；每個月每種社群媒體類型一筆';
+COMMENT ON COLUMN RPT_tt013_PD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt013_PD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt013_PD.A           IS '貼文數';
+COMMENT ON COLUMN RPT_tt013_PD.B           IS '互動總數';
+COMMENT ON COLUMN RPT_tt013_PD.C           IS '社群媒體類型：Facebook、Instagram、Threads (PK)';
+COMMENT ON COLUMN RPT_tt013_PD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt013_PD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt013_PD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt013_PD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt014_PD（藝文廊及公益廣告統計原始資料表，書表編號 014）
+-- 每年一筆，PK 為 DataYear，無月份欄位。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt014_PD (
+    DataYear     smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt014_pd PRIMARY KEY (DataYear)
+);
+
+COMMENT ON TABLE  RPT_tt014_PD             IS '藝文廊及公益廣告統計原始資料表（書表編號 014：藝文廊及公益廣告統計）；每年一筆';
+COMMENT ON COLUMN RPT_tt014_PD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt014_PD.A           IS '藝文廊展出統計(件)';
+COMMENT ON COLUMN RPT_tt014_PD.B           IS '藝文廊展出天數(天)';
+COMMENT ON COLUMN RPT_tt014_PD.C           IS '管理費收入(元)';
+COMMENT ON COLUMN RPT_tt014_PD.D           IS '公益廣告展出統計(件)';
+COMMENT ON COLUMN RPT_tt014_PD.E           IS '公益廣告收入(元)';
+COMMENT ON COLUMN RPT_tt014_PD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt014_PD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt014_PD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt014_PD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt015_IT（APP使用人次統計原始資料表，書表編號 015）
+-- 每天一筆，PK 為 DataDate（統計日期）。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt015_IT (
+    DataDate     date        NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt015_it PRIMARY KEY (DataDate)
+);
+
+COMMENT ON TABLE  RPT_tt015_IT             IS 'APP使用人次統計原始資料表（書表編號 015：APP使用人次統計）；每天一筆';
+COMMENT ON COLUMN RPT_tt015_IT.DataDate    IS '統計日期 (PK)';
+COMMENT ON COLUMN RPT_tt015_IT.A           IS '時刻資訊人次';
+COMMENT ON COLUMN RPT_tt015_IT.B           IS '車站資訊人次';
+COMMENT ON COLUMN RPT_tt015_IT.C           IS '公告資訊人次';
+COMMENT ON COLUMN RPT_tt015_IT.D           IS '轉乘資訊人次';
+COMMENT ON COLUMN RPT_tt015_IT.E           IS '會員資訊人次';
+COMMENT ON COLUMN RPT_tt015_IT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt015_IT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt015_IT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt015_IT.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt016_PD（旅客滿意度原始資料表，書表編號 016）
+-- 每年一筆，PK 為 DataYear，無月份欄位。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt016_PD (
+    DataYear     smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt016_pd PRIMARY KEY (DataYear)
+);
+
+COMMENT ON TABLE  RPT_tt016_PD             IS '旅客滿意度原始資料表（書表編號 016：旅客滿意度資料）；每年一筆';
+COMMENT ON COLUMN RPT_tt016_PD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt016_PD.A           IS '台中捷運';
+COMMENT ON COLUMN RPT_tt016_PD.B           IS '台北捷運';
+COMMENT ON COLUMN RPT_tt016_PD.C           IS '桃園捷運';
+COMMENT ON COLUMN RPT_tt016_PD.D           IS '高雄捷運';
+COMMENT ON COLUMN RPT_tt016_PD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt016_PD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt016_PD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt016_PD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt017_TD（每日行車運轉狀況原始資料表，書表編號 017）
+-- 每列一筆列車在某車站月台的到離站紀錄，每天多筆，因此以 Id 為 PK；DataDate 為營運日。
+-- DataDate 由應用層於匯入時計算：ArrivalTime_Scheduled 減 5 小時後取日期（05:00 至隔日 02:00 為同一天）；
+-- ArrivalTime_Scheduled 為 NULL 時依序改用 DepartureTime_Scheduled、ArrivalTime_Realised，三者皆 NULL 則不寫入並記錄錯誤。
+-- 資料欄位沿用來源系統的英文欄位名稱，不使用 A~Z。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt017_TD (
+    Id                      bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    DataDate                date         NOT NULL,
+    TripKeyReference        varchar(20),
+    TimeSlotId              varchar(20),
+    StationName             varchar(20),
+    PlatformId              varchar(30),
+    ArrivalTime_Scheduled   varchar(30),
+    ArrivalTime_Realised    varchar(30),
+    ArrivalTimeDeviation    varchar(20),
+    DwellTime_Scheduled     varchar(20),
+    DwellTime_Realised      varchar(20),
+    DwellTimeDeviation      varchar(20),
+    DepartureTime_Scheduled varchar(30),
+    DepartureTime_Realised  varchar(30),
+    DepartureTimeDeviation  varchar(20),
+    Headway_Scheduled       varchar(20),
+    Headway_Realised        varchar(20),
+    HeadwayDeviation        varchar(20),
+    PlatformHold            varchar(20),
+    PlatformSkip            varchar(20),
+    TripPlan                varchar(20),
+    ExitLink                varchar(50),
+    update_dt               timestamp,
+    update_user             varchar(20),
+    insert_dt               timestamp    NOT NULL DEFAULT now(),
+    insert_user             varchar(20)
+);
+
+COMMENT ON TABLE  RPT_tt017_TD                         IS '每日行車運轉狀況原始資料表（書表編號 017：每日行車運轉狀況）；每列一筆列車到離站紀錄';
+COMMENT ON COLUMN RPT_tt017_TD.Id                      IS '流水號 (PK)';
+COMMENT ON COLUMN RPT_tt017_TD.DataDate                IS '資料日期（營運日），依 ArrivalTime_Scheduled 決定：05:00 至隔日 02:00 為同一天';
+COMMENT ON COLUMN RPT_tt017_TD.TripKeyReference        IS '車次識別碼';
+COMMENT ON COLUMN RPT_tt017_TD.TimeSlotId              IS '時段代碼';
+COMMENT ON COLUMN RPT_tt017_TD.StationName             IS '車站名稱';
+COMMENT ON COLUMN RPT_tt017_TD.PlatformId              IS '月台代碼';
+COMMENT ON COLUMN RPT_tt017_TD.ArrivalTime_Scheduled   IS '表定到站時間';
+COMMENT ON COLUMN RPT_tt017_TD.ArrivalTime_Realised    IS '實際到站時間';
+COMMENT ON COLUMN RPT_tt017_TD.ArrivalTimeDeviation    IS '到站時間偏差';
+COMMENT ON COLUMN RPT_tt017_TD.DwellTime_Scheduled     IS '表定停站時間';
+COMMENT ON COLUMN RPT_tt017_TD.DwellTime_Realised      IS '實際停站時間';
+COMMENT ON COLUMN RPT_tt017_TD.DwellTimeDeviation      IS '停站時間偏差';
+COMMENT ON COLUMN RPT_tt017_TD.DepartureTime_Scheduled IS '表定離站時間';
+COMMENT ON COLUMN RPT_tt017_TD.DepartureTime_Realised  IS '實際離站時間';
+COMMENT ON COLUMN RPT_tt017_TD.DepartureTimeDeviation  IS '離站時間偏差';
+COMMENT ON COLUMN RPT_tt017_TD.Headway_Scheduled       IS '表定班距';
+COMMENT ON COLUMN RPT_tt017_TD.Headway_Realised        IS '實際班距';
+COMMENT ON COLUMN RPT_tt017_TD.HeadwayDeviation        IS '班距偏差';
+COMMENT ON COLUMN RPT_tt017_TD.PlatformHold            IS '月台扣車（列車於月台延長停留）';
+COMMENT ON COLUMN RPT_tt017_TD.PlatformSkip            IS '過站不停';
+COMMENT ON COLUMN RPT_tt017_TD.TripPlan                IS '行車計畫';
+COMMENT ON COLUMN RPT_tt017_TD.ExitLink                IS '離站路段';
+COMMENT ON COLUMN RPT_tt017_TD.update_dt               IS '更新時間';
+COMMENT ON COLUMN RPT_tt017_TD.update_user             IS '更新人員';
+COMMENT ON COLUMN RPT_tt017_TD.insert_dt               IS '新增時間';
+COMMENT ON COLUMN RPT_tt017_TD.insert_user             IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt017_td_datadate ON RPT_tt017_TD (DataDate);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt018_TD（每日行車運轉狀況結果表，書表編號 018）
+-- 每列一個列車趟次從起點離站到終點到站的運轉結果，由 RPT_tt017_TD 整理而來（不建立 FK）。
+-- Departure 前綴為起點、Arrival 前綴為終點；使用英文欄位名稱，不使用 A~Z。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt018_TD (
+    Id                        bigint       GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    DataDate                  date         NOT NULL,
+    Type                      varchar(20),
+    DepartureTripKeyReference varchar(20),
+    DeparturePlatformId       varchar(30),
+    DepartureTime_Scheduled   varchar(30),
+    DepartureTime_Realised    varchar(30),
+    ArrivalTripKeyReference   varchar(20),
+    ArrivalPlatformId         varchar(30),
+    ArrivalTime_Scheduled     varchar(30),
+    ArrivalTime_Realised      varchar(30),
+    TerminalDelay             varchar(20),
+    TripDelay                 varchar(20),
+    TravelTime                varchar(20),
+    update_dt                 timestamp,
+    update_user               varchar(20),
+    insert_dt                 timestamp    NOT NULL DEFAULT now(),
+    insert_user               varchar(20)
+);
+
+COMMENT ON TABLE  RPT_tt018_TD                           IS '每日行車運轉狀況結果表（書表編號 018：每日行車運轉狀況結果）；每列一個列車趟次';
+COMMENT ON COLUMN RPT_tt018_TD.Id                        IS '流水號 (PK)';
+COMMENT ON COLUMN RPT_tt018_TD.DataDate                  IS '資料日期（營運日），沿用 RPT_tt017_TD.DataDate';
+COMMENT ON COLUMN RPT_tt018_TD.Type                      IS '類型';
+COMMENT ON COLUMN RPT_tt018_TD.DepartureTripKeyReference IS '起點車次識別碼';
+COMMENT ON COLUMN RPT_tt018_TD.DeparturePlatformId       IS '起點月台代碼';
+COMMENT ON COLUMN RPT_tt018_TD.DepartureTime_Scheduled   IS '起點表定離站時間';
+COMMENT ON COLUMN RPT_tt018_TD.DepartureTime_Realised    IS '起點實際離站時間';
+COMMENT ON COLUMN RPT_tt018_TD.ArrivalTripKeyReference   IS '終點車次識別碼';
+COMMENT ON COLUMN RPT_tt018_TD.ArrivalPlatformId         IS '終點月台代碼';
+COMMENT ON COLUMN RPT_tt018_TD.ArrivalTime_Scheduled     IS '終點表定到站時間';
+COMMENT ON COLUMN RPT_tt018_TD.ArrivalTime_Realised      IS '終點實際到站時間';
+COMMENT ON COLUMN RPT_tt018_TD.TerminalDelay             IS '終點延誤';
+COMMENT ON COLUMN RPT_tt018_TD.TripDelay                 IS '趟次延滯';
+COMMENT ON COLUMN RPT_tt018_TD.TravelTime                IS '行駛時間';
+COMMENT ON COLUMN RPT_tt018_TD.update_dt                 IS '更新時間';
+COMMENT ON COLUMN RPT_tt018_TD.update_user               IS '更新人員';
+COMMENT ON COLUMN RPT_tt018_TD.insert_dt                 IS '新增時間';
+COMMENT ON COLUMN RPT_tt018_TD.insert_user               IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt018_td_datadate ON RPT_tt018_TD (DataDate);
 
 -- ----------------------------------------------------------------------------
 -- SYS_ttLog（操作日誌表）

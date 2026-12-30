@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 77 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 89 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -105,7 +105,7 @@ Table SYS_tcStation {
     Enabled
   }
 
-  Note: '車站代碼表；系統參考用的車站清單，僅 SYS_tcStationDistance 以實體 FK 參照'
+  Note: '車站代碼表；系統參考用的車站清單，僅 SYS_tcStationDistance、RPT_tt012_PD 以實體 FK 參照'
 }
 
 Table SYS_tcStationDistance {
@@ -1445,6 +1445,240 @@ Table RPT_tt006_TD [headercolor: #c0392b] {
   Note: '台灣各捷運長度原始資料表（書表編號 006：台灣各捷運長度）；查詢某年月無資料時，由應用層以該年月之前最近一筆複製新增（ON CONFLICT DO NOTHING），之前完全無資料時不新增'
 }
 
+Table RPT_tt007_TD [headercolor: #c0392b] {
+  A numeric(8,3) [pk, note: '開始里程（公里），不含本值；須大於等於 0']
+  B numeric(8,3) [not null, note: '結束里程（公里），含本值；須大於 A']
+  C varchar(20) [note: '現行票價']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '台中捷運票價結構表（書表編號 007：台中捷運票價結構）；每列一個里程級距的現行票價，A < 里程 <= B，級距不得重疊（EXCLUDE 約束）'
+}
+
+Table RPT_tt008_TD [headercolor: #c0392b] {
+  DataYear smallint [pk, note: '年，西元年']
+  A varchar(20) [note: '合理運價率（元／人公里）']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '台中捷運運價率原始資料表（書表編號 008：台中捷運運價率）；每年一筆'
+}
+
+Table RPT_tt009_TD [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '單程票使用率']
+  B varchar(20) [note: '悠遊卡使用率']
+  C varchar(20) [note: '一卡通使用率']
+  D varchar(20) [note: '愛金卡使用率']
+  E varchar(20) [note: '電子票證使用率小計']
+  F varchar(20) [note: '行政院公共運輸定期票使用率']
+  G varchar(20) [note: '旅遊票使用率']
+  H varchar(20) [note: '團體票使用率']
+  I varchar(20) [note: '攜帶自行車票使用率']
+  J varchar(20) [note: '其他使用率']
+  K varchar(20) [note: '信用卡使用率']
+  L varchar(20) [note: '乘車碼使用率']
+  M varchar(20) [note: 'MaaS使用率']
+  N varchar(20) [note: '自發QR使用率']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '行動支付每日明細原始資料表（書表編號 009：行動支付每日明細）'
+}
+
+Table RPT_tt010_TD [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '敬老愛心卡人次']
+  B varchar(20) [note: '敬老愛心卡金額']
+  C varchar(20) [note: '敬老愛心卡點數']
+  D varchar(20) [note: '敬老愛心卡補助金額']
+  E varchar(20) [note: '臺中市兒童卡人次']
+  F varchar(20) [note: '臺中市兒童卡補助金額']
+  G varchar(20) [note: '社福卡人次小計']
+  H varchar(20) [note: '補助金額小計']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '優惠補貼彙總原始資料表（書表編號 010：優惠補貼彙總表）'
+}
+
+Table RPT_tt011_PD [headercolor: #c0392b] {
+  Id bigint [pk, increment, note: '流水號']
+  A varchar(20) [note: '類型：店鋪長租、店鋪短租、場地租用']
+  B varchar(200) [note: '標案名稱']
+  C varchar(100) [note: '簽約廠商']
+  D varchar(200) [note: '營業項目']
+  E varchar(20) [note: '契約起日']
+  F varchar(20) [note: '契約迄日']
+  G varchar(20) [note: '租賃年限(月)']
+  H varchar(20) [note: '續約年限(月)']
+  I varchar(200) [note: '月租金']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '販賣店契約列表原始資料表（書表編號 011：販賣店契約列表）；每列一份契約，適用車站見 RPT_tt012_PD'
+}
+
+Table RPT_tt012_PD [headercolor: #c0392b] {
+  Contract_Id bigint [not null, note: '契約流水號 (PK, FK: RPT_tt011_PD.Id)']
+  StationCode varchar(10) [not null, note: '車站代碼 (PK, FK: SYS_tcStation.Code)']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (Contract_Id, StationCode) [pk]
+    StationCode
+  }
+
+  Note: '販賣店契約車站設定表（書表編號 012）；RPT_tt011_PD 的明細，一份契約可設定多個車站'
+}
+
+Table RPT_tt013_PD [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '貼文數']
+  B varchar(20) [note: '互動總數']
+  C varchar(20) [not null, note: '社群媒體類型：Facebook、Instagram、Threads (PK)']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth, C) [pk]
+  }
+
+  Note: '社群媒體互動統計原始資料表（書表編號 013：社群媒體互動統計）；每個月每種社群媒體類型一筆'
+}
+
+Table RPT_tt014_PD [headercolor: #c0392b] {
+  DataYear smallint [pk, note: '年，西元年']
+  A varchar(20) [note: '藝文廊展出統計(件)']
+  B varchar(20) [note: '藝文廊展出天數(天)']
+  C varchar(20) [note: '管理費收入(元)']
+  D varchar(20) [note: '公益廣告展出統計(件)']
+  E varchar(20) [note: '公益廣告收入(元)']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '藝文廊及公益廣告統計原始資料表（書表編號 014：藝文廊及公益廣告統計）；每年一筆'
+}
+
+Table RPT_tt015_IT [headercolor: #c0392b] {
+  DataDate date [pk, note: '統計日期']
+  A varchar(20) [note: '時刻資訊人次']
+  B varchar(20) [note: '車站資訊人次']
+  C varchar(20) [note: '公告資訊人次']
+  D varchar(20) [note: '轉乘資訊人次']
+  E varchar(20) [note: '會員資訊人次']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: 'APP使用人次統計原始資料表（書表編號 015：APP使用人次統計）；每天一筆'
+}
+
+Table RPT_tt016_PD [headercolor: #c0392b] {
+  DataYear smallint [pk, note: '年，西元年']
+  A varchar(20) [note: '台中捷運']
+  B varchar(20) [note: '台北捷運']
+  C varchar(20) [note: '桃園捷運']
+  D varchar(20) [note: '高雄捷運']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '旅客滿意度原始資料表（書表編號 016：旅客滿意度資料）；每年一筆'
+}
+
+Table RPT_tt017_TD [headercolor: #c0392b] {
+  Id bigint [pk, increment, note: '流水號']
+  DataDate date [not null, note: '資料日期（營運日），依 ArrivalTime_Scheduled 決定：05:00 至隔日 02:00 為同一天']
+  TripKeyReference varchar(20) [note: '車次識別碼']
+  TimeSlotId varchar(20) [note: '時段代碼']
+  StationName varchar(20) [note: '車站名稱']
+  PlatformId varchar(30) [note: '月台代碼']
+  ArrivalTime_Scheduled varchar(30) [note: '表定到站時間']
+  ArrivalTime_Realised varchar(30) [note: '實際到站時間']
+  ArrivalTimeDeviation varchar(20) [note: '到站時間偏差']
+  DwellTime_Scheduled varchar(20) [note: '表定停站時間']
+  DwellTime_Realised varchar(20) [note: '實際停站時間']
+  DwellTimeDeviation varchar(20) [note: '停站時間偏差']
+  DepartureTime_Scheduled varchar(30) [note: '表定離站時間']
+  DepartureTime_Realised varchar(30) [note: '實際離站時間']
+  DepartureTimeDeviation varchar(20) [note: '離站時間偏差']
+  Headway_Scheduled varchar(20) [note: '表定班距']
+  Headway_Realised varchar(20) [note: '實際班距']
+  HeadwayDeviation varchar(20) [note: '班距偏差']
+  PlatformHold varchar(20) [note: '月台扣車（列車於月台延長停留）']
+  PlatformSkip varchar(20) [note: '過站不停']
+  TripPlan varchar(20) [note: '行車計畫']
+  ExitLink varchar(50) [note: '離站路段']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    DataDate
+  }
+
+  Note: '每日行車運轉狀況原始資料表（書表編號 017：每日行車運轉狀況）；每列一筆列車到離站紀錄，每天多筆，以 Id 為 PK'
+}
+
+Table RPT_tt018_TD [headercolor: #c0392b] {
+  Id bigint [pk, increment, note: '流水號']
+  DataDate date [not null, note: '資料日期（營運日），沿用 RPT_tt017_TD.DataDate']
+  Type varchar(20) [note: '類型']
+  DepartureTripKeyReference varchar(20) [note: '起點車次識別碼']
+  DeparturePlatformId varchar(30) [note: '起點月台代碼']
+  DepartureTime_Scheduled varchar(30) [note: '起點表定離站時間']
+  DepartureTime_Realised varchar(30) [note: '起點實際離站時間']
+  ArrivalTripKeyReference varchar(20) [note: '終點車次識別碼']
+  ArrivalPlatformId varchar(30) [note: '終點月台代碼']
+  ArrivalTime_Scheduled varchar(30) [note: '終點表定到站時間']
+  ArrivalTime_Realised varchar(30) [note: '終點實際到站時間']
+  TerminalDelay varchar(20) [note: '終點延誤']
+  TripDelay varchar(20) [note: '趟次延滯']
+  TravelTime varchar(20) [note: '行駛時間']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    DataDate
+  }
+
+  Note: '每日行車運轉狀況結果表（書表編號 018：每日行車運轉狀況結果）；每列一個列車趟次，由 RPT_tt017_TD 整理而來'
+}
+
 // ---------------------------------------------------------------------------
 // 系統交易/紀錄表
 // ---------------------------------------------------------------------------
@@ -1771,6 +2005,8 @@ Ref: RPT_tbReport.Process_Id - WF_ttProcess.Id // 書表送簽流程
 Ref: RPT_tbReport.GenerateUser_No > SYS_tbUser.User_No // 書表生成帳號
 Ref: RPT_tbReport.ReportType > RPT_tbReportType.ReportType // 書表類型
 Ref: RPT_tbReportType.ResponsibleOrg_id > SYS_tbOrg.Id // 書表類型專責單位
+Ref: RPT_tt012_PD.Contract_Id > RPT_tt011_PD.Id [delete: cascade] // 車站設定所屬契約
+Ref: RPT_tt012_PD.StationCode > SYS_tcStation.Code // 契約適用車站
 Ref: KM_ttKnowledgeVersion.KnowledgeId > KM_tbKnowledge.KnowledgeId // 版本所屬知識
 Ref: KM_tbKnowledge.(KnowledgeId, PublishedVersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 主檔目前上架版本（DEFERRABLE）
 Ref: KM_ttKnowledgeVersion.Category_id > KM_tbCategory.Id // 版本所屬分類
@@ -1884,6 +2120,18 @@ TableGroup 書表報表資料表 {
   RPT_tt004_TD
   RPT_tt005_TD
   RPT_tt006_TD
+  RPT_tt007_TD
+  RPT_tt008_TD
+  RPT_tt009_TD
+  RPT_tt010_TD
+  RPT_tt011_PD
+  RPT_tt012_PD
+  RPT_tt013_PD
+  RPT_tt014_PD
+  RPT_tt015_IT
+  RPT_tt016_PD
+  RPT_tt017_TD
+  RPT_tt018_TD
 }
 
 TableGroup 排程資料表 {
