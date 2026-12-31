@@ -2159,7 +2159,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 **命名規則**：raw data 資料表命名為 `RPT_tt{NNN}_{分類}`，其中 `NNN` 是 3 碼書表編號（001～999），`{分類}` 只保留書表所屬分類的英文縮寫（如人力資源為 `HR`），書表的區分完全由編號決定；同一張書表的多張資料表共用同一個編號，例如主檔和明細。編號一經分配就不再變動，書表廢止後編號也不回收。書表專用的代碼表則命名為 `RPT_tc{NNN}_{分類}`，使用和該書表相同的編號。
 
-**欄位命名**：鍵值欄位以外的資料欄位依序以 `A`～`Z` 命名，型別一律為 `varchar`（例外：`RPT_tt007_TD` 的里程欄位 `A`、`B` 需比對大小，使用 `numeric`，且 `A` 為 PK；`RPT_tt013_PD` 的社群媒體類型 `C` 為 PK 的一部分；`RPT_tt017_TD`、`RPT_tt018_TD` 使用英文欄位名稱，不使用 `A`～`Z`）。欄位代號和中文名稱的對照以本文件和資料庫 `COMMENT` 為準。
+**欄位命名**：鍵值欄位以外的資料欄位依序以 `A`～`Z` 命名，型別一律為 `varchar`（例外：`RPT_tt007_TD` 的里程欄位 `A`、`B` 需比對大小，使用 `numeric`，且 `A` 為 PK；`RPT_tt013_PD` 的社群媒體類型 `C`、`RPT_tt027_MT` 的線別 `A` 為 PK 的一部分；`RPT_tt017_TD`、`RPT_tt018_TD` 使用英文欄位名稱，不使用 `A`～`Z`）。欄位代號和中文名稱的對照以本文件和資料庫 `COMMENT` 為準。
 
 | 書表編號 | 資料表 | 書表名稱 |
 |---|---|---|
@@ -2181,6 +2181,16 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 | 016 | `RPT_tt016_PD` | 旅客滿意度資料 |
 | 017 | `RPT_tt017_TD` | 每日行車運轉狀況 |
 | 018 | `RPT_tt018_TD` | 每日行車運轉狀況結果 |
+| 019 | `RPT_tt019_TD` | 旅客受傷人數統計 |
+| 020 | `RPT_tt020_IS` | 職災統計各單位 |
+| 021 | `RPT_tt021_IS` | 職災統計 |
+| 022 | `RPT_tt022_IS` | 行車事件 |
+| 023 | `RPT_tt023_IS` | MKBF目標值 |
+| 024 | `RPT_tt024_MT` | 每日可用列車數 |
+| 025 | `RPT_tt025_MT` | 號誌及通訊可用度資料 |
+| 026 | `RPT_tt026_MT` | 電梯及電扶梯系統可用度 |
+| 027 | `RPT_tt027_MT` | 系統故障工單數 |
+| 028 | `RPT_tt028_MT` | 台中捷運用電資料 |
 
 ### RPT_tbReportType (書表類型設定表)
 
@@ -2612,6 +2622,191 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > 來源的 `TripKeyReference`、`PlatformId` 在起點與終點各有一組，因此以 `Departure`（起點）、`Arrival`（終點）前綴區分。以 `DataDate` 建立索引，供依日期區間查詢與產生書表。
 >
 > `DataDate` 以外的資料欄位以文字保存，長度與 `RPT_tt017_TD` 的對應欄位相同；格式轉換與計算由應用層負責。本表不對 `RPT_tt017_TD` 建立 FK。
+
+### RPT_tt019_TD (旅客受傷人數統計原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 電扶梯（人數） |
+| B | varchar | 20 | YES | - | 列車（人數） |
+| C | varchar | 20 | YES | - | 車站（人數） |
+| D | varchar | 20 | YES | - | 路權外（人數） |
+| E | varchar | 20 | YES | - | 無須協助就醫同意書（件數） |
+| F | varchar | 20 | YES | - | 送診證明單（件數） |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`～`D` 為各地點的受傷人數，`E`、`F` 為文件件數，皆以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt020_IS (職災統計各單位設定表)
+
+每列代表職災統計的一個單位；沒有部門的處只有一筆，有部門的處每個部門各一筆。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DeptCode | varchar | 20 | NO | - | 部門代碼 (PK)，本表自訂，如 `0801` |
+| A | varchar | 50 | NO | - | 處名 |
+| B | varchar | 50 | YES | - | 部門名；沒有部門的單位為 `NULL` |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **初始資料**（`DeptCode` 前 2 碼為處、後 2 碼為部門，沒有部門者為 `00`；依代碼排序即為單位顯示順序）：
+>
+> | DeptCode | A 處名 | B 部門名 |
+> |---|---|---|
+> | 0100 | 高層辦公室(含稽核室) | `NULL` |
+> | 0200 | 行政處 | `NULL` |
+> | 0300 | 企劃處 | `NULL` |
+> | 0400 | 財會處 | `NULL` |
+> | 0500 | 人力資源處 | `NULL` |
+> | 0600 | 工安處 | `NULL` |
+> | 0700 | 資訊處 | `NULL` |
+> | 0801 | 運務處 | 處本部 |
+> | 0802 | 運務處 | 行控中心 |
+> | 0803 | 運務處 | 站務中心 |
+> | 0804 | 運務處 | 票務中心 |
+> | 0901 | 維修處 | 處本部 |
+> | 0902 | 維修處 | 車輛廠 |
+> | 0903 | 維修處 | 電子廠 |
+> | 0904 | 維修處 | 電機廠 |
+> | 0905 | 維修處 | 軌土廠 |
+>
+> `DeptCode` 與人事系統的單位代碼（`SYS_tbOrg.Code`）無關，也不建立 FK：「高層辦公室(含稽核室)」為合併單位，「處本部」亦非人事系統的獨立單位，無法一對一對應。
+
+### RPT_tt021_IS (職災統計原始資料表)
+
+每列一個單位在一個月的職災統計；單位清單見 `RPT_tt020_IS`。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| DeptCode | varchar | 20 | NO | - | 部門代碼 (PK part 3，FK: `RPT_tt020_IS.DeptCode`) |
+| A | varchar | 20 | YES | - | 通勤職災次數 |
+| B | varchar | 20 | YES | - | 通勤職災損失日數 |
+| C | varchar | 20 | YES | - | 工作中職災次數 |
+| D | varchar | 20 | YES | - | 工作中職災損失日數 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth, DeptCode)`，每個單位每個月只有一筆資料。`A`～`D` 以文字保存原始資料；數值格式和計算（含各處、全公司合計）由應用層負責。
+>
+> 處名與部門名不存於本表，以 `DeptCode` 關聯 `RPT_tt020_IS` 取得；已有統計資料的單位不可從 `RPT_tt020_IS` 刪除。
+
+### RPT_tt022_IS (行車事件原始資料表)
+
+每列一件行車事件。同一天可能有多件，因此以流水號 `Id` 為 PK。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| DataDate | date | - | NO | - | 事件日期；只能新增六個月內的資料（見下方說明） |
+| A | varchar | 20 | YES | - | 事件類別：重大行車事故／一般行車事故／異常事件 |
+| B | varchar | 200 | YES | - | 事件名稱 |
+| C | varchar | 20 | YES | - | 輕傷（人數） |
+| D | varchar | 20 | YES | - | 重傷（人數） |
+| E | varchar | 20 | YES | - | 死亡（人數） |
+| F | varchar | 20 | YES | - | 是否為5分鐘以上延誤事件：是／否 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **新增期限**：新增時 `DataDate` 須介於「系統當日往前推六個月」與「系統當日」之間（含首尾），例如 2026-12-31 可新增 2026-06-30～2026-12-31 的事件；不符合時不寫入並提示使用者。此規則由應用層（後端）驗證，不建立 `CHECK`：判斷結果會隨當日日期改變，若寫成約束，既有資料滿六個月後就無法修改，備份還原也會失敗。
+>
+> `A`（事件類別）、`F`（是否為5分鐘以上延誤事件）的選項由應用層驗證，不建立 `CHECK`。`A`～`F` 以文字保存；數值格式和計算由應用層負責。以 `DataDate` 建立索引，供依日期區間查詢與產生書表。
+
+### RPT_tt023_IS (MKBF目標值原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK)，西元年 |
+| A | varchar | 20 | YES | - | MKBF目標值（萬車廂公里） |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `DataYear`，每年只有一筆資料。MKBF（Mean Kilometers Between Failures）為平均故障間隔里程。`A` 以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt024_MT (每日可用列車數原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataDate | date | - | NO | - | 日期 (PK) |
+| A | varchar | 20 | YES | - | 可用列車數 |
+| B | varchar | 20 | YES | - | 列車總數 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `DataDate`，每天只有一筆資料。`A`、`B` 以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt025_MT (號誌及通訊可用度原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 號誌可用度（%），只存數字，如 `99.95` |
+| B | varchar | 20 | YES | - | 通訊可用度（%），只存數字，如 `99.95` |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`、`B` 單位為百分比，以文字保存且只存數字、不含 `%` 符號（如 `99.95`，不可存 `99.95%` 或 `0.9995`）；匯入時由應用層檢查格式，書表顯示時再加上 `%`。
+
+### RPT_tt026_MT (電梯及電扶梯系統可用度原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 電梯可用度（%），只存數字，如 `99.95` |
+| B | varchar | 20 | YES | - | 電扶梯可用度（%），只存數字，如 `99.95` |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`、`B` 單位為百分比，存放格式與 `RPT_tt025_MT` 相同：以文字保存且只存數字、不含 `%` 符號（如 `99.95`，不可存 `99.95%` 或 `0.9995`）；匯入時由應用層檢查格式，書表顯示時再加上 `%`。
+
+### RPT_tt027_MT (系統故障工單數原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | NO | - | 線別 (PK part 3) |
+| B | varchar | 20 | YES | - | 號誌故障工單數 |
+| C | varchar | 20 | YES | - | 通訊故障工單數 |
+| D | varchar | 20 | YES | - | 電梯故障工單數 |
+| E | varchar | 20 | YES | - | 電扶梯故障工單數 |
+| F | varchar | 20 | YES | - | 電聯車故障工單數 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth, A)`，每條線每個月一筆資料，因此 `A`（線別）為必填。`B`～`F` 以文字保存原始資料；數值格式和計算由應用層負責。
+
+### RPT_tt028_MT (台中捷運用電原始資料表)
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DataYear | smallint | - | NO | - | 年 (PK part 1)，西元年 |
+| DataMonth | smallint | - | NO | - | 月 (PK part 2)，1～12（`CHECK`） |
+| A | varchar | 20 | YES | - | 用電金額總計（元） |
+| B | varchar | 20 | YES | - | 用電度數總計（度） |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DataYear, DataMonth)`，每個月只有一筆資料，結構比照 `RPT_tt001_HR`。`A`、`B` 以文字保存原始資料；數值格式和計算由應用層負責。
 
 ## 系統交易/紀錄表
 
@@ -3816,6 +4011,7 @@ erDiagram
 - `SYS_tcStation` 為車站參考清單，不參照其他資料表；僅 `SYS_tcStationDistance`、`RPT_tt012_PD` 以實體 FK 參照。
 - `SYS_tcStationDistance.FromStationCode`／`ToStationCode` 皆為一般強制 FK 參照 `SYS_tcStation.Code`。
 - `RPT_tt012_PD.Contract_Id` 為 FK 參照 `RPT_tt011_PD.Id`（`ON DELETE CASCADE`，一份契約對應多個車站）；`StationCode` 為一般強制 FK 參照 `SYS_tcStation.Code`。
+- `RPT_tt021_IS.DeptCode` 為一般強制 FK 參照 `RPT_tt020_IS.DeptCode`（一個單位對應多個月份的統計）。
 - `SYS_ttIssuedSerialNumber` 以 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵識別每一次發行，`IssuedUser_No` 邏輯參照 `SYS_tbUser.User_No`（比照 `SYS_ttLog.User_No` 的處理方式，背景排程觸發時可為空，不建立強制 FK）。
 - `SYS_tbDelegate.Delegator_User_No`／`Delegate_User_No` 皆為一般強制 FK 參照 `SYS_tbUser.User_No`（不像 `SYS_ttLog`/`SYS_ttIssuedSerialNumber` 有匿名/系統觸發的情況，代理雙方必為實際使用者，故直接建立約束）。
 - `CAL_tbCalendar.User_No`／`CustomGroup_id`／`Org_id`／`UserGroup_id`／`Resource_id` 分別為可為空的一般 FK，參照 `SYS_tbUser.User_No`／`CAL_tbCustomGroup.Id`／`SYS_tbOrg.Id`／`SYS_tbGroup.Id`／`RES_tbResource.Id`；由 `CalendarType` 的 `CHECK` 約束決定且限制唯一可填的歸屬欄位（`PERSONAL` 填 `User_No`、`CUSTOM` 填 `CustomGroup_id`），`PUBLIC` 行事曆不參照任何對象。`RES_tbResource` 於 SQL 檔中建立在本表之後，故 `Resource_id` 的 FK 於資源主檔建立後以 `ALTER TABLE` 補上（詳見 SQL 檔）。
@@ -3873,8 +4069,9 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `SYS_tbPasswordValidationRules`：在 `IsActive` 上建立索引（查詢啟用中規則）
 - `SYS_tcModule`：`Code` 為 `UNIQUE` 約束（自動具備索引）；另在 `Enabled` 上建立索引
 - `SYS_tcStation`：`Code` 已是 PK；`EngineeringCode` 為 `UNIQUE` 約束（自動具備索引）；另在 `Enabled` 上建立索引
-- `RPT_tt005_TD`、`RPT_tt017_TD`、`RPT_tt018_TD`：在 `DataDate` 上建立索引
+- `RPT_tt005_TD`、`RPT_tt017_TD`、`RPT_tt018_TD`、`RPT_tt022_IS`：在 `DataDate` 上建立索引
 - `RPT_tt012_PD`：`(Contract_Id, StationCode)` 已是 PK；另在 `StationCode` 上建立索引（FK 查詢、依車站查詢契約）
+- `RPT_tt021_IS`：`(DataYear, DataMonth, DeptCode)` 已是 PK；另在 `DeptCode` 上建立索引（FK 查詢、依單位查詢歷月統計）
 - `RPT_tt007_TD`：`A` 已是 PK；`EXCLUDE` 約束已自動建立 GiST 索引，不需另建
 - `SYS_tcStationDistance`：`(FromStationCode, ToStationCode)` 已是 PK；另在 `ToStationCode` 上建立索引（FK 查詢、反向查詢）
 - `SYS_ttIssuedSerialNumber`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK；另在 `IssuedCode`（唯一索引）、`IssuedUser_No`、`PeriodKey` 上建立索引
@@ -3967,8 +4164,8 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
   - `ANN_tcCategory`（公告分類代碼表）、`ANN_tbAnnouncement`（公告主檔）、`ANN_tbAnnouncementTarget`（公告對象表）、`ANN_ttAnnouncementReview`（公告審核紀錄表）、`ANN_ttAnnouncementRead`（公告點閱紀錄表）為新設計、尚未串接應用程式碼；發布前由直屬主管審核，不走電子簽核；個人分類顯示設定、操作紀錄等資料表尚未建立。
-  - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）、`RPT_tt002_HR`（用人費用原始資料表，書表編號 002）、`RPT_tt003_TD`（年度旅運量原始資料表，書表編號 003）、`RPT_tt004_TD`（國內捷運同業平均延人公里原始資料表，書表編號 004）、`RPT_tt005_TD`（台中捷運進出站原始資料表，書表編號 005）、`RPT_tt006_TD`（台灣各捷運長度原始資料表，書表編號 006）、`RPT_tt007_TD`（台中捷運票價結構表，書表編號 007）、`RPT_tt008_TD`（台中捷運運價率原始資料表，書表編號 008）、`RPT_tt009_TD`（行動支付每日明細原始資料表，書表編號 009）、`RPT_tt010_TD`（優惠補貼彙總原始資料表，書表編號 010）、`RPT_tt011_PD`（販賣店契約列表原始資料表，書表編號 011）、`RPT_tt012_PD`（販賣店契約車站設定表，書表編號 012）、`RPT_tt013_PD`（社群媒體互動統計原始資料表，書表編號 013）、`RPT_tt014_PD`（藝文廊及公益廣告統計原始資料表，書表編號 014）、`RPT_tt015_IT`（APP使用人次統計原始資料表，書表編號 015）、`RPT_tt016_PD`（旅客滿意度原始資料表，書表編號 016）、`RPT_tt017_TD`（每日行車運轉狀況原始資料表，書表編號 017）、`RPT_tt018_TD`（每日行車運轉狀況結果表，書表編號 018）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
-  - 目前資料表合計 94 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+  - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）、`RPT_tt002_HR`（用人費用原始資料表，書表編號 002）、`RPT_tt003_TD`（年度旅運量原始資料表，書表編號 003）、`RPT_tt004_TD`（國內捷運同業平均延人公里原始資料表，書表編號 004）、`RPT_tt005_TD`（台中捷運進出站原始資料表，書表編號 005）、`RPT_tt006_TD`（台灣各捷運長度原始資料表，書表編號 006）、`RPT_tt007_TD`（台中捷運票價結構表，書表編號 007）、`RPT_tt008_TD`（台中捷運運價率原始資料表，書表編號 008）、`RPT_tt009_TD`（行動支付每日明細原始資料表，書表編號 009）、`RPT_tt010_TD`（優惠補貼彙總原始資料表，書表編號 010）、`RPT_tt011_PD`（販賣店契約列表原始資料表，書表編號 011）、`RPT_tt012_PD`（販賣店契約車站設定表，書表編號 012）、`RPT_tt013_PD`（社群媒體互動統計原始資料表，書表編號 013）、`RPT_tt014_PD`（藝文廊及公益廣告統計原始資料表，書表編號 014）、`RPT_tt015_IT`（APP使用人次統計原始資料表，書表編號 015）、`RPT_tt016_PD`（旅客滿意度原始資料表，書表編號 016）、`RPT_tt017_TD`（每日行車運轉狀況原始資料表，書表編號 017）、`RPT_tt018_TD`（每日行車運轉狀況結果表，書表編號 018）、`RPT_tt019_TD`（旅客受傷人數統計原始資料表，書表編號 019）、`RPT_tt020_IS`（職災統計各單位設定表，書表編號 020）、`RPT_tt021_IS`（職災統計原始資料表，書表編號 021）、`RPT_tt022_IS`（行車事件原始資料表，書表編號 022）、`RPT_tt023_IS`（MKBF目標值原始資料表，書表編號 023）、`RPT_tt024_MT`（每日可用列車數原始資料表，書表編號 024）、`RPT_tt025_MT`（號誌及通訊可用度原始資料表，書表編號 025）、`RPT_tt026_MT`（電梯及電扶梯系統可用度原始資料表，書表編號 026）、`RPT_tt027_MT`（系統故障工單數原始資料表，書表編號 027）、`RPT_tt028_MT`（台中捷運用電原始資料表，書表編號 028）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
+  - 目前資料表合計 104 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
     - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tcStation`（車站代碼表）、`SYS_tcStationDistance`（車站站間距離表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_tbDefineNodeField`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeField`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_ttProcessSignNotify`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。

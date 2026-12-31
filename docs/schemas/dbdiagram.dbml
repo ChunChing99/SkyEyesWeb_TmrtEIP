@@ -1,6 +1,6 @@
 // SkyEyesWeb_TmrtEIP 資料庫 Schema — DBML（供 https://dbdiagram.io 匯入顯示關聯圖）
 //
-// 依 docs/schemas/database_schema.md 現況產生，共 94 張資料表，與
+// 依 docs/schemas/database_schema.md 現況產生，共 104 張資料表，與
 // docs/schemas/postgresql_create_tables.sql 的 DDL 一致。
 //
 // 使用方式：開啟 https://dbdiagram.io/d，貼上本檔全部內容即可看到 ER 圖。
@@ -1796,6 +1796,176 @@ Table RPT_tt018_TD [headercolor: #c0392b] {
   Note: '每日行車運轉狀況結果表（書表編號 018：每日行車運轉狀況結果）；每列一個列車趟次，由 RPT_tt017_TD 整理而來'
 }
 
+Table RPT_tt019_TD [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '電扶梯（人數）']
+  B varchar(20) [note: '列車（人數）']
+  C varchar(20) [note: '車站（人數）']
+  D varchar(20) [note: '路權外（人數）']
+  E varchar(20) [note: '無須協助就醫同意書（件數）']
+  F varchar(20) [note: '送診證明單（件數）']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '旅客受傷人數統計原始資料表（書表編號 019：旅客受傷人數統計）'
+}
+
+Table RPT_tt020_IS [headercolor: #c0392b] {
+  DeptCode varchar(20) [pk, note: '部門代碼，本表自訂，與 SYS_tbOrg.Code 無關']
+  A varchar(50) [not null, note: '處名']
+  B varchar(50) [note: '部門名；沒有部門的單位為 NULL']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '職災統計各單位設定表（書表編號 020：職災統計各單位）'
+}
+
+Table RPT_tt021_IS [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  DeptCode varchar(20) [not null, note: '部門代碼 (PK)']
+  A varchar(20) [note: '通勤職災次數']
+  B varchar(20) [note: '通勤職災損失日數']
+  C varchar(20) [note: '工作中職災次數']
+  D varchar(20) [note: '工作中職災損失日數']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth, DeptCode) [pk]
+    DeptCode
+  }
+
+  Note: '職災統計原始資料表（書表編號 021：職災統計）；每個單位每月一筆，單位見 RPT_tt020_IS'
+}
+
+Table RPT_tt022_IS [headercolor: #c0392b] {
+  Id bigint [pk, increment, note: '流水號']
+  DataDate date [not null, note: '事件日期；只能新增六個月內的資料，由應用層驗證']
+  A varchar(20) [note: '事件類別：重大行車事故／一般行車事故／異常事件']
+  B varchar(200) [note: '事件名稱']
+  C varchar(20) [note: '輕傷（人數）']
+  D varchar(20) [note: '重傷（人數）']
+  E varchar(20) [note: '死亡（人數）']
+  F varchar(20) [note: '是否為5分鐘以上延誤事件：是／否']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    DataDate
+  }
+
+  Note: '行車事件原始資料表（書表編號 022：行車事件）；每列一件行車事件'
+}
+
+Table RPT_tt023_IS [headercolor: #c0392b] {
+  DataYear smallint [pk, note: '年，西元年']
+  A varchar(20) [note: 'MKBF目標值（萬車廂公里）']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: 'MKBF目標值原始資料表（書表編號 023：MKBF目標值）'
+}
+
+Table RPT_tt024_MT [headercolor: #c0392b] {
+  DataDate date [pk, note: '日期']
+  A varchar(20) [note: '可用列車數']
+  B varchar(20) [note: '列車總數']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  Note: '每日可用列車數原始資料表（書表編號 024：每日可用列車數）'
+}
+
+Table RPT_tt025_MT [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '號誌可用度（%），只存數字，如 99.95']
+  B varchar(20) [note: '通訊可用度（%），只存數字，如 99.95']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '號誌及通訊可用度原始資料表（書表編號 025：號誌及通訊可用度資料）'
+}
+
+Table RPT_tt026_MT [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '電梯可用度（%），只存數字，如 99.95']
+  B varchar(20) [note: '電扶梯可用度（%），只存數字，如 99.95']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '電梯及電扶梯系統可用度原始資料表（書表編號 026：電梯及電扶梯系統可用度）'
+}
+
+Table RPT_tt027_MT [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [not null, note: '線別 (PK)']
+  B varchar(20) [note: '號誌故障工單數']
+  C varchar(20) [note: '通訊故障工單數']
+  D varchar(20) [note: '電梯故障工單數']
+  E varchar(20) [note: '電扶梯故障工單數']
+  F varchar(20) [note: '電聯車故障工單數']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth, A) [pk]
+  }
+
+  Note: '系統故障工單數原始資料表（書表編號 027：系統故障工單數）；每條線每月一筆'
+}
+
+Table RPT_tt028_MT [headercolor: #c0392b] {
+  DataYear smallint [not null, note: '年 (PK)，西元年']
+  DataMonth smallint [not null, note: '月 (PK)，1~12']
+  A varchar(20) [note: '用電金額總計（元）']
+  B varchar(20) [note: '用電度數總計（度）']
+  update_dt timestamp [note: '更新時間']
+  update_user varchar(20) [note: '更新人員']
+  insert_dt timestamp [not null, default: `now()`, note: '新增時間']
+  insert_user varchar(20) [note: '新增人員']
+
+  indexes {
+    (DataYear, DataMonth) [pk]
+  }
+
+  Note: '台中捷運用電原始資料表（書表編號 028：台中捷運用電資料）'
+}
+
 // ---------------------------------------------------------------------------
 // 系統交易/紀錄表
 // ---------------------------------------------------------------------------
@@ -2140,6 +2310,7 @@ Ref: RPT_tbReport.ReportType > RPT_tbReportType.ReportType // 書表類型
 Ref: RPT_tbReportType.ResponsibleOrg_id > SYS_tbOrg.Id // 書表類型專責單位
 Ref: RPT_tt012_PD.Contract_Id > RPT_tt011_PD.Id [delete: cascade] // 車站設定所屬契約
 Ref: RPT_tt012_PD.StationCode > SYS_tcStation.Code // 契約適用車站
+Ref: RPT_tt021_IS.DeptCode > RPT_tt020_IS.DeptCode // 職災統計所屬單位
 Ref: KM_ttKnowledgeVersion.KnowledgeId > KM_tbKnowledge.KnowledgeId // 版本所屬知識
 Ref: KM_tbKnowledge.(KnowledgeId, PublishedVersionNo) > KM_ttKnowledgeVersion.(KnowledgeId, VersionNo) // 主檔目前上架版本（DEFERRABLE）
 Ref: KM_ttKnowledgeVersion.Category_id > KM_tbCategory.Id // 版本所屬分類
@@ -2273,6 +2444,16 @@ TableGroup 書表報表資料表 {
   RPT_tt016_PD
   RPT_tt017_TD
   RPT_tt018_TD
+  RPT_tt019_TD
+  RPT_tt020_IS
+  RPT_tt021_IS
+  RPT_tt022_IS
+  RPT_tt023_IS
+  RPT_tt024_MT
+  RPT_tt025_MT
+  RPT_tt026_MT
+  RPT_tt027_MT
+  RPT_tt028_MT
 }
 
 TableGroup 排程資料表 {

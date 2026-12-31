@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 94 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 104 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 模組代碼表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -77,7 +77,17 @@
 --       RPT_tt015_IT（APP使用人次統計原始資料表，書表編號 015） /
 --       RPT_tt016_PD（旅客滿意度原始資料表，書表編號 016） /
 --       RPT_tt017_TD（每日行車運轉狀況原始資料表，書表編號 017） /
---       RPT_tt018_TD（每日行車運轉狀況結果表，書表編號 018）
+--       RPT_tt018_TD（每日行車運轉狀況結果表，書表編號 018） /
+--       RPT_tt019_TD（旅客受傷人數統計原始資料表，書表編號 019） /
+--       RPT_tt020_IS（職災統計各單位設定表，書表編號 020） /
+--       RPT_tt021_IS（職災統計原始資料表，書表編號 021） /
+--       RPT_tt022_IS（行車事件原始資料表，書表編號 022） /
+--       RPT_tt023_IS（MKBF目標值原始資料表，書表編號 023） /
+--       RPT_tt024_MT（每日可用列車數原始資料表，書表編號 024） /
+--       RPT_tt025_MT（號誌及通訊可用度原始資料表，書表編號 025） /
+--       RPT_tt026_MT（電梯及電扶梯系統可用度原始資料表，書表編號 026） /
+--       RPT_tt027_MT（系統故障工單數原始資料表，書表編號 027） /
+--       RPT_tt028_MT（台中捷運用電原始資料表，書表編號 028）
 --
 -- ⚠️ 這是目標 PostgreSQL Schema（尚未實際建立/遷移）；目前實際運行中的資料庫
 -- 仍是 SQL Server，詳見 docs/server/README.md「資料庫引擎（PostgreSQL 遷移中）」。
@@ -4737,6 +4747,310 @@ COMMENT ON COLUMN RPT_tt018_TD.insert_user               IS '新增人員';
 
 -- 索引建議（database_schema.md「索引建議」）
 CREATE INDEX ix_rpt_tt018_td_datadate ON RPT_tt018_TD (DataDate);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt019_TD（旅客受傷人數統計原始資料表，書表編號 019）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt019_TD (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt019_td PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt019_td_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt019_TD             IS '旅客受傷人數統計原始資料表（書表編號 019：旅客受傷人數統計）';
+COMMENT ON COLUMN RPT_tt019_TD.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt019_TD.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt019_TD.A           IS '電扶梯（人數）';
+COMMENT ON COLUMN RPT_tt019_TD.B           IS '列車（人數）';
+COMMENT ON COLUMN RPT_tt019_TD.C           IS '車站（人數）';
+COMMENT ON COLUMN RPT_tt019_TD.D           IS '路權外（人數）';
+COMMENT ON COLUMN RPT_tt019_TD.E           IS '無須協助就醫同意書（件數）';
+COMMENT ON COLUMN RPT_tt019_TD.F           IS '送診證明單（件數）';
+COMMENT ON COLUMN RPT_tt019_TD.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt019_TD.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt019_TD.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt019_TD.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt020_IS（職災統計各單位設定表，書表編號 020）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt020_IS (
+    DeptCode     varchar(20) NOT NULL,
+    A            varchar(50) NOT NULL,
+    B            varchar(50),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt020_is PRIMARY KEY (DeptCode)
+);
+
+COMMENT ON TABLE  RPT_tt020_IS             IS '職災統計各單位設定表（書表編號 020：職災統計各單位）';
+COMMENT ON COLUMN RPT_tt020_IS.DeptCode    IS '部門代碼 (PK)，本表自訂，與 SYS_tbOrg.Code 無關';
+COMMENT ON COLUMN RPT_tt020_IS.A           IS '處名';
+COMMENT ON COLUMN RPT_tt020_IS.B           IS '部門名；沒有部門的單位為 NULL';
+COMMENT ON COLUMN RPT_tt020_IS.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt020_IS.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt020_IS.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt020_IS.insert_user IS '新增人員';
+
+-- 初始資料：前 2 碼為處、後 2 碼為部門，沒有部門者為 00
+INSERT INTO RPT_tt020_IS (DeptCode, A, B, insert_user) VALUES
+    ('0100', '高層辦公室(含稽核室)', NULL, 'SYSTEM'),
+    ('0200', '行政處', NULL, 'SYSTEM'),
+    ('0300', '企劃處', NULL, 'SYSTEM'),
+    ('0400', '財會處', NULL, 'SYSTEM'),
+    ('0500', '人力資源處', NULL, 'SYSTEM'),
+    ('0600', '工安處', NULL, 'SYSTEM'),
+    ('0700', '資訊處', NULL, 'SYSTEM'),
+    ('0801', '運務處', '處本部', 'SYSTEM'),
+    ('0802', '運務處', '行控中心', 'SYSTEM'),
+    ('0803', '運務處', '站務中心', 'SYSTEM'),
+    ('0804', '運務處', '票務中心', 'SYSTEM'),
+    ('0901', '維修處', '處本部', 'SYSTEM'),
+    ('0902', '維修處', '車輛廠', 'SYSTEM'),
+    ('0903', '維修處', '電子廠', 'SYSTEM'),
+    ('0904', '維修處', '電機廠', 'SYSTEM'),
+    ('0905', '維修處', '軌土廠', 'SYSTEM');
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt021_IS（職災統計原始資料表，書表編號 021）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt021_IS (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    DeptCode     varchar(20) NOT NULL REFERENCES RPT_tt020_IS (DeptCode),
+    A            varchar(20),
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt021_is PRIMARY KEY (DataYear, DataMonth, DeptCode),
+    CONSTRAINT ck_rpt_tt021_is_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt021_IS             IS '職災統計原始資料表（書表編號 021：職災統計）；每個單位每月一筆，單位見 RPT_tt020_IS';
+COMMENT ON COLUMN RPT_tt021_IS.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt021_IS.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt021_IS.DeptCode    IS '部門代碼 (PK, FK: RPT_tt020_IS.DeptCode)';
+COMMENT ON COLUMN RPT_tt021_IS.A           IS '通勤職災次數';
+COMMENT ON COLUMN RPT_tt021_IS.B           IS '通勤職災損失日數';
+COMMENT ON COLUMN RPT_tt021_IS.C           IS '工作中職災次數';
+COMMENT ON COLUMN RPT_tt021_IS.D           IS '工作中職災損失日數';
+COMMENT ON COLUMN RPT_tt021_IS.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt021_IS.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt021_IS.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt021_IS.insert_user IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt021_is_dept ON RPT_tt021_IS (DeptCode);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt022_IS（行車事件原始資料表，書表編號 022）
+-- 只能新增六個月內的事件：與當日日期有關，由應用層驗證，不建立 CHECK。
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt022_IS (
+    Id           bigint       GENERATED BY DEFAULT AS IDENTITY,
+    DataDate     date         NOT NULL,
+    A            varchar(20),
+    B            varchar(200),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp    NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt022_is PRIMARY KEY (Id)
+);
+
+COMMENT ON TABLE  RPT_tt022_IS             IS '行車事件原始資料表（書表編號 022：行車事件）；每列一件行車事件';
+COMMENT ON COLUMN RPT_tt022_IS.Id          IS '流水號 (PK)';
+COMMENT ON COLUMN RPT_tt022_IS.DataDate    IS '事件日期；只能新增六個月內的資料，由應用層驗證';
+COMMENT ON COLUMN RPT_tt022_IS.A           IS '事件類別：重大行車事故／一般行車事故／異常事件';
+COMMENT ON COLUMN RPT_tt022_IS.B           IS '事件名稱';
+COMMENT ON COLUMN RPT_tt022_IS.C           IS '輕傷（人數）';
+COMMENT ON COLUMN RPT_tt022_IS.D           IS '重傷（人數）';
+COMMENT ON COLUMN RPT_tt022_IS.E           IS '死亡（人數）';
+COMMENT ON COLUMN RPT_tt022_IS.F           IS '是否為5分鐘以上延誤事件：是／否';
+COMMENT ON COLUMN RPT_tt022_IS.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt022_IS.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt022_IS.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt022_IS.insert_user IS '新增人員';
+
+-- 索引建議（database_schema.md「索引建議」）
+CREATE INDEX ix_rpt_tt022_is_datadate ON RPT_tt022_IS (DataDate);
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt023_IS（MKBF目標值原始資料表，書表編號 023）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt023_IS (
+    DataYear     smallint    NOT NULL,
+    A            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt023_is PRIMARY KEY (DataYear)
+);
+
+COMMENT ON TABLE  RPT_tt023_IS             IS 'MKBF目標值原始資料表（書表編號 023：MKBF目標值）';
+COMMENT ON COLUMN RPT_tt023_IS.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt023_IS.A           IS 'MKBF目標值（萬車廂公里）';
+COMMENT ON COLUMN RPT_tt023_IS.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt023_IS.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt023_IS.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt023_IS.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt024_MT（每日可用列車數原始資料表，書表編號 024）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt024_MT (
+    DataDate     date        NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt024_mt PRIMARY KEY (DataDate)
+);
+
+COMMENT ON TABLE  RPT_tt024_MT             IS '每日可用列車數原始資料表（書表編號 024：每日可用列車數）';
+COMMENT ON COLUMN RPT_tt024_MT.DataDate    IS '日期 (PK)';
+COMMENT ON COLUMN RPT_tt024_MT.A           IS '可用列車數';
+COMMENT ON COLUMN RPT_tt024_MT.B           IS '列車總數';
+COMMENT ON COLUMN RPT_tt024_MT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt024_MT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt024_MT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt024_MT.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt025_MT（號誌及通訊可用度原始資料表，書表編號 025）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt025_MT (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt025_mt PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt025_mt_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt025_MT             IS '號誌及通訊可用度原始資料表（書表編號 025：號誌及通訊可用度資料）';
+COMMENT ON COLUMN RPT_tt025_MT.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt025_MT.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt025_MT.A           IS '號誌可用度（%），只存數字，如 99.95';
+COMMENT ON COLUMN RPT_tt025_MT.B           IS '通訊可用度（%），只存數字，如 99.95';
+COMMENT ON COLUMN RPT_tt025_MT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt025_MT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt025_MT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt025_MT.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt026_MT（電梯及電扶梯系統可用度原始資料表，書表編號 026）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt026_MT (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt026_mt PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt026_mt_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt026_MT             IS '電梯及電扶梯系統可用度原始資料表（書表編號 026：電梯及電扶梯系統可用度）';
+COMMENT ON COLUMN RPT_tt026_MT.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt026_MT.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt026_MT.A           IS '電梯可用度（%），只存數字，如 99.95';
+COMMENT ON COLUMN RPT_tt026_MT.B           IS '電扶梯可用度（%），只存數字，如 99.95';
+COMMENT ON COLUMN RPT_tt026_MT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt026_MT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt026_MT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt026_MT.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt027_MT（系統故障工單數原始資料表，書表編號 027）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt027_MT (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20) NOT NULL,
+    B            varchar(20),
+    C            varchar(20),
+    D            varchar(20),
+    E            varchar(20),
+    F            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt027_mt PRIMARY KEY (DataYear, DataMonth, A),
+    CONSTRAINT ck_rpt_tt027_mt_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt027_MT             IS '系統故障工單數原始資料表（書表編號 027：系統故障工單數）；每條線每月一筆';
+COMMENT ON COLUMN RPT_tt027_MT.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt027_MT.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt027_MT.A           IS '線別 (PK)';
+COMMENT ON COLUMN RPT_tt027_MT.B           IS '號誌故障工單數';
+COMMENT ON COLUMN RPT_tt027_MT.C           IS '通訊故障工單數';
+COMMENT ON COLUMN RPT_tt027_MT.D           IS '電梯故障工單數';
+COMMENT ON COLUMN RPT_tt027_MT.E           IS '電扶梯故障工單數';
+COMMENT ON COLUMN RPT_tt027_MT.F           IS '電聯車故障工單數';
+COMMENT ON COLUMN RPT_tt027_MT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt027_MT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt027_MT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt027_MT.insert_user IS '新增人員';
+
+-- ----------------------------------------------------------------------------
+-- RPT_tt028_MT（台中捷運用電原始資料表，書表編號 028）
+-- ----------------------------------------------------------------------------
+CREATE TABLE RPT_tt028_MT (
+    DataYear     smallint    NOT NULL,
+    DataMonth    smallint    NOT NULL,
+    A            varchar(20),
+    B            varchar(20),
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT pk_rpt_tt028_mt PRIMARY KEY (DataYear, DataMonth),
+    CONSTRAINT ck_rpt_tt028_mt_month CHECK (DataMonth BETWEEN 1 AND 12)
+);
+
+COMMENT ON TABLE  RPT_tt028_MT             IS '台中捷運用電原始資料表（書表編號 028：台中捷運用電資料）';
+COMMENT ON COLUMN RPT_tt028_MT.DataYear    IS '年 (PK)，西元年';
+COMMENT ON COLUMN RPT_tt028_MT.DataMonth   IS '月 (PK)，1~12';
+COMMENT ON COLUMN RPT_tt028_MT.A           IS '用電金額總計（元）';
+COMMENT ON COLUMN RPT_tt028_MT.B           IS '用電度數總計（度）';
+COMMENT ON COLUMN RPT_tt028_MT.update_dt   IS '更新時間';
+COMMENT ON COLUMN RPT_tt028_MT.update_user IS '更新人員';
+COMMENT ON COLUMN RPT_tt028_MT.insert_dt   IS '新增時間';
+COMMENT ON COLUMN RPT_tt028_MT.insert_user IS '新增人員';
 
 -- ----------------------------------------------------------------------------
 -- SYS_ttLog（操作日誌表）
