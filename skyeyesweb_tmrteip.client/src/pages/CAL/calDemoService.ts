@@ -159,7 +159,7 @@ export interface DemoGroup {
     Enabled: boolean;
 }
 
-const GROUPS: DemoGroup[] = [
+export const GROUPS: DemoGroup[] = [
     { Id: 1, Name: '系統管理員', Enabled: true },
     { Id: 2, Name: '資安推動小組', Enabled: true },
     { Id: 3, Name: '職工福利委員會', Enabled: true },
@@ -167,7 +167,7 @@ const GROUPS: DemoGroup[] = [
 ];
 
 /** SYS_tbUserGroup */
-const USER_GROUPS: { User_No: string; UserGroup_id: number }[] = [
+export const USER_GROUPS: { User_No: string; UserGroup_id: number }[] = [
     { User_No: 'E00001', UserGroup_id: 1 },
     { User_No: 'E10035', UserGroup_id: 1 },
     { User_No: 'E10035', UserGroup_id: 2 },

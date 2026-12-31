@@ -33,16 +33,6 @@ export interface PendingSignItem {
     urgency: SignUrgency;
 }
 
-export interface Announcement {
-    id: number;
-    title: string;
-    category: '公告' | '行政' | '營運' | '資訊' | '人事';
-    dept: string;
-    publishDate: string;
-    isTop: boolean;
-    isNew: boolean;
-}
-
 export interface ScheduleItem {
     time: string;
     title: string;
@@ -103,12 +93,13 @@ export const HomeDemoService = {
                 note: '本週已核准'
             },
             {
+                // 數字由 HomeStatsWidget 依公告管理 DEMO（annDemoService.ts）即時計算
                 label: '未讀公告',
-                value: '4',
+                value: '0',
                 icon: 'pi pi-megaphone',
                 iconBgClass: 'bg-cyan-100 dark:bg-cyan-400/10',
                 iconClass: 'text-cyan-500',
-                highlight: '1 則',
+                highlight: '0 則',
                 note: '置頂公告'
             },
             {
@@ -131,17 +122,6 @@ export const HomeDemoService = {
             { formNo: `OT-OP-${periodKey(1)}-0018`, formName: '加班申請單', applicant: '黃佩琪', dept: '營運處', nodeName: '課長審核', submitTime: daysAgo(1, '14:05'), urgency: '一般' },
             { formNo: `PA-MT-${periodKey(2)}-0007`, formName: '採購申請單', applicant: '吳建宏', dept: '維修處', nodeName: '經理核決', submitTime: daysAgo(2, '10:20'), urgency: '一般' },
             { formNo: `LV-FN-${periodKey(3)}-0009`, formName: '請假單', applicant: '李雅婷', dept: '財務處', nodeName: '主管核准', submitTime: daysAgo(3, '09:48'), urgency: '一般' }
-        ]);
-    },
-
-    getAnnouncements(): Promise<Announcement[]> {
-        return Promise.resolve([
-            { id: 1, title: '本公司年度消防演練將於下週三上午辦理，請各單位配合', category: '公告', dept: '總務處', publishDate: daysAgo(0), isTop: true, isNew: true },
-            { id: 2, title: '綠線尖峰時段加開班次調整說明', category: '營運', dept: '營運處', publishDate: daysAgo(1), isTop: false, isNew: true },
-            { id: 3, title: 'EIP 系統將於週六 22:00 至 24:00 進行例行維護', category: '資訊', dept: '資訊處', publishDate: daysAgo(2), isTop: false, isNew: true },
-            { id: 4, title: '年度員工健康檢查報名開始，請於月底前完成登記', category: '人事', dept: '人資處', publishDate: daysAgo(3), isTop: false, isNew: true },
-            { id: 5, title: '差旅費報支作業要點修正公告', category: '行政', dept: '財務處', publishDate: daysAgo(6), isTop: false, isNew: false },
-            { id: 6, title: '資訊安全教育訓練（線上課程）開放選課', category: '資訊', dept: '資訊處', publishDate: daysAgo(8), isTop: false, isNew: false }
         ]);
     },
 

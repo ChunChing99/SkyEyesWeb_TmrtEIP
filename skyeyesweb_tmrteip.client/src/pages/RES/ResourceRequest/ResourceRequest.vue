@@ -89,7 +89,7 @@ watch(
 
 //#endregion
 
-//#region 詳細抽屜
+//#region 詳細浮窗
 
 const detailVisible = ref(false);
 const detailId = ref<number | null>(null);

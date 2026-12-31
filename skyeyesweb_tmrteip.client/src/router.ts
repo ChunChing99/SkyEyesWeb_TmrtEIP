@@ -110,7 +110,7 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
-  // 知識管理後台（DEMO，同上暫以靜態路由註冊）；?id={KnowledgeId} 可直接開啟該知識的詳細抽屜。
+  // 知識管理後台（DEMO，同上暫以靜態路由註冊）；?id={KnowledgeId} 可直接開啟該知識的詳細浮窗。
   {
     path: '/KM/KnowledgeAdmin',
     component: () => import('@/layout/AppLayout.vue'),
@@ -120,6 +120,19 @@ const routes: RouteRecordRaw[] = [
         name: 'KM_KnowledgeAdmin',
         component: () => import('@/pages/KM/KnowledgeAdmin/KnowledgeAdmin.vue'),
         meta: { title: '知識管理' },
+      },
+    ],
+  },
+  // 公告管理（DEMO，同上暫以靜態路由註冊）；?tab= 指定頁籤、?id={公告編號} 直接開啟公告。
+  {
+    path: '/ANN/AnnouncementAdmin',
+    component: () => import('@/layout/AppLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'ANN_AnnouncementAdmin',
+        component: () => import('@/pages/ANN/AnnouncementAdmin/AnnouncementAdmin.vue'),
+        meta: { title: '公告管理' },
       },
     ],
   },

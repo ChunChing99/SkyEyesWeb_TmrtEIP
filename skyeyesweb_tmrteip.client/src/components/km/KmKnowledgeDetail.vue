@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 知識詳細（右側抽屜）：版本歷程、草稿編輯（內容／標籤／權限／附檔）、送審，以及模擬電子簽核回寫。
+// 知識詳細浮窗（版面比照電子簽核 WfProcessDetail；編輯草稿時點遮罩不關閉，避免誤關）：版本歷程、草稿編輯（內容／標籤／權限／附檔）、送審，以及模擬電子簽核回寫。
 // 版本內容全部掛在 KM_ttKnowledgeVersion 底下，只有 DRAFT 可編輯；其他狀態唯讀（對應 trigger 鎖定）。
 import KmLogTable from '@/components/km/KmLogTable.vue';
 import {
@@ -283,25 +283,27 @@ function canPreview(contentType: string | undefined): boolean {
 </script>
 
 <template>
-    <Drawer v-model:visible="visible" position="right" class="w-full! md:w-[60rem]!" :blockScroll="true">
-        <template #header>
-            <div v-if="knowledge" class="min-w-0">
-                <div class="font-mono text-sm text-muted-color">{{ knowledge.knowledge.KnowledgeId }}</div>
-                <div class="font-semibold text-xl truncate">{{ knowledge.shown.Subject }}</div>
-            </div>
-        </template>
-
+    <Dialog v-model:visible="visible" modal maximizable :dismissableMask="!isDraft" :header="knowledge?.knowledge.KnowledgeId ?? '知識'" :style="{ width: '56rem' }" :breakpoints="{ '960px': '96vw' }" :contentStyle="{ maxHeight: '75vh' }">
         <template v-if="knowledge && selected">
+            <!-- 標題 -->
+            <div class="flex items-start gap-3 mb-4">
+                <span class="flex items-center justify-center w-12 h-12 rounded-full bg-primary-50 dark:bg-primary-400/10 shrink-0">
+                    <i class="pi pi-book text-primary text-xl!"></i>
+                </span>
+                <div class="flex-1 min-w-0">
+                    <div class="text-lg font-semibold text-surface-900 dark:text-surface-0">{{ knowledge.shown.Subject }}</div>
+                    <div class="text-sm text-muted-color">{{ orgCodeLabel(knowledge.knowledge.OrgCode) }} · {{ userLabel(knowledge.knowledge.insert_user) }} · {{ knowledge.knowledge.insert_dt }} 建立</div>
+                </div>
+                <Tag :value="knowledge.knowledge.Enabled ? '啟用' : '已停用（下架）'" :severity="knowledge.knowledge.Enabled ? 'success' : 'danger'" class="shrink-0" />
+            </div>
+
             <!-- 主檔資訊與知識層級操作 -->
             <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm mb-4">
-                <span><span class="text-muted-color">歸屬組織：</span>{{ orgCodeLabel(knowledge.knowledge.OrgCode) }}</span>
-                <span><span class="text-muted-color">建立：</span>{{ knowledge.knowledge.insert_dt }} {{ userLabel(knowledge.knowledge.insert_user) }}</span>
                 <span>
                     <span class="text-muted-color">上架版本：</span>
                     <template v-if="knowledge.knowledge.PublishedVersionNo">v{{ knowledge.knowledge.PublishedVersionNo }}</template>
                     <template v-else>尚未發行</template>
                 </span>
-                <Tag :value="knowledge.knowledge.Enabled ? '啟用' : '已停用（下架）'" :severity="knowledge.knowledge.Enabled ? 'success' : 'danger'" />
                 <span class="flex gap-2 ml-auto">
                     <Button v-if="canCreateVersion" label="建立新版本" icon="pi pi-copy" size="small" @click="createVersion" />
                     <Button
@@ -430,7 +432,7 @@ function canPreview(contentType: string | undefined): boolean {
                         <Divider />
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div>
-                                <div class="font-semibold">知識內容（附檔）</div>
+                                <div class="font-semibold"><i class="pi pi-paperclip mr-2 text-muted-color"></i>知識內容（附檔）</div>
                                 <div class="text-xs text-muted-color">BizDataId：<span class="font-mono">{{ bizDataId(selected.KnowledgeId, selected.VersionNo) }}</span> · 附檔文件不做版本控制，更換內容請上傳新文件</div>
                             </div>
                             <span v-if="isDraft" class="flex gap-2">
@@ -476,7 +478,7 @@ function canPreview(contentType: string | undefined): boolean {
                         <Divider />
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div>
-                                <div class="font-semibold">存取權限</div>
+                                <div class="font-semibold"><i class="pi pi-lock mr-2 text-muted-color"></i>存取權限</div>
                                 <div class="text-xs text-muted-color">多筆規則採 OR，無符合規則時預設拒絕；READ &lt; DOWNLOAD &lt; EDIT，高階隱含低階。{{ selected.VersionStatus === 'PUBLISHED' ? '本版已發行，權限生效中。' : '隨版本簽核，發行後才生效。' }}</div>
                             </div>
                             <Button v-if="isDraft" label="新增規則" icon="pi pi-plus" size="small" outlined @click="addPermission" />
@@ -510,19 +512,6 @@ function canPreview(contentType: string | undefined): boolean {
                                 <template #body="{ data }"><span class="font-mono text-sm mr-2">{{ data.PermissionLevel }}</span><span class="text-muted-color text-sm">{{ PERMISSION_LEVELS[data.PermissionLevel as PermissionLevel] }}</span></template>
                             </Column>
                         </DataTable>
-
-                        <!-- 草稿動作列 -->
-                        <div v-if="isDraft" class="sticky bottom-0 bg-surface-0 dark:bg-surface-900 border-t border-surface-200 dark:border-surface-700 mt-6 pt-4 pb-1">
-                            <div v-if="submitIssues.length" class="text-sm text-orange-500 mb-3">
-                                <i class="pi pi-exclamation-triangle mr-1"></i>送審前尚需處理：{{ submitIssues.join('、') }}
-                            </div>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <Button :label="selected.Process_Id ? '放棄草稿' : '刪除草稿'" icon="pi pi-trash" severity="danger" text @click="removeDraft" />
-                                <Tag v-if="dirty" value="尚未儲存" severity="warn" class="ml-auto" />
-                                <Button label="儲存草稿" icon="pi pi-save" severity="secondary" :class="{ 'ml-auto': !dirty }" :disabled="!dirty" @click="saveDraft" />
-                                <Button label="送審" icon="pi pi-send" :disabled="submitIssues.length > 0 && !dirty" @click="submit" />
-                            </div>
-                        </div>
                     </TabPanel>
 
                     <!-- 電子簽核 -->
@@ -568,5 +557,20 @@ function canPreview(contentType: string | undefined): boolean {
                 </TabPanels>
             </Tabs>
         </template>
-    </Drawer>
+
+        <template v-if="knowledge && selected" #footer>
+            <div class="flex flex-col gap-3 w-full">
+                <div v-if="isDraft && submitIssues.length" class="text-sm text-orange-500"><i class="pi pi-exclamation-triangle mr-1"></i>送審前尚需處理：{{ submitIssues.join('、') }}</div>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                    <Button v-if="isDraft" :label="selected.Process_Id ? '放棄草稿' : '刪除草稿'" icon="pi pi-trash" severity="danger" text class="mr-auto" @click="removeDraft" />
+                    <Tag v-if="dirty" value="尚未儲存" severity="warn" />
+                    <Button label="關閉" severity="secondary" text @click="visible = false" />
+                    <template v-if="isDraft">
+                        <Button label="儲存草稿" icon="pi pi-save" severity="secondary" outlined :disabled="!dirty" @click="saveDraft" />
+                        <Button label="送審" icon="pi pi-send" :disabled="submitIssues.length > 0 && !dirty" @click="submit" />
+                    </template>
+                </div>
+            </div>
+        </template>
+    </Dialog>
 </template>

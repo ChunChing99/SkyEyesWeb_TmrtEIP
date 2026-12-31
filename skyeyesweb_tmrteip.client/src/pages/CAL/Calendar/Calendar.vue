@@ -106,12 +106,12 @@ function goToday() {
     selectedDay.value = today;
 }
 
-/** 點選月曆日期：從右側 Drawer 浮出當日行程 */
-const dayDrawer = ref(false);
+/** 點選月曆日期：以置中浮窗顯示當日行程 */
+const dayVisible = ref(false);
 
 function selectDay(day: string) {
     selectedDay.value = day;
-    dayDrawer.value = true;
+    dayVisible.value = true;
 }
 
 /** 週檢視點選日期標題：切換到日檢視 */
@@ -470,7 +470,7 @@ const canCreate = computed(() => CalDemoService.writableCalendars().length > 0);
                             </div>
                         </div>
                     </div>
-                    <div class="text-xs text-muted-color mt-2">點選日期從右側檢視當日行程並可新增行程；點選行程檢視或編輯。</div>
+                    <div class="text-xs text-muted-color mt-2">點選日期檢視當日行程並可新增行程；點選行程檢視或編輯。</div>
                 </template>
 
                 <!-- 清單檢視 -->
@@ -497,8 +497,8 @@ const canCreate = computed(() => CalDemoService.writableCalendars().length > 0);
         </div>
     </div>
 
-    <!-- 當日行程（點選日期時由右側浮出） -->
-    <Drawer v-model:visible="dayDrawer" position="right" :header="`${dayLabel(selectedDay)} 行程`" class="w-full! sm:w-[28rem]!">
+    <!-- 當日行程（點選日期時開啟；最小高度避免切換日期時視窗忽大忽小） -->
+    <Dialog v-model:visible="dayVisible" modal maximizable dismissableMask :header="`${dayLabel(selectedDay)} 行程`" :style="{ width: '40rem' }" :breakpoints="{ '767px': '96vw' }" :contentStyle="{ minHeight: '18rem', maxHeight: '75vh' }">
         <div class="flex flex-col gap-4">
             <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1">
@@ -529,7 +529,10 @@ const canCreate = computed(() => CalDemoService.writableCalendars().length > 0);
                 </button>
             </div>
         </div>
-    </Drawer>
+        <template #footer>
+            <Button label="關閉" severity="secondary" text @click="dayVisible = false" />
+        </template>
+    </Dialog>
 
     <CalEventDialog v-model:visible="eventDialog.visible" :event="eventDialog.event" :day="eventDialog.day" :hour="eventDialog.hour" />
     <CalCustomDialog v-model:visible="customDialog.visible" :groupId="customDialog.groupId" />

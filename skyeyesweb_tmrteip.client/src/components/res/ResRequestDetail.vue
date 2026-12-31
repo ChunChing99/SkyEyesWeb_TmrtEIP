@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 資源申請詳細抽屜：申請內容（RES_ttResourceRequest）、領用明細（RES_ttResourceRequestItem）、
+// 資源申請詳細浮窗（版面比照電子簽核 WfProcessDetail）：申請內容（RES_ttResourceRequest）、領用明細（RES_ttResourceRequestItem）、
 // 審核歷程（RES_ttResourceRequestReview），以及依目前身分可執行的動作（同意／不同意／辦理完成／取消）。
 import {
     orgName,
@@ -27,7 +27,6 @@ const resource = computed(() => ResDemoService.getResource(req.value?.Resource_i
 const items = computed(() => (req.value ? ResDemoService.getItems(req.value.Id) : []));
 const reviews = computed(() => (req.value ? ResDemoService.getReviews(req.value.Id) : []));
 const actions = computed(() => (req.value ? ResDemoService.actionsFor(req.value) : null));
-const hasAction = computed(() => !!actions.value && (actions.value.approve || !!actions.value.reject || actions.value.complete || !!actions.value.cancel));
 
 // 進度：送出 → 主管審核 → 總務辦理 → 核准／發放
 const steps = computed(() => {
@@ -104,7 +103,7 @@ function doAction() {
 </script>
 
 <template>
-    <Drawer v-model:visible="visible" position="right" class="w-full! md:w-[40rem]!" :header="req ? `申請單 #${req.Id}` : '申請單'">
+    <Dialog v-model:visible="visible" modal maximizable dismissableMask :header="req ? `申請單 #${req.Id}` : '申請單'" :style="{ width: '56rem' }" :breakpoints="{ '960px': '96vw' }" :contentStyle="{ maxHeight: '75vh' }">
         <div v-if="req" class="flex flex-col gap-6">
             <!-- 標題與狀態 -->
             <div class="flex items-start gap-3">
@@ -163,7 +162,7 @@ function doAction() {
 
             <!-- 領用明細 -->
             <div v-if="req.UsageMode === 'REQUISITION'">
-                <div class="font-semibold mb-2">領用明細</div>
+                <div class="font-semibold mb-3"><i class="pi pi-list mr-2 text-muted-color"></i>領用明細</div>
                 <DataTable :value="items" dataKey="Id" size="small">
                     <Column field="ResourceName" header="品項" />
                     <Column header="申請" style="width: 6rem">
@@ -180,7 +179,7 @@ function doAction() {
 
             <!-- 審核歷程 -->
             <div>
-                <div class="font-semibold mb-3">審核歷程</div>
+                <div class="font-semibold mb-3"><i class="pi pi-history mr-2 text-muted-color"></i>審核歷程</div>
                 <Timeline :value="reviews" class="res-timeline">
                     <template #marker="{ item }">
                         <span class="flex w-7 h-7 items-center justify-center text-white rounded-full" :style="{ backgroundColor: actionColor(item) }">
@@ -202,15 +201,16 @@ function doAction() {
             </div>
         </div>
 
-        <template v-if="req && hasAction" #footer>
-            <div class="flex flex-wrap justify-end gap-2">
+        <template v-if="req" #footer>
+            <div class="flex flex-wrap justify-end gap-2 w-full">
                 <Button v-if="actions?.cancel" label="取消申請" icon="pi pi-ban" severity="secondary" outlined @click="openDialog('cancel')" />
                 <Button v-if="actions?.reject" label="不同意" icon="pi pi-times" severity="danger" outlined @click="openDialog('reject')" />
                 <Button v-if="actions?.approve" label="同意" icon="pi pi-thumbs-up" @click="openDialog('approve')" />
                 <Button v-if="actions?.complete" :label="req.UsageMode === 'BOOKING' ? '核准預約' : '完成發放'" icon="pi pi-check" severity="success" @click="openDialog('complete')" />
+                <Button label="關閉" severity="secondary" text @click="visible = false" />
             </div>
         </template>
-    </Drawer>
+    </Dialog>
 
     <Dialog v-model:visible="dialog.visible" :header="dialogTitle" modal :style="{ width: '30rem' }" :breakpoints="{ '640px': '92vw' }">
         <div v-if="req" class="flex flex-col gap-4">

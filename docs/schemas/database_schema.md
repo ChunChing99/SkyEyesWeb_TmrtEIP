@@ -68,6 +68,7 @@
 > | `RES` | 資源管理 | 50 |
 > | `KM` | 知識管理 | 60 |
 > | `RPT` | 書表報表 | 70 |
+> | `ANN` | 公告 | 80 |
 >
 > 模組代碼（如 `SYS_tbDelegate.ModuleCode` 的 `WF`）與單據類型碼（如 `SYS_ttIssuedSerialNumber.DocType` 的 `WFD`）共用同一份清單，不另分類。本表**只作為清單**，其他資料表的 `DocType`、`ModuleCode` 欄位**不建立實體 FK** 參照本表，值的合法性仍由應用層驗證；新增模組或單據類型時，除程式碼外也應同步新增本表資料。`Code` 以 `CHECK` 約束限制為 2~10 碼大寫英數字。
 
@@ -460,7 +461,7 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 
 > PK 為 `(User_No, UserGroup_id)`，同一帳號不會重複加入同一群組。移出群組時直接刪除該列；群組成員異動歷程如需稽核，由操作日誌（`SYS_ttLog`）記錄。
 >
-> **權限聯集**：使用者的有效權限為其所屬**所有啟用群組**（`SYS_tbGroup.Enabled = true`）權限的聯集，任一群組具備某權限即視為具備，不設群組間的優先順序或拒絕規則。各模組以群組為授權對象的規則（如 `DOC_ttDocumentPermission`、`WF_tbDefineInitiatorPermission`、`KM_ttKnowledgeVersionPermission` 的 `TargetType = GROUP`，及 `CAL_tbCalendar` 的 `GROUP` 行事曆）皆以「使用者所屬任一啟用群組符合」判斷；後續建立的選單／功能權限對應表（舊專案 `Web_MenuGroupList`）亦同。未加入任何群組的帳號不具群組授權。使用者自訂群組（`CAL_tbCustomGroup`，成員記錄於 `CAL_tbCustomGroupMember`，及其 `CUSTOM` 行事曆）不屬於群組授權，不納入權限聯集。
+> **權限聯集**：使用者的有效權限為其所屬**所有啟用群組**（`SYS_tbGroup.Enabled = true`）權限的聯集，任一群組具備某權限即視為具備，不設群組間的優先順序或拒絕規則。各模組以群組為授權對象的規則（如 `DOC_ttDocumentPermission`、`WF_tbDefineInitiatorPermission`、`KM_ttKnowledgeVersionPermission` 的 `TargetType = GROUP`，及 `CAL_tbCalendar` 的 `GROUP` 行事曆）皆以「使用者所屬任一啟用群組符合」判斷（例外：`ANN_tbAnnouncementTarget` 不檢查群組是否啟用，見該表說明）；後續建立的選單／功能權限對應表（舊專案 `Web_MenuGroupList`）亦同。未加入任何群組的帳號不具群組授權。使用者自訂群組（`CAL_tbCustomGroup`，成員記錄於 `CAL_tbCustomGroupMember`，及其 `CUSTOM` 行事曆）不屬於群組授權，不納入權限聯集。
 
 ## 自訂首頁資料表
 
@@ -1926,6 +1927,232 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 >
 > **寫入原則**：本表為 append-only，資料庫 trigger 拒絕 `UPDATE`／`DELETE`；應用程式資料庫角色只授予 `INSERT`／`SELECT`。成功的資料庫修改及其紀錄應在同一交易提交（如 `PUBLISH` 與版本狀態更新同交易）；失敗或拒絕事件須在業務交易回滾後另行寫入。寫入失敗不得靜默忽略。
 
+## 公告資料表
+
+公告模組（模組代碼 `ANN`）。公告發布前須經發布者的直屬主管同意，為本模組自己的審核流程，**不走電子簽核**（不使用 `WF_*` 資料表）。個人分類顯示設定、操作紀錄等資料表尚未建立。
+
+### ANN_tcCategory (公告分類代碼表)
+
+公告的分類清單，由資訊處管理者維護。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| Name | varchar | 50 | NO | - | 分類名稱（UNIQUE） |
+| Purpose | varchar | 200 | YES | - | 用途說明 |
+| Ord | integer | - | NO | 0 | 排序 |
+| Enabled | boolean | - | NO | true | 是否啟用；停用後不可再選用，既有公告仍正常顯示分類名稱 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **初始資料**（沿用首頁 DEMO 的分類，管理者可自行調整）：公告（10）、營運（20）、行政（30）、資訊（40）、人事（50），括號內為 `Ord`。
+>
+> 分類只能以 `Enabled = false` 停用，不提供刪除；已被公告使用的分類另受 FK 保護。
+
+### ANN_tbAnnouncement (公告主檔)
+
+每列代表一則公告。**不提供草稿**：按「送出審核」時才取號並新增本列，未送出就離開不留資料。公告編號沿用 `SYS_ttIssuedSerialNumber`，`DocType` 固定為 `'ANN'`；`AnnouncementId` 為四欄複合 PK 串接而成的衍生唯一鍵（如 `ANN-IT-20261231-0001`），退回後重送沿用同一編號。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| DocType | varchar | 4 | NO | 'ANN' | 公告類型碼 (PK)，固定為 `'ANN'` |
+| OrgCode | varchar | 10 | NO | - | 發布單位代碼 (PK)，依 `PublishOrg_id` 取 `SYS_tbOrg.SysCode`（未設定時沿用最近一個有值的上層單位，見「編號字串格式」）；不可為空字串 |
+| PeriodKey | varchar | 8 | NO | - | 日期序列碼 (PK)，格式 `YYYYMMDD` |
+| Seq | integer | - | NO | - | 動態流水號 (PK) |
+| AnnouncementId | varchar | 40 | NO | (計算欄位) | 公告編號，由前四欄依「編號字串格式」自動計算產生，並建立 `UNIQUE` 約束 |
+| Category_id | integer | - | NO | - | 公告分類 (FK: `ANN_tcCategory.Id`)；送審時應用層須確認分類為啟用 |
+| Subject | varchar | 200 | NO | - | 主旨（標題） |
+| ContentType | varchar | 10 | NO | 'EDITOR' | 內文方式：`EDITOR`（文字編輯器）／`PDF`（上傳 PDF 轉圖） |
+| ContentHtml | text | - | NO | - | 公告內文（HTML），上限 15MB；寫入前須由後端過濾，防止 XSS；`PDF` 時由系統轉成圖片後產生，不保留 PDF 原檔；`CHECK (octet_length(ContentHtml) <= 15728640)` |
+| Publisher_User_No | varchar | 20 | NO | - | 發布者（發起人）帳號 (FK: `SYS_tbUser.User_No`)；須具公告管理者角色 |
+| PublishOrg_id | integer | - | NO | - | 發布單位 (FK: `SYS_tbOrg.Id`)；從發布者的有效任職單位選定，預設主要任職；亦為尋找直屬主管的起點 |
+| StartTime | timestamp | - | NO | - | 上架時間；公告的發布日期以此為準 |
+| EndTime | timestamp | - | YES | - | 下架時間，須晚於 `StartTime`；`NULL` 表示持續上架 |
+| IsNotify | boolean | - | NO | false | 上架時是否通知全部公告對象 |
+| Notified_dt | timestamp | - | YES | - | 通知送出時間，供排程判斷是否已發送，避免重複；僅 `IsNotify = true` 可填 |
+| IsTop | boolean | - | NO | false | 是否置頂；新增畫面不提供，核准後由資訊處管理者設定 |
+| TopOrd | integer | - | YES | - | 置頂排序，數字小的在前；`NULL` 表示未調整過排序，不代表不置頂；僅 `IsTop = true` 可填 |
+| Status | varchar | 15 | NO | 'REVIEWING' | 簽核狀態：`REVIEWING`（審核中）／`RETURNED`（退回）／`PUBLISHED`（已核准）／`REVOKED`（手動下架）／`VOIDED`（作廢） |
+| Submitted_dt | timestamp | - | NO | now() | 最後一次送審時間 |
+| Reviewer_User_No | varchar | 20 | NO | - | 應審核的直屬主管帳號 (FK: `SYS_tbUser.User_No`)；送審時由應用層帶入，不可為發布者本人 |
+| Reviewed_dt | timestamp | - | YES | - | 最後一次審核時間；`REVIEWING` 為 `NULL`，其他狀態必填 |
+| ReviewedBy_User_No | varchar | 20 | YES | - | 實際審核人帳號 (FK: `SYS_tbUser.User_No`)；代理審核時為代理人，不可為發布者本人；必填條件同 `Reviewed_dt` |
+| ReviewComment | varchar | 500 | YES | - | 最後一次審核意見；`RETURNED` 必填（退回原因） |
+| Revoked_dt | timestamp | - | YES | - | 手動下架時間；僅 `REVOKED` 有值且必填 |
+| Revoked_user | varchar | 20 | YES | - | 手動下架人員（發布者本人或系統管理員）；僅 `REVOKED` 有值且必填 |
+| RevokeReason | varchar | 200 | YES | - | 手動下架原因；僅 `REVOKED` 可填 |
+| update_dt | timestamp | - | YES | - | 更新時間 |
+| update_user | varchar | 20 | YES | - | 更新人員 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> PK 為 `(DocType, OrgCode, PeriodKey, Seq)`，並以相同四欄參照 `SYS_ttIssuedSerialNumber`。
+>
+> **允許的狀態轉換**：
+>
+> | 原狀態 | 新狀態 | 動作 | 執行人 |
+> |-------|-------|------|-------|
+> | （新增） | `REVIEWING` | 送出審核 | 公告管理者（即發布者） |
+> | `REVIEWING` | `PUBLISHED` | 核准 | 直屬主管或其代理人 |
+> | `REVIEWING` | `RETURNED` | 退回，須填原因 | 直屬主管或其代理人 |
+> | `RETURNED` | `REVIEWING` | 修改後重新送審 | 發布者 |
+> | `RETURNED` | `VOIDED` | 刪除作廢（終止狀態） | 發布者 |
+> | `PUBLISHED` | `REVOKED` | 手動下架，立即生效（終止狀態） | 發布者本人或系統管理員 |
+>
+> **畫面顯示狀態**：`PUBLISHED` 依當下時間推算，不另存欄位，也不需排程改寫：
+>
+> | Status | 時間條件 | 顯示 |
+> |--------|---------|------|
+> | `REVIEWING` | - | 審核中 |
+> | `RETURNED` | - | 退回 |
+> | `PUBLISHED` | `now() < StartTime` | 排程中 |
+> | `PUBLISHED` | `now() >= StartTime AND (EndTime IS NULL OR now() < EndTime)` | 上架 |
+> | `PUBLISHED` | `now() >= EndTime` | 下架 |
+> | `REVOKED` | - | 下架 |
+> | `VOIDED` | - | 不顯示於管理清單 |
+>
+> **鎖定**：審核中的公告不可撤回，也不可修改；只有 `RETURNED` 時可由發布者本人修改。核准後不可修改分類、主旨、內文、對象、上下架時間與通知設定，需更正時先下架，再新增一則重新送審。附件（`DOC_ttDocumentAttachment`）同樣只能在 `RETURNED` 時異動，由應用層檢查。
+>
+> **退回後的處理**：被退回的公告狀態為「退回」，由發布者自行決定修改後重送，或刪除作廢。畫面上的「刪除」只將 `Status` 改為 `VOIDED`，**不實體刪除**：主檔、對象、附件關聯與審核紀錄全部保留。公告管理清單固定加上 `Status <> 'VOIDED'` 條件；作廢後不可復原，也不可再修改或送審。作廢時間與執行人記於 `ANN_ttAnnouncementReview`（`Action = 'VOID'`）。
+>
+> **直屬主管認定**：送審時由應用層依 `SYS_tbUserPosition` 的「主管認定」，取 `PublishOrg_id` 單位的主管；該單位未設主管，或發布者本人即為該單位主管時，沿 `SYS_tbOrg.ParentId` 依序往上級單位尋找，不限層數，並略過發布者本人。直到頂層仍找不到時，不可送審並提示使用者。退回後重新送審時重新認定。
+>
+> **管理清單範圍**：公告管理清單只列出本人發布的公告（`Publisher_User_No`）；系統管理員（即資訊處管理者）可查看全部。審核人於「公告審核」查看待審核與自己審核過的公告，不受此限。
+>
+> **手動下架權限**：由發布者本人或系統管理員執行，同發布單位的其他公告管理者不可下架；系統管理員不限發布單位，供發布者離職或不在時處理。下架後不能重新上架。操作者身分由應用層驗證。
+>
+> **代理審核**：主管不在時，由 `SYS_tbDelegate`（`ModuleCode = 'ANN'` 或全模組）的有效代理人審核；代理人若為發布者本人則不可審核。因審核中不可撤回，主管離職等無法審核的情形，由管理者改派 `Reviewer_User_No`。
+>
+> **置頂與排序**：只有資訊處管理者能設定，且只能對排程中、上架的公告設定；是否已過下架時間由應用層檢查。列表順序為 `ORDER BY IsTop DESC, TopOrd ASC NULLS LAST, StartTime DESC`。
+>
+> **通知**：`IsNotify = true` 的公告在到達上架時間（顯示狀態變為「上架」）時由排程發送，成功後寫入 `Notified_dt`；送審或排程中不發送。
+>
+> **內文大小**：`ContentHtml` 上限 15MB（15 × 1024 × 1024 = 15,728,640 bytes），以過濾後、實際存入內容的 UTF-8 位元組數計算，兩種內文方式相同。內嵌於 HTML 的圖片（含 PDF 轉成的圖片）一併計入，Base64 編碼後約為原檔的 1.33 倍。應用層須在送審前檢查並提示，資料庫以 `CHECK` 把關。附件不計入。
+>
+> **PDF 上傳**：`ContentType = 'PDF'` 時，上傳的 PDF 原檔不得超過 15MB（15,728,640 bytes），前端選檔時檢查並提示，後端須再次驗證。後端將 PDF 逐頁轉成圖片後**進行壓縮**，再產生 `ContentHtml`。原檔大小與轉換後的內文大小是兩項獨立的限制：壓縮後的 `ContentHtml` 仍須符合上述 15MB 上限，超過時不可送審，並提示使用者減少頁數或改以附件提供。
+>
+> **圖片寬度白名單**：文字編輯器調整圖片大小時，寬度記在 `<img>` 的 `style`。後端過濾 HTML 時，`<img>` 的 `style` 只保留 `width`，其餘 CSS 屬性一律移除；`width` 的值只接受下列兩種格式，不符者移除該設定，圖片以原始大小顯示：
+>
+> - 百分比：大於 0、不超過 100，最多一位小數，例如 `width: 62.5%`；一般內文使用，以內容寬度為基準。
+> - 像素：正整數，例如 `width: 120px`；表格儲存格內的圖片使用。
+>
+> 高度不儲存，由前端以 `height: auto` 依原比例顯示，並以 `max-width: 100%` 避免超出內容寬度。調整寬度只影響顯示，不改變圖片檔，內文大小仍以完整的 Base64 內容計算。
+>
+> **對齊與表格樣式白名單**：後端過濾 HTML 時，下列標籤的 `style` 只保留表列屬性，值不符格式者移除該屬性，不影響同一標籤的其他屬性。
+>
+> | 適用標籤 | 保留的屬性 | 可接受的值 |
+> |---------|-----------|-----------|
+> | `p`、`div`、`h1`～`h6`、`li`、`table`、`thead`、`tbody`、`tfoot`、`tr`、`th`、`td` | `text-align` | `left`、`center`、`right` |
+> | `table`、`th`、`td` | `width` | 大於 0、不超過 100 的百分比，或正數 px |
+> | `table` | `border-collapse` | `collapse`、`separate` |
+> | `table` | `border-spacing`、`margin-top` | 0 或正數長度 |
+> | `table`、`thead`、`tbody`、`tfoot`、`tr`、`th`、`td` | `border`、`border-top`／`-right`／`-bottom`／`-left`，及其 `-width`、`-style`、`-color` 屬性 | 寬度為 0 或正數長度；線型為 `none`、`solid`、`dashed`、`dotted`、`double`；顏色見下方說明 |
+> | `table`、`thead`、`tbody`、`tfoot`、`tr`、`th`、`td` | `background`、`background-color` | 只接受單一顏色，不接受圖片或漸層 |
+> | `table`、`thead`、`tbody`、`tfoot`、`tr`、`th`、`td` | `font-size`、`font-weight` | 字級為正數長度；字重為 `normal`、`bold` 或 100～900 |
+> | `th`、`td` | `padding` 及其四邊屬性 | 0 或正數長度，簡寫最多四個值 |
+> | `thead`、`tbody`、`tfoot`、`tr`、`th`、`td` | `vertical-align` | `top`、`middle`、`bottom` |
+>
+> - **長度**：單位只接受 `px`、`pt`（從 Excel／Word 貼上時使用），可含小數；數值為 0 時可省略單位。
+> - **顏色**：接受 `#RGB`、`#RRGGBB`、`rgb(r, g, b)`。
+> - **等價寫法**：瀏覽器在編輯時會改寫 `style`，例如將 `border` 拆成 `border-width`、`border-style`、`border-color`（各最多四個值），並將色碼改為 `rgb()`，過濾時須視為相同樣式。
+> - **一律移除**：值含有 `url()`、`expression()`、`var()` 或 `!important` 的屬性。
+> - **合併儲存格**：`th`、`td` 保留 `colspan`、`rowspan` 屬性，值須為正整數。
+>
+> **附件**：沿用 `DOC_ttDocumentAttachment`，`BizTableName = 'ANN_tbAnnouncement'`、`BizDataId = AnnouncementId`。只接受 pdf、xlsx、docx、jpg、jpeg、png、odf，由應用層驗證。
+>
+> **約束**：`CHECK` 確保 `EndTime > StartTime` 及各狀態的必填欄位一致。Trigger（`ann_guard_announcement`）確保：新增時只能為 `REVIEWING` 且未置頂；狀態只能依上表轉換；`RETURNED` 以外不可修改內容；`PUBLISHED` 以外不可變更置頂；不可變更編號、發布者與發布單位；不可實體刪除。「操作者是否為發布者本人、直屬主管、代理人、公告管理者或系統管理員」資料庫無法得知，由應用層驗證。
+>
+> **審核歷程**：主檔只保留最後一次審核結果，重新送審時清空 `Reviewed_dt`、`ReviewedBy_User_No`、`ReviewComment`；完整歷程見 `ANN_ttAnnouncementReview`。
+
+### ANN_tbAnnouncementTarget (公告對象表)
+
+每列代表一則公告的一個對象；一則公告至少一筆，可多筆，符合任一筆即可閱讀（**OR**），沒有符合的對象時不可見。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | integer | - | NO | identity | 流水號 (PK) |
+| AnnouncementId | varchar | 40 | NO | - | 公告編號 (FK: `ANN_tbAnnouncement.AnnouncementId`) |
+| TargetType | varchar | 10 | NO | - | 對象類型：`ALL`（所有登入使用者）／`USER`（指定人員）／`GROUP`（使用者群組）／`ORG`（組織，含下層） |
+| User_No | varchar | 20 | YES | - | `TargetType=USER` 時的使用者帳號 (FK: `SYS_tbUser.User_No`) |
+| UserGroup_id | integer | - | YES | - | `TargetType=GROUP` 時的使用者群組 id (FK: `SYS_tbGroup.Id`)；不可使用行事曆的使用者自訂群組（`CAL_tbCustomGroup`） |
+| Org_id | integer | - | YES | - | `TargetType=ORG` 時的組織 id (FK: `SYS_tbOrg.Id`)，包含所有下層組織 |
+| insert_dt | timestamp | - | NO | now() | 新增時間 |
+| insert_user | varchar | 20 | YES | - | 新增人員 |
+
+> **約束**：`TargetType` 與唯一對應的目標欄位由 `CHECK` 確保一致；同一公告不得重複設定相同對象（部分唯一索引）。變更對象以刪除後新增表示，不提供修改。
+>
+> **對象判斷**：以讀者**開啟當下**的資料判斷，不在發布時展開成名單，因此調部門或群組異動後，看得到的公告隨之改變：
+> - `ORG`：讀者任一有效任職（`SYS_tbUserPosition`）單位等於 `Org_id`，或為其下層單位。
+> - `GROUP`：讀者目前為該群組成員（`SYS_tbUserGroup`）。群組須為啟用才能選用；之後停用**不影響**既有公告，因此判斷時不檢查 `SYS_tbGroup.Enabled`，此為 `SYS_tbUserGroup`「權限聯集」規則的例外。
+>
+> **適用範圍**：公佈欄、首頁、差勤 APP 的清單與明細，以及附件下載，都須在伺服器端檢查「顯示狀態為上架，且對象包含本人」；非對象取得網址也不可閱讀或下載。公告管理與審核畫面依發布者／系統管理員／審核人身分判斷，不使用本表。上架通知（`IsNotify`）於發送當下依本表展開收件人，同一人符合多筆只發一次。
+>
+> **鎖定**：對象屬於公告內容，核准後不可變更。Trigger（`ann_guard_announcementtarget`）只允許在公告為 `RETURNED`，或首次送審尚未寫入 `ANN_ttAnnouncementReview` 時異動。寫入順序因此固定，且須在同一交易內完成：
+> - 首次送審：新增主檔 → 新增對象 → 寫入 `SUBMIT` 審核紀錄。
+> - 退回重送：異動對象 → 主檔改為 `REVIEWING` → 寫入 `SUBMIT` 審核紀錄。
+>
+> 「至少一筆對象」與「對象須為啟用」由應用層於送審時驗證。
+
+### ANN_ttAnnouncementReview (公告審核紀錄表)
+
+每筆記錄一次公告的審核動作：送審、核准、退回、改派審核人、手動下架、作廢。依 `Action_dt`、`Id` 排序即為該公告的完整歷程；主檔的 `Status` 為目前狀態，本表為歷程，兩者在同一交易內寫入。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| Id | bigint | - | NO | identity | 流水號 (PK) |
+| AnnouncementId | varchar | 40 | NO | - | 公告編號 (FK: `ANN_tbAnnouncement.AnnouncementId`) |
+| Action | varchar | 10 | NO | - | 動作：`SUBMIT`（送審，含退回後重送）／`APPROVE`（核准）／`RETURN`（退回）／`REASSIGN`（改派審核人）／`REVOKE`（手動下架）／`VOID`（作廢） |
+| FromStatus | varchar | 15 | YES | - | 動作前的公告狀態；首次送審為 `NULL`，其他動作必填 |
+| ToStatus | varchar | 15 | NO | - | 動作後的公告狀態 |
+| Actor_User_No | varchar | 20 | NO | - | 實際執行人帳號 (FK: `SYS_tbUser.User_No`) |
+| Reviewer_User_No | varchar | 20 | NO | - | 動作當下的應審核主管帳號 (FK: `SYS_tbUser.User_No`)，快照保存；`REASSIGN` 為改派後的審核人 |
+| OnBehalfOf_User_No | varchar | 20 | YES | - | 代理審核時的原應審核人帳號 (FK: `SYS_tbUser.User_No`)；僅 `APPROVE`／`RETURN` 可填，須等於 `Reviewer_User_No` 且不可與 `Actor_User_No` 相同；非代理為 `NULL` |
+| Comment | varchar | 500 | YES | - | 審核意見／改派、手動下架或作廢原因；`RETURN` 必填 |
+| Action_dt | timestamp | - | NO | now() | 執行時間 |
+
+> **動作與狀態組合**（`CHECK`）：
+>
+> | Action | FromStatus | ToStatus |
+> |--------|-----------|----------|
+> | `SUBMIT` | `NULL`（首次）／`RETURNED`（重送） | `REVIEWING` |
+> | `APPROVE` | `REVIEWING` | `PUBLISHED` |
+> | `RETURN` | `REVIEWING` | `RETURNED` |
+> | `REASSIGN` | `REVIEWING` | `REVIEWING` |
+> | `REVOKE` | `PUBLISHED` | `REVOKED` |
+> | `VOID` | `RETURNED` | `VOIDED` |
+>
+> **審核人**（`CHECK`）：`APPROVE`／`RETURN` 的 `Actor_User_No` 須等於 `Reviewer_User_No`，或以 `OnBehalfOf_User_No` 標示代理。代理關係是否有效由應用層依 `SYS_tbDelegate` 驗證。
+>
+> **寫入原則**：本表為 append-only，trigger（`ann_prevent_announcementreview_change`）拒絕修改與刪除。應用層在同一交易內鎖定公告列（`FOR UPDATE`）、確認目前狀態等於 `FromStatus` 後，更新主檔並寫入本表；首次送審則為新增主檔後寫入。
+
+### ANN_ttAnnouncementRead (公告點閱紀錄表)
+
+以使用者帳號為單位，每人每則公告一列，同時作為已讀紀錄與點閱次數。首次開啟公告明細時新增，之後每開一次 `ReadCount` 加 1。
+
+| 欄位名稱 | 資料型別 | 長度 | 允許空值 | 預設值 | 說明 |
+|---------|---------|------|---------|-------|------|
+| AnnouncementId | varchar | 40 | NO | - | 公告編號 (PK，FK: `ANN_tbAnnouncement.AnnouncementId`) |
+| User_No | varchar | 20 | NO | - | 閱讀者帳號 (PK，FK: `SYS_tbUser.User_No`) |
+| ReadCount | integer | - | NO | 1 | 該帳號的累計點閱次數，須大於 0 |
+| FirstRead_dt | timestamp | - | NO | now() | 首次閱讀時間（即已讀時間） |
+| LastRead_dt | timestamp | - | NO | now() | 最近一次閱讀時間，不早於 `FirstRead_dt` |
+
+> **計算方式**：有列即為已讀，沒有列即為未讀。單則公告的已讀人數為 `COUNT(*)`，總點閱次數為 `SUM(ReadCount)`。未讀筆數＝顯示狀態為上架、對象包含本人（見 `ANN_tbAnnouncementTarget`），且本表沒有該帳號紀錄的公告數。
+>
+> **計入時機**：由公佈欄、首頁或差勤 APP 開啟公告明細，且通過「上架中且對象包含本人」檢查時才寫入。只看到清單、在公告管理或審核畫面查看，都不算已讀，也不計點閱。管理員切換帳號期間查看，不代表該使用者本人已閱讀，亦不寫入（見 `SYS_ttImpersonation`）。以上由應用層控制。
+>
+> **寫入方式**：以單一語句完成新增或累加，避免同一帳號同時開啟多個視窗時漏計或 PK 衝突：
+>
+> ```sql
+> INSERT INTO ANN_ttAnnouncementRead (AnnouncementId, User_No) VALUES (@AnnouncementId, @User_No)
+> ON CONFLICT (AnnouncementId, User_No)
+> DO UPDATE SET ReadCount = ANN_ttAnnouncementRead.ReadCount + 1, LastRead_dt = now();
+> ```
+>
+> 本表不保留每次點閱的明細時間；公告下架後紀錄繼續保存。
+
 ## 書表報表資料表
 
 書表報表模組（模組代碼 `RPT`）保存產生報表用的原始資料（raw data），由應用層產生 HTML 書表（`RPT_tbReport`）後透過電子簽核送審。
@@ -2007,6 +2234,8 @@ PK 為 `(DocType, OrgCode, PeriodKey, Seq)` 四欄複合鍵——直接對應編
 > - 書表在 `DRAFT` 時可以重新生成，覆寫 `ContentHtml`、`GenerateUser_No`、`Generate_dt`。
 > - 送簽時在同一交易內建立 `WF_ttProcess`（`BizTableName = 'RPT_tbReport'`、`BizDataId = ReportId`），寫入 `Process_Id`，並將狀態改為 `IN_PROGRESS`。
 > - 送出後 `ContentHtml` 即為送審版本，不得再修改；`SignStatus` 隨流程結果同步為 `APPROVED` 或 `WITHDRAWN`。
+> - `ContentHtml` 與公告使用同一個文字編輯器，後端過濾 HTML 時，比照 `ANN_tbAnnouncement` 的「圖片寬度白名單」與「對齊與表格樣式白名單」。
+> - 系統產生的書表另含上述白名單未涵蓋的內容：標題、段落及區塊的 `font-size`、`margin`，圖表外框的 `border`、`padding`，以及內嵌 `<svg>` 圖表。過濾規則**待確認**；確認前不可直接套用上述白名單，否則圖表與版面會遺失。
 > - 撤回後如需重送，產生一筆新的書表（新編號），原紀錄保留作為歷程。
 
 ### RPT_tt001_HR (人力資源月報原始資料表)
@@ -2763,6 +2992,23 @@ erDiagram
     WF_ttProcess |o--o| KM_ttKnowledgeVersion : "approves"
     %% 知識內容以文件提供（附檔文件只有一個版本）：知識版本記錄主要文件編號
     DOC_tbDocument |o--o{ KM_ttKnowledgeVersion : "main-document"
+    %% 公告：編號沿用統一發號；由直屬主管審核，不走電子簽核
+    SYS_ttIssuedSerialNumber ||--o| ANN_tbAnnouncement : "numbers"
+    ANN_tcCategory ||--o{ ANN_tbAnnouncement : "classifies"
+    SYS_tbOrg ||--o{ ANN_tbAnnouncement : "publishes"
+    SYS_tbUser ||--o{ ANN_tbAnnouncement : "publisher"
+    SYS_tbUser |o--o{ ANN_tbAnnouncement : "assigned-reviewer"
+    SYS_tbUser |o--o{ ANN_tbAnnouncement : "reviewed-by"
+    ANN_tbAnnouncement ||--o{ ANN_tbAnnouncementTarget : "targets"
+    SYS_tbUser |o--o{ ANN_tbAnnouncementTarget : "user-target"
+    SYS_tbGroup |o--o{ ANN_tbAnnouncementTarget : "group-target"
+    SYS_tbOrg |o--o{ ANN_tbAnnouncementTarget : "org-target"
+    ANN_tbAnnouncement ||--o{ ANN_ttAnnouncementReview : "review-history"
+    SYS_tbUser ||--o{ ANN_ttAnnouncementReview : "actor"
+    SYS_tbUser ||--o{ ANN_ttAnnouncementReview : "assigned-reviewer"
+    SYS_tbUser |o--o{ ANN_ttAnnouncementReview : "on-behalf-of"
+    ANN_tbAnnouncement ||--o{ ANN_ttAnnouncementRead : "read-by"
+    SYS_tbUser ||--o{ ANN_ttAnnouncementRead : "reads"
 
     SYS_tbMenu {
         integer Id PK
@@ -3361,6 +3607,73 @@ erDiagram
         varchar PermissionLevel
     }
 
+    ANN_tcCategory {
+        integer Id PK
+        varchar Name UK
+        varchar Purpose
+        integer Ord
+        boolean Enabled
+    }
+
+    ANN_tbAnnouncement {
+        varchar DocType PK,FK
+        varchar OrgCode PK,FK
+        varchar PeriodKey PK,FK
+        integer Seq PK,FK
+        varchar AnnouncementId UK
+        integer Category_id FK
+        varchar Subject
+        varchar ContentType
+        text ContentHtml
+        varchar Publisher_User_No FK
+        integer PublishOrg_id FK
+        timestamp StartTime
+        timestamp EndTime
+        boolean IsNotify
+        timestamp Notified_dt
+        boolean IsTop
+        integer TopOrd
+        varchar Status
+        timestamp Submitted_dt
+        varchar Reviewer_User_No FK
+        timestamp Reviewed_dt
+        varchar ReviewedBy_User_No FK
+        varchar ReviewComment
+        timestamp Revoked_dt
+        varchar Revoked_user
+        varchar RevokeReason
+    }
+
+    ANN_tbAnnouncementTarget {
+        integer Id PK
+        varchar AnnouncementId FK
+        varchar TargetType
+        varchar User_No FK
+        integer UserGroup_id FK
+        integer Org_id FK
+    }
+
+    ANN_ttAnnouncementReview {
+        bigint Id PK
+        varchar AnnouncementId FK
+        varchar Action
+        varchar FromStatus
+        varchar ToStatus
+        varchar Actor_User_No FK
+        varchar Reviewer_User_No FK
+        varchar OnBehalfOf_User_No FK
+        varchar Comment
+        timestamp Action_dt
+    }
+
+    ANN_ttAnnouncementRead {
+        varchar AnnouncementId PK,FK
+        varchar User_No PK,FK
+        integer ReadCount
+        timestamp FirstRead_dt
+        timestamp LastRead_dt
+    }
+
     SYS_ttLog {
         bigint Id PK
         varchar User_No FK
@@ -3548,6 +3861,10 @@ erDiagram
 - `KM_ttKnowledgeVersionTag`、`KM_ttKnowledgeVersionPermission` 皆以 `(KnowledgeId, VersionNo)` 複合 FK 參照 `KM_ttKnowledgeVersion`，使標籤與權限設定隨版本控管；權限表的 `User_No`、`UserGroup_id`、`Org_id` 分別參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`。
 - `KM_ttKnowledgeLog` 的知識、版本、文件、帳號與切換紀錄皆為邏輯關聯，不建立實體 FK（比照 `DOC_ttDocumentLog`），以保留失敗操作與刪除後的歷程；知識管理的操作不寫入 `DOC_ttDocumentLog`。
 - `KM_ttKnowledgeVersion.Process_Id` 參照 `WF_ttProcess.Id`（一個流程只綁定一個版本）；反向由 `WF_ttProcess.(BizTableName, BizDataId) = ('KM_ttKnowledgeVersion', KnowledgeId || '#' || VersionNo)` 綁定，屬多型邏輯關聯，由 trigger 於狀態轉換時比對。知識內容以附檔提供，沿用 `DOC_ttDocumentAttachment`，同樣以 `BizTableName`／`BizDataId` 多型關聯至知識版本；KM 附檔文件只有一個版本，不做文件版本控制。主要文件另以 `KM_ttKnowledgeVersion.DocumentId` 一般 FK 參照 `DOC_tbDocument.DocumentId`。
+- `ANN_tbAnnouncement.(DocType, OrgCode, PeriodKey, Seq)` 整組參照 `SYS_ttIssuedSerialNumber` 的同名複合鍵（`DocType` 固定為 `'ANN'`）；`AnnouncementId` 為該複合鍵衍生的 `UNIQUE` 欄位。`Category_id` 參照 `ANN_tcCategory.Id`，`PublishOrg_id` 參照 `SYS_tbOrg.Id`，`Publisher_User_No`／`Reviewer_User_No`／`ReviewedBy_User_No` 皆參照 `SYS_tbUser.User_No`。審核為本模組獨立流程，不參照 `WF_ttProcess`；代理關係以 `SYS_tbDelegate` 判斷，不建立 FK。
+- `ANN_tbAnnouncementTarget.AnnouncementId` 參照 `ANN_tbAnnouncement.AnnouncementId`；`User_No`、`UserGroup_id`、`Org_id` 分別為可為空的 FK，參照 `SYS_tbUser.User_No`、`SYS_tbGroup.Id`、`SYS_tbOrg.Id`，由 `TargetType` 限制唯一可填的目標欄位；`ALL` 皆不參照。
+- `ANN_ttAnnouncementReview.AnnouncementId` 參照 `ANN_tbAnnouncement.AnnouncementId`（一則公告對應多筆審核紀錄）；`Actor_User_No`／`Reviewer_User_No`／`OnBehalfOf_User_No` 皆參照 `SYS_tbUser.User_No`（審核紀錄一律由實際使用者產生，故建立強制 FK）。
+- `ANN_ttAnnouncementRead` 為 `ANN_tbAnnouncement` 與 `SYS_tbUser` 的多對多關聯表：`AnnouncementId`、`User_No` 皆為強制 FK 並組成 PK，每人每則公告一列。
 
 ## 索引建議
 PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分（PK 預設建立一般的 unique B-tree 索引，資料實體排序與索引無關），以下皆為一般 `CREATE INDEX`（B-tree）建議：
@@ -3610,6 +3927,11 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - `KM_ttKnowledgeVersionTag`：`(KnowledgeId, VersionNo, TagName)` 已是 PK；另在 `TagName` 上建立索引，供依標籤搜尋
 - `KM_ttKnowledgeVersionPermission`：以部分唯一索引防止同一版本重複授予相同 `ALL`／`USER`／`GROUP`／`ORG` 對象及權限層級；另在 `(KnowledgeId, VersionNo)` 上建立索引，供查詢版本權限規則
 - `KM_ttKnowledgeLog`：在 `(KnowledgeId, EventTime)`、`(DocumentId, EventTime)`、`(ActorUser_No, EventTime)` 與 `RequestId` 上建立索引，供查詢知識歷程、附檔存取紀錄、操作者與請求
+- `ANN_tcCategory`：`Name` 為 `UNIQUE` 約束（自動具備索引），資料量極少，不另建索引
+- `ANN_tbAnnouncement`：`(DocType, OrgCode, PeriodKey, Seq)` 已是 PK，`AnnouncementId` 已是 `UNIQUE` 約束；另以部分索引 `(StartTime, EndTime) WHERE Status = 'PUBLISHED'` 供前台列出公告、`(Reviewer_User_No) WHERE Status = 'REVIEWING'` 供查詢主管待審公告；在 `(Publisher_User_No, Status)`（我的公告）、`Category_id`、`PublishOrg_id` 上建立索引
+- `ANN_tbAnnouncementTarget`：以部分唯一索引防止同一公告重複設定相同 `ALL`／`USER`／`GROUP`／`ORG` 對象；另在 `AnnouncementId` 上建立索引，供查詢公告的所有對象，並在 `User_No`、`UserGroup_id`、`Org_id` 上建立部分索引（非 `NULL`），供依讀者反查可見公告
+- `ANN_ttAnnouncementReview`：在 `(AnnouncementId, Action_dt)` 上建立索引，供查詢單則公告的審核歷程；在 `(Actor_User_No, Action_dt)` 上建立索引，供查詢「我審核過的公告」
+- `ANN_ttAnnouncementRead`：`(AnnouncementId, User_No)` 已是 PK（供判斷已讀與統計單則公告點閱）；另在 `User_No` 上建立索引，供查詢個人已讀公告與計算未讀筆數
 - `SYS_ttLog`：在 `User_No`、`SystemTime`、`Api` 上建立索引；另以 `(ActorUser_No, SystemTime)` 建立部分索引（`WHERE ActorUser_No IS NOT NULL`），查詢管理員切換帳號期間的操作，一般 LOG 不進入索引
 - `SYS_ttMenuAccessLog`：在 `(MenuId, AccessTime)`、`(User_No, AccessTime)`、`AccessTime` 上建立索引，供統計各功能使用量、查詢個人使用紀錄與清理舊資料
 - `SYS_ttToken`：`TokenTime` 已是 PK（自動具備 unique 索引），若常以 `SignOut IS NULL` 查詢有效 Token，可另建立部分索引（partial index，`WHERE SignOut IS NULL`）
@@ -3626,7 +3948,7 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
 - **系統基本資料表**：`SYS_tb` 開頭（如 `SYS_tbMenu`、`SYS_tbPasswordValidationRules`、`SYS_tbOrg`、`SYS_tbUserPosition`、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`）
 - **系統交易/紀錄表**：`SYS_tt` 開頭（如 `SYS_ttLog`、`SYS_ttMenuAccessLog`、`SYS_ttToken`、`SYS_ttScheduleLog`、`SYS_ttApiMonitorLog`；排程設定為 `SYS_tbSchedule`／`SYS_tbScheduleTrigger`／`SYS_tbScheduleNotify`，WEB API 監控設定為 `SYS_tbApiMonitor`／`SYS_tbApiMonitorNotify`；規劃中的 `SYS_ttLoginLog` 亦同）
 - **系統代碼表**：`SYS_tc` 開頭（沿用舊專案慣例，供狀態/代碼類資料表使用，如 `SYS_tcRank`、`SYS_tcModule`、`SYS_tcStation`、`SYS_tcStationDistance`）
-- **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
+- **模組資料表**：以模組代碼（如 `DOC`、`WF`、`CAL`、`RES`、`KM`、`RPT`、`ANN`）取代 `SYS`，其餘沿用 `_tb`/`_tt`/`_tc` 規則，藉此區分「可被覆寫的設定」（`_tb`，設計期樣板）與「不可回溯變動的歷史紀錄」（`_tt`，執行期資料）
 - **書表報表 raw data 表**：`RPT_tt{NNN}_{分類}`，`NNN` 為 3 碼書表編號，`{分類}` 為書表分類縮寫（如 `HR`）；鍵值以外的資料欄位以 `A`～`Z` 命名（詳見「書表報表資料表」）
 - 欄位命名不加資料表實體前綴（例如 `SYS_tbMenu` 用 `Name`/`Path` 而非 `Menu_Name`/`Menu_Path`），僅在下列情況加前綴：
   - 欲強調欄位所屬實體以避免歧義時（例如 FK 欄位視情況可用 `<實體>_id`，如舊專案 `TMS_ttTask_Master.Car_id`）
@@ -3644,8 +3966,9 @@ PostgreSQL 沒有 SQL Server 「CLUSTERED / NONCLUSTERED」的索引型態區分
   - `CAL_tbCustomGroup`（使用者自訂群組主檔）、`CAL_tbCustomGroupMember`（使用者自訂群組成員表）、`CAL_tbCalendar`（行事曆主檔）、`CAL_tbCalendarUserSetting`（使用者行事曆顯示設定表）為新設計、尚未串接應用程式碼；行事曆模組其餘資料表（事件、與會者、分享權限等）尚未建立。
   - `RES_tbResource`（資源主檔）為新設計、尚未串接應用程式碼；`RES_tbResourceUnavailable`（資源暫停借用時段表）、`RES_ttResourceRequest`（資源借用申請表）、`RES_ttResourceRequestItem`（資源領用明細表）、`RES_ttResourceRequestReview`（資源借用審核紀錄表）亦同；辦公用品庫存由客戶系統管理，不另建表。
   - `KM_tbCategory`（知識分類表）、`KM_tbKnowledge`（知識主檔）、`KM_ttKnowledgeVersion`（知識版本表）、`KM_ttKnowledgeVersionTag`（知識版本標籤表）、`KM_ttKnowledgeVersionPermission`（知識版本權限設定表）、`KM_ttKnowledgeLog`（知識管理操作紀錄表）為新設計、尚未串接應用程式碼；分類不做權限管控（不建分類權限表）；收藏／評分等互動資料表尚未建立。
+  - `ANN_tcCategory`（公告分類代碼表）、`ANN_tbAnnouncement`（公告主檔）、`ANN_tbAnnouncementTarget`（公告對象表）、`ANN_ttAnnouncementReview`（公告審核紀錄表）、`ANN_ttAnnouncementRead`（公告點閱紀錄表）為新設計、尚未串接應用程式碼；發布前由直屬主管審核，不走電子簽核；個人分類顯示設定、操作紀錄等資料表尚未建立。
   - `RPT_tt001_HR`（人力資源月報原始資料表，書表編號 001）、`RPT_tt002_HR`（用人費用原始資料表，書表編號 002）、`RPT_tt003_TD`（年度旅運量原始資料表，書表編號 003）、`RPT_tt004_TD`（國內捷運同業平均延人公里原始資料表，書表編號 004）、`RPT_tt005_TD`（台中捷運進出站原始資料表，書表編號 005）、`RPT_tt006_TD`（台灣各捷運長度原始資料表，書表編號 006）、`RPT_tt007_TD`（台中捷運票價結構表，書表編號 007）、`RPT_tt008_TD`（台中捷運運價率原始資料表，書表編號 008）、`RPT_tt009_TD`（行動支付每日明細原始資料表，書表編號 009）、`RPT_tt010_TD`（優惠補貼彙總原始資料表，書表編號 010）、`RPT_tt011_PD`（販賣店契約列表原始資料表，書表編號 011）、`RPT_tt012_PD`（販賣店契約車站設定表，書表編號 012）、`RPT_tt013_PD`（社群媒體互動統計原始資料表，書表編號 013）、`RPT_tt014_PD`（藝文廊及公益廣告統計原始資料表，書表編號 014）、`RPT_tt015_IT`（APP使用人次統計原始資料表，書表編號 015）、`RPT_tt016_PD`（旅客滿意度原始資料表，書表編號 016）、`RPT_tt017_TD`（每日行車運轉狀況原始資料表，書表編號 017）、`RPT_tt018_TD`（每日行車運轉狀況結果表，書表編號 018）為新設計、尚未串接應用程式碼；`RPT_tbReportType`（書表類型設定表）、`RPT_tbReport`（書表主檔）亦同。
-  - 目前資料表合計 89 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
+  - 目前資料表合計 94 張（與 `postgresql_create_tables.sql`、`dbdiagram.dbml` 一致）
     - 新設計、尚未串接應用程式碼：`SYS_tcModule`（模組代碼表）、`SYS_tcStation`（車站代碼表）、`SYS_tcStationDistance`（車站站間距離表）、`SYS_tbOrg`、`SYS_tcRank`（職級代碼表）、`SYS_tbUserPosition`（人員任職資料表）、`SYS_tbGroup`、`SYS_tbUser`、`SYS_tbUserGroup`（使用者群組對應表）（人事組織資料表）、`SYS_ttIssuedSerialNumber`（編碼／序號管理資料表）、`SYS_tbDelegate`（代理人資料表）、`SYS_tbCustomHomepageBlock`、`SYS_tbCustomHomepageLayout`、`SYS_tbCustomHomepageLayoutBlock`（自訂首頁相關表）、`DOC_tbDocument`／`DOC_ttDocumentTag`／`DOC_ttDocumentVersion`／`DOC_ttDocumentAttachment`／`DOC_ttDocumentPermission`（表單／文件主檔、文件關鍵字標籤、檔案版本紀錄、附件關聯與存取權限）、`WF_tbDefine`／`WF_tbDefineInitiatorPermission`／`WF_tbDefineProcess`／`WF_tbDefineNode`／`WF_tbDefineGatewayGroup`／`WF_tbDefineGatewayGroupNode`／`WF_tbDefineNodeApprover`／`WF_tbDefineNodeField`／`WF_ttProcess`／`WF_ttProcessNode`／`WF_ttProcessGatewayGroup`／`WF_ttProcessGatewayGroupNode`／`WF_ttProcessNodeApprover`／`WF_ttProcessNodeField`／`WF_ttProcessNodeAssignee`／`WF_ttProcessSign`／`WF_ttProcessSignNotify`／`WF_tbUserCertBinding`／`WF_tbAttachmentRule`（電子簽核流程定義主檔／發起權限／版本內容／關卡節點／設計期 Gateway 群組與等待端點／關卡簽核人／流程實例／執行期 Gateway 群組與等待端點快照／執行期關卡節點／執行期關卡簽核規則／節點簽核人員／簽核意見與紀錄表／帳號與憑證綁定表／附檔上傳限制表）。已完成欄位定義與 PostgreSQL DDL，待後續開發相關功能模組時實際串接使用。
 - 舊專案的 `Web_Login_log`（規劃新名 `SYS_ttLoginLog`）、`Web_MenuGroupList`（選單與群組權限對應表）等資料表，中捷 EIP 尚未建立，待建立後需補進本文件。
 - 所有日期時間欄位預設使用 `now()`（PostgreSQL；等同 `CURRENT_TIMESTAMP`）。

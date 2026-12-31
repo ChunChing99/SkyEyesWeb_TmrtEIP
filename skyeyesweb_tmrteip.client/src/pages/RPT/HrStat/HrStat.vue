@@ -482,6 +482,11 @@ function simulate(r: RptReport, action: 'approve' | 'withdraw') {
 .rpt-paper :deep(:is(h1, h2, h3, h4, h5, h6, p, li, td, th, span, strong, b)) {
     color: inherit;
 }
+.rpt-paper :deep(img) {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+}
 :deep(.rpt-editing > td) {
     background: color-mix(in srgb, var(--p-primary-color) 8%, transparent) !important;
 }

@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- SkyEyesWeb_TmrtEIP 資料庫 Schema — PostgreSQL CREATE TABLE
--- 依 docs/schemas/database_schema.md 產生，共 89 張資料表：
+-- 依 docs/schemas/database_schema.md 產生，共 94 張資料表：
 --   - 已有應用程式碼實際查詢使用：
 --       SYS_tbMenu / SYS_tbPasswordValidationRules / SYS_ttLog / SYS_ttToken
 --   - 模組代碼表（新設計，DDL 已備妥，應用程式碼尚未串接）：
@@ -51,6 +51,12 @@
 --       KM_ttKnowledgeVersion（知識版本表：主題、描述、分類、中捷專案編碼；內容以附檔提供；電子簽核通過方可發行） /
 --       KM_ttKnowledgeVersionTag（知識版本標籤表） / KM_ttKnowledgeVersionPermission（知識版本權限設定表） /
 --       KM_ttKnowledgeLog（知識管理操作紀錄表：append-only，不另寫入 DOC_ttDocumentLog）
+--   - 公告資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
+--       ANN_tcCategory（公告分類代碼表） /
+--       ANN_tbAnnouncement（公告主檔：編號沿用統一發號，DocType='ANN'；由直屬主管審核，不走電子簽核） /
+--       ANN_tbAnnouncementTarget（公告對象表：所有登入使用者／指定人員／使用者群組／組織） /
+--       ANN_ttAnnouncementReview（公告審核紀錄表：append-only） /
+--       ANN_ttAnnouncementRead（公告點閱紀錄表：每人每則一列，累計點閱次數）
 --   - 書表報表資料表（新設計，DDL 已備妥，應用程式碼尚未串接）：
 --       RPT_tbReportType（書表類型設定表：各類型的專責單位） /
 --       RPT_tbReport（書表主檔：HTML 書表內容與簽核狀態，編號沿用統一發號，DocType='RPT'） /
@@ -208,7 +214,8 @@ INSERT INTO SYS_tcModule (Code, Name, Ord, insert_user) VALUES
     ('CAL', '行事曆',       40, 'SYSTEM'),
     ('RES', '資源管理',     50, 'SYSTEM'),
     ('KM',  '知識管理',     60, 'SYSTEM'),
-    ('RPT', '書表報表',     70, 'SYSTEM');
+    ('RPT', '書表報表',     70, 'SYSTEM'),
+    ('ANN', '公告',         80, 'SYSTEM');
 
 -- ----------------------------------------------------------------------------
 -- SYS_tcStation（車站代碼表）
@@ -3536,6 +3543,386 @@ CREATE INDEX ix_km_ttknowledgelog_knowledge_time ON KM_ttKnowledgeLog (Knowledge
 CREATE INDEX ix_km_ttknowledgelog_document_time  ON KM_ttKnowledgeLog (DocumentId, EventTime);
 CREATE INDEX ix_km_ttknowledgelog_actor_time     ON KM_ttKnowledgeLog (ActorUser_No, EventTime);
 CREATE INDEX ix_km_ttknowledgelog_requestid      ON KM_ttKnowledgeLog (RequestId);
+
+-- ============================================================================
+-- 公告資料表（模組代碼 ANN）
+-- 發布前由發布者的直屬主管審核，為本模組自己的流程，不使用 WF_* 資料表。
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- ANN_tcCategory（公告分類代碼表）
+-- 由資訊處管理者維護；分類只能以 Enabled = false 停用，不提供刪除。
+-- ----------------------------------------------------------------------------
+CREATE TABLE ANN_tcCategory (
+    Id           integer     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    Name         varchar(50) NOT NULL,
+    Purpose      varchar(200),
+    Ord          integer     NOT NULL DEFAULT 0,
+    Enabled      boolean     NOT NULL DEFAULT true,
+    update_dt    timestamp,
+    update_user  varchar(20),
+    insert_dt    timestamp   NOT NULL DEFAULT now(),
+    insert_user  varchar(20),
+    CONSTRAINT uq_ann_tccategory_name UNIQUE (Name),
+    CONSTRAINT ck_ann_tccategory_name CHECK (btrim(Name) <> '')
+);
+
+COMMENT ON TABLE  ANN_tcCategory IS '公告分類代碼表；由資訊處管理者維護';
+COMMENT ON COLUMN ANN_tcCategory.Id                  IS '流水號 (PK)';
+COMMENT ON COLUMN ANN_tcCategory.Name                IS '分類名稱 (UNIQUE)';
+COMMENT ON COLUMN ANN_tcCategory.Purpose             IS '用途說明';
+COMMENT ON COLUMN ANN_tcCategory.Ord                 IS '排序';
+COMMENT ON COLUMN ANN_tcCategory.Enabled             IS '是否啟用；停用後不可再選用，既有公告仍正常顯示分類名稱';
+COMMENT ON COLUMN ANN_tcCategory.update_dt           IS '更新時間';
+COMMENT ON COLUMN ANN_tcCategory.update_user         IS '更新人員';
+COMMENT ON COLUMN ANN_tcCategory.insert_dt           IS '新增時間';
+COMMENT ON COLUMN ANN_tcCategory.insert_user         IS '新增人員';
+
+-- 初始資料：沿用首頁 DEMO 的分類，管理者可自行調整
+INSERT INTO ANN_tcCategory (Name, Ord, insert_user) VALUES
+    ('公告', 10, 'SYSTEM'),
+    ('營運', 20, 'SYSTEM'),
+    ('行政', 30, 'SYSTEM'),
+    ('資訊', 40, 'SYSTEM'),
+    ('人事', 50, 'SYSTEM');
+
+-- ----------------------------------------------------------------------------
+-- ANN_tbAnnouncement（公告主檔）
+-- 公告編號沿用 SYS_ttIssuedSerialNumber（DocType='ANN'，如 ANN-IT-20261231-0001）；不提供草稿，送出審核才取號新增。
+-- 狀態：REVIEWING → PUBLISHED → REVOKED；REVIEWING → RETURNED → REVIEWING；RETURNED → VOIDED（作廢，資料保留）。
+-- 排程中／上架／下架由 PUBLISHED 依 StartTime、EndTime 推算，不另存狀態。
+-- 審核中不可撤回或修改；內容僅 RETURNED 可由發布者修改；置頂僅 PUBLISHED 可設定。
+-- ----------------------------------------------------------------------------
+CREATE TABLE ANN_tbAnnouncement (
+    DocType             varchar(4)   NOT NULL DEFAULT 'ANN',
+    OrgCode             varchar(10)  NOT NULL,
+    PeriodKey           varchar(8)   NOT NULL,
+    Seq                 integer      NOT NULL,
+    AnnouncementId      varchar(40)  GENERATED ALWAYS AS
+                                    (DocType || '-' || CASE WHEN OrgCode = '' THEN '' ELSE OrgCode || '-' END || PeriodKey || '-'
+                                        || lpad(Seq::text, GREATEST(4, length(Seq::text)), '0')) STORED,
+    Category_id         integer      NOT NULL REFERENCES ANN_tcCategory (Id),
+    Subject             varchar(200) NOT NULL,
+    ContentType         varchar(10)  NOT NULL DEFAULT 'EDITOR',
+    ContentHtml         text         NOT NULL,
+    Publisher_User_No   varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    PublishOrg_id       integer      NOT NULL REFERENCES SYS_tbOrg (Id),
+    StartTime           timestamp    NOT NULL,
+    EndTime             timestamp,
+    IsNotify            boolean      NOT NULL DEFAULT false,
+    Notified_dt         timestamp,
+    IsTop               boolean      NOT NULL DEFAULT false,
+    TopOrd              integer,
+    Status              varchar(15)  NOT NULL DEFAULT 'REVIEWING',
+    Submitted_dt        timestamp    NOT NULL DEFAULT now(),
+    Reviewer_User_No    varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    Reviewed_dt         timestamp,
+    ReviewedBy_User_No  varchar(20)  REFERENCES SYS_tbUser (User_No),
+    ReviewComment       varchar(500),
+    Revoked_dt          timestamp,
+    Revoked_user        varchar(20),
+    RevokeReason        varchar(200),
+    update_dt           timestamp,
+    update_user         varchar(20),
+    insert_dt           timestamp    NOT NULL DEFAULT now(),
+    insert_user         varchar(20),
+    PRIMARY KEY (DocType, OrgCode, PeriodKey, Seq),
+    CONSTRAINT ck_ann_tbannouncement_doctype CHECK (DocType = 'ANN'),
+    CONSTRAINT ck_ann_tbannouncement_orgcode CHECK (OrgCode <> ''),
+    CONSTRAINT fk_ann_tbannouncement_issuedserial
+        FOREIGN KEY (DocType, OrgCode, PeriodKey, Seq)
+        REFERENCES SYS_ttIssuedSerialNumber (DocType, OrgCode, PeriodKey, Seq),
+    CONSTRAINT uq_ann_tbannouncement_announcementid UNIQUE (AnnouncementId),
+    CONSTRAINT ck_ann_tbannouncement_contenttype CHECK (ContentType IN ('EDITOR', 'PDF')),
+    -- 內文上限 15MB（UTF-8 位元組數，含內嵌圖片）
+    CONSTRAINT ck_ann_tbannouncement_contentsize CHECK (octet_length(ContentHtml) <= 15728640),
+    CONSTRAINT ck_ann_tbannouncement_period CHECK (EndTime IS NULL OR EndTime > StartTime),
+    CONSTRAINT ck_ann_tbannouncement_notify CHECK (IsNotify OR Notified_dt IS NULL),
+    CONSTRAINT ck_ann_tbannouncement_top CHECK (IsTop OR TopOrd IS NULL),
+    CONSTRAINT ck_ann_tbannouncement_status CHECK (Status IN ('REVIEWING', 'RETURNED', 'PUBLISHED', 'REVOKED', 'VOIDED')),
+    -- 審核結果：REVIEWING 為 NULL，其他狀態必填；退回須填原因
+    CONSTRAINT ck_ann_tbannouncement_review CHECK (
+        (Status = 'REVIEWING') = (Reviewed_dt IS NULL)
+        AND (Status = 'REVIEWING') = (ReviewedBy_User_No IS NULL)
+        AND (Status <> 'REVIEWING' OR ReviewComment IS NULL)
+        AND (Status <> 'RETURNED' OR btrim(COALESCE(ReviewComment, '')) <> '')
+    ),
+    CONSTRAINT ck_ann_tbannouncement_revoke CHECK (
+        (Status = 'REVOKED') = (Revoked_dt IS NOT NULL)
+        AND (Status = 'REVOKED') = (Revoked_user IS NOT NULL)
+        AND (Status = 'REVOKED' OR RevokeReason IS NULL)
+    ),
+    -- 發布者不可審核自己的公告（含代理審核）
+    CONSTRAINT ck_ann_tbannouncement_selfreview CHECK (
+        Reviewer_User_No <> Publisher_User_No
+        AND (ReviewedBy_User_No IS NULL OR ReviewedBy_User_No <> Publisher_User_No)
+    )
+);
+
+COMMENT ON TABLE  ANN_tbAnnouncement IS '公告主檔；由直屬主管審核，不走電子簽核；不提供草稿';
+COMMENT ON COLUMN ANN_tbAnnouncement.DocType             IS '公告類型碼 (PK)，固定為 ''ANN''';
+COMMENT ON COLUMN ANN_tbAnnouncement.OrgCode             IS '發布單位代碼 (PK)，依 PublishOrg_id 取 SYS_tbOrg.SysCode（未設定時沿用最近一個有值的上層單位，見「編號字串格式」）；不可為空字串';
+COMMENT ON COLUMN ANN_tbAnnouncement.PeriodKey           IS '日期序列碼 (PK)，格式 YYYYMMDD';
+COMMENT ON COLUMN ANN_tbAnnouncement.Seq                 IS '動態流水號 (PK)';
+COMMENT ON COLUMN ANN_tbAnnouncement.AnnouncementId      IS '公告編號，由前四欄依「編號字串格式」自動計算產生，並建立 UNIQUE 約束';
+COMMENT ON COLUMN ANN_tbAnnouncement.Category_id         IS '公告分類 (FK: ANN_tcCategory.Id)；送審時應用層須確認分類為啟用';
+COMMENT ON COLUMN ANN_tbAnnouncement.Subject             IS '主旨（標題）';
+COMMENT ON COLUMN ANN_tbAnnouncement.ContentType         IS '內文方式：EDITOR（文字編輯器）／PDF（上傳 PDF 轉圖）';
+COMMENT ON COLUMN ANN_tbAnnouncement.ContentHtml         IS '公告內文（HTML），上限 15MB（15728640 bytes，含內嵌圖片）；寫入前須由後端過濾，防止 XSS；PDF 時由系統轉成圖片後產生，不保留 PDF 原檔';
+COMMENT ON COLUMN ANN_tbAnnouncement.Publisher_User_No   IS '發布者（發起人）帳號 (FK: SYS_tbUser.User_No)；須具公告管理者角色';
+COMMENT ON COLUMN ANN_tbAnnouncement.PublishOrg_id       IS '發布單位 (FK: SYS_tbOrg.Id)；從發布者的有效任職單位選定，預設主要任職；亦為尋找直屬主管的起點';
+COMMENT ON COLUMN ANN_tbAnnouncement.StartTime           IS '上架時間；公告的發布日期以此為準';
+COMMENT ON COLUMN ANN_tbAnnouncement.EndTime             IS '下架時間，須晚於 StartTime；NULL 表示持續上架';
+COMMENT ON COLUMN ANN_tbAnnouncement.IsNotify            IS '上架時是否通知全部公告對象';
+COMMENT ON COLUMN ANN_tbAnnouncement.Notified_dt         IS '通知送出時間，供排程判斷是否已發送，避免重複；僅 IsNotify = true 可填';
+COMMENT ON COLUMN ANN_tbAnnouncement.IsTop               IS '是否置頂；新增畫面不提供，核准後由資訊處管理者設定';
+COMMENT ON COLUMN ANN_tbAnnouncement.TopOrd              IS '置頂排序，數字小的在前；NULL 表示未調整過排序，不代表不置頂；僅 IsTop = true 可填';
+COMMENT ON COLUMN ANN_tbAnnouncement.Status              IS '簽核狀態：REVIEWING（審核中）／RETURNED（退回）／PUBLISHED（已核准）／REVOKED（手動下架）／VOIDED（作廢，不顯示於管理清單）';
+COMMENT ON COLUMN ANN_tbAnnouncement.Submitted_dt        IS '最後一次送審時間';
+COMMENT ON COLUMN ANN_tbAnnouncement.Reviewer_User_No    IS '應審核的直屬主管帳號 (FK: SYS_tbUser.User_No)；送審時由應用層帶入，不可為發布者本人';
+COMMENT ON COLUMN ANN_tbAnnouncement.Reviewed_dt         IS '最後一次審核時間；REVIEWING 為 NULL，其他狀態必填';
+COMMENT ON COLUMN ANN_tbAnnouncement.ReviewedBy_User_No  IS '實際審核人帳號 (FK: SYS_tbUser.User_No)；代理審核時為代理人，不可為發布者本人；必填條件同 Reviewed_dt';
+COMMENT ON COLUMN ANN_tbAnnouncement.ReviewComment       IS '最後一次審核意見；RETURNED 必填（退回原因）';
+COMMENT ON COLUMN ANN_tbAnnouncement.Revoked_dt          IS '手動下架時間；僅 REVOKED 有值且必填';
+COMMENT ON COLUMN ANN_tbAnnouncement.Revoked_user        IS '手動下架人員（發布者本人或系統管理員）；僅 REVOKED 有值且必填';
+COMMENT ON COLUMN ANN_tbAnnouncement.RevokeReason        IS '手動下架原因；僅 REVOKED 可填';
+COMMENT ON COLUMN ANN_tbAnnouncement.update_dt           IS '更新時間';
+COMMENT ON COLUMN ANN_tbAnnouncement.update_user         IS '更新人員';
+COMMENT ON COLUMN ANN_tbAnnouncement.insert_dt           IS '新增時間';
+COMMENT ON COLUMN ANN_tbAnnouncement.insert_user         IS '新增人員';
+
+CREATE INDEX ix_ann_tbannouncement_published ON ANN_tbAnnouncement (StartTime, EndTime) WHERE Status = 'PUBLISHED';
+CREATE INDEX ix_ann_tbannouncement_reviewer  ON ANN_tbAnnouncement (Reviewer_User_No) WHERE Status = 'REVIEWING';
+CREATE INDEX ix_ann_tbannouncement_publisher ON ANN_tbAnnouncement (Publisher_User_No, Status);
+CREATE INDEX ix_ann_tbannouncement_category  ON ANN_tbAnnouncement (Category_id);
+CREATE INDEX ix_ann_tbannouncement_org       ON ANN_tbAnnouncement (PublishOrg_id);
+
+-- 公告守門：限制狀態轉換；內容僅 RETURNED 可修改；置頂僅 PUBLISHED 可設定；不可實體刪除（作廢改 Status = VOIDED）。
+-- 操作者身分（發布者、直屬主管、代理人、公告管理者、系統管理員）由應用層驗證；手動下架限發布者本人或系統管理員。
+CREATE OR REPLACE FUNCTION ann_guard_announcement()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.Status <> 'REVIEWING' OR NEW.IsTop THEN
+            RAISE EXCEPTION 'ANN_tbAnnouncement 新增的公告必須為 REVIEWING 且未置頂';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncement 不可刪除，請改為作廢（%）', OLD.AnnouncementId;
+    END IF;
+
+    -- UPDATE
+    IF (NEW.DocType, NEW.OrgCode, NEW.PeriodKey, NEW.Seq, NEW.Publisher_User_No, NEW.PublishOrg_id)
+       IS DISTINCT FROM (OLD.DocType, OLD.OrgCode, OLD.PeriodKey, OLD.Seq, OLD.Publisher_User_No, OLD.PublishOrg_id) THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncement 不可變更公告編號、發布者或發布單位（%）', OLD.AnnouncementId;
+    END IF;
+
+    IF OLD.Status <> 'RETURNED'
+       AND (NEW.Category_id, NEW.Subject, NEW.ContentType, NEW.ContentHtml, NEW.StartTime, NEW.EndTime, NEW.IsNotify)
+           IS DISTINCT FROM (OLD.Category_id, OLD.Subject, OLD.ContentType, OLD.ContentHtml, OLD.StartTime, OLD.EndTime, OLD.IsNotify) THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncement 狀態 % 不可修改公告內容（%）', OLD.Status, OLD.AnnouncementId;
+    END IF;
+
+    IF OLD.Status <> 'PUBLISHED'
+       AND (NEW.IsTop, NEW.TopOrd) IS DISTINCT FROM (OLD.IsTop, OLD.TopOrd) THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncement 狀態 % 不可變更置頂設定（%）', OLD.Status, OLD.AnnouncementId;
+    END IF;
+
+    IF NEW.Status <> OLD.Status
+       AND (OLD.Status, NEW.Status) NOT IN (
+            ('REVIEWING', 'PUBLISHED'),
+            ('REVIEWING', 'RETURNED'),
+            ('RETURNED', 'REVIEWING'),
+            ('RETURNED', 'VOIDED'),
+            ('PUBLISHED', 'REVOKED')) THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncement 不允許的狀態轉換：% → %（%）', OLD.Status, NEW.Status, OLD.AnnouncementId;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_ann_tbannouncement_guard
+BEFORE INSERT OR UPDATE OR DELETE ON ANN_tbAnnouncement
+FOR EACH ROW
+EXECUTE FUNCTION ann_guard_announcement();
+
+-- ----------------------------------------------------------------------------
+-- ANN_tbAnnouncementTarget（公告對象表）
+-- 多筆採 OR；以讀者開啟當下的任職單位與群組判斷，不展開名單。
+-- 首次送審寫入順序：主檔 → 對象 → SUBMIT 審核紀錄（同一交易）。
+-- ----------------------------------------------------------------------------
+CREATE TABLE ANN_tbAnnouncementTarget (
+    Id              integer     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    AnnouncementId  varchar(40) NOT NULL REFERENCES ANN_tbAnnouncement (AnnouncementId),
+    TargetType      varchar(10) NOT NULL,
+    User_No         varchar(20) REFERENCES SYS_tbUser (User_No),
+    UserGroup_id    integer     REFERENCES SYS_tbGroup (Id),
+    Org_id          integer     REFERENCES SYS_tbOrg (Id),
+    insert_dt       timestamp   NOT NULL DEFAULT now(),
+    insert_user     varchar(20),
+    CONSTRAINT ck_ann_tbannouncementtarget_target CHECK (
+        (TargetType = 'ALL'      AND User_No IS NULL     AND UserGroup_id IS NULL     AND Org_id IS NULL)
+        OR (TargetType = 'USER'  AND User_No IS NOT NULL AND UserGroup_id IS NULL     AND Org_id IS NULL)
+        OR (TargetType = 'GROUP' AND User_No IS NULL     AND UserGroup_id IS NOT NULL AND Org_id IS NULL)
+        OR (TargetType = 'ORG'   AND User_No IS NULL     AND UserGroup_id IS NULL     AND Org_id IS NOT NULL)
+    )
+);
+
+COMMENT ON TABLE  ANN_tbAnnouncementTarget IS '公告對象表；多筆採 OR，無符合對象時不可見';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.Id             IS '流水號 (PK)';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.AnnouncementId IS '公告編號 (FK: ANN_tbAnnouncement.AnnouncementId)';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.TargetType     IS '對象類型：ALL（所有登入使用者）／USER（指定人員）／GROUP（使用者群組）／ORG（組織，含下層）';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.User_No        IS 'TargetType=USER 時的使用者帳號 (FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.UserGroup_id   IS 'TargetType=GROUP 時的使用者群組 id (FK: SYS_tbGroup.Id)；群組停用不影響既有公告';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.Org_id         IS 'TargetType=ORG 時的組織 id (FK: SYS_tbOrg.Id)，包含所有下層組織';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.insert_dt      IS '新增時間';
+COMMENT ON COLUMN ANN_tbAnnouncementTarget.insert_user    IS '新增人員';
+
+CREATE UNIQUE INDEX ux_ann_tbannouncementtarget_all
+    ON ANN_tbAnnouncementTarget (AnnouncementId) WHERE TargetType = 'ALL';
+CREATE UNIQUE INDEX ux_ann_tbannouncementtarget_user
+    ON ANN_tbAnnouncementTarget (AnnouncementId, User_No) WHERE TargetType = 'USER';
+CREATE UNIQUE INDEX ux_ann_tbannouncementtarget_group
+    ON ANN_tbAnnouncementTarget (AnnouncementId, UserGroup_id) WHERE TargetType = 'GROUP';
+CREATE UNIQUE INDEX ux_ann_tbannouncementtarget_org
+    ON ANN_tbAnnouncementTarget (AnnouncementId, Org_id) WHERE TargetType = 'ORG';
+CREATE INDEX ix_ann_tbannouncementtarget_announcement ON ANN_tbAnnouncementTarget (AnnouncementId);
+CREATE INDEX ix_ann_tbannouncementtarget_user  ON ANN_tbAnnouncementTarget (User_No)      WHERE User_No IS NOT NULL;
+CREATE INDEX ix_ann_tbannouncementtarget_group ON ANN_tbAnnouncementTarget (UserGroup_id) WHERE UserGroup_id IS NOT NULL;
+CREATE INDEX ix_ann_tbannouncementtarget_org   ON ANN_tbAnnouncementTarget (Org_id)       WHERE Org_id IS NOT NULL;
+
+-- 對象守門：公告為 RETURNED，或首次送審尚未寫入審核紀錄時，才可新增、刪除；一律不可修改。
+-- 以 FOR SHARE 鎖住公告列，避免與重新送審並行時漏擋。
+CREATE OR REPLACE FUNCTION ann_guard_announcementtarget()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_id      varchar(40);
+    v_status  varchar(15);
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        RAISE EXCEPTION 'ANN_tbAnnouncementTarget 不可修改，請刪除後新增';
+    END IF;
+
+    v_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.AnnouncementId ELSE NEW.AnnouncementId END;
+
+    SELECT Status INTO v_status
+      FROM ANN_tbAnnouncement
+     WHERE AnnouncementId = v_id
+       FOR SHARE;
+
+    IF v_status = 'RETURNED'
+       OR (v_status = 'REVIEWING'
+           AND NOT EXISTS (SELECT 1 FROM ANN_ttAnnouncementReview WHERE AnnouncementId = v_id)) THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    RAISE EXCEPTION 'ANN_tbAnnouncementTarget 公告 % 狀態 % 不可異動對象', v_id, COALESCE(v_status, '（不存在）');
+END;
+$$;
+
+CREATE TRIGGER trg_ann_tbannouncementtarget_guard
+BEFORE INSERT OR UPDATE OR DELETE ON ANN_tbAnnouncementTarget
+FOR EACH ROW
+EXECUTE FUNCTION ann_guard_announcementtarget();
+
+-- ----------------------------------------------------------------------------
+-- ANN_ttAnnouncementReview（公告審核紀錄表）
+-- 每次送審、核准、退回、改派、手動下架、作廢各寫入一筆，與主檔狀態異動同一交易；append-only。
+-- ----------------------------------------------------------------------------
+CREATE TABLE ANN_ttAnnouncementReview (
+    Id                  bigint       GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    AnnouncementId      varchar(40)  NOT NULL REFERENCES ANN_tbAnnouncement (AnnouncementId),
+    Action              varchar(10)  NOT NULL,
+    FromStatus          varchar(15),
+    ToStatus            varchar(15)  NOT NULL,
+    Actor_User_No       varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    Reviewer_User_No    varchar(20)  NOT NULL REFERENCES SYS_tbUser (User_No),
+    OnBehalfOf_User_No  varchar(20)  REFERENCES SYS_tbUser (User_No),
+    Comment             varchar(500),
+    Action_dt           timestamp    NOT NULL DEFAULT now(),
+    CONSTRAINT ck_ann_ttannouncementreview_from CHECK (Action = 'SUBMIT' OR FromStatus IS NOT NULL),
+    CONSTRAINT ck_ann_ttannouncementreview_action CHECK (
+        (Action = 'SUBMIT'      AND (FromStatus IS NULL OR FromStatus = 'RETURNED') AND ToStatus = 'REVIEWING')
+        OR (Action = 'APPROVE'  AND FromStatus = 'REVIEWING' AND ToStatus = 'PUBLISHED')
+        OR (Action = 'RETURN'   AND FromStatus = 'REVIEWING' AND ToStatus = 'RETURNED')
+        OR (Action = 'REASSIGN' AND FromStatus = 'REVIEWING' AND ToStatus = 'REVIEWING')
+        OR (Action = 'REVOKE'   AND FromStatus = 'PUBLISHED' AND ToStatus = 'REVOKED')
+        OR (Action = 'VOID'     AND FromStatus = 'RETURNED'  AND ToStatus = 'VOIDED')
+    ),
+    -- 審核動作須由應審核人本人執行，或標示代理；其他動作不可標示代理
+    CONSTRAINT ck_ann_ttannouncementreview_actor CHECK (
+        CASE WHEN Action IN ('APPROVE', 'RETURN')
+             THEN (Actor_User_No = Reviewer_User_No AND OnBehalfOf_User_No IS NULL)
+                  OR (Actor_User_No <> Reviewer_User_No AND OnBehalfOf_User_No IS NOT NULL
+                      AND OnBehalfOf_User_No = Reviewer_User_No)
+             ELSE OnBehalfOf_User_No IS NULL
+        END
+    ),
+    CONSTRAINT ck_ann_ttannouncementreview_comment CHECK (Action <> 'RETURN' OR btrim(COALESCE(Comment, '')) <> '')
+);
+
+COMMENT ON TABLE  ANN_ttAnnouncementReview IS '公告審核紀錄表；append-only，與主檔狀態異動同一交易寫入';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Id                 IS '流水號 (PK)';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.AnnouncementId     IS '公告編號 (FK: ANN_tbAnnouncement.AnnouncementId)';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Action             IS '動作：SUBMIT（送審，含退回後重送）／APPROVE（核准）／RETURN（退回）／REASSIGN（改派審核人）／REVOKE（手動下架）／VOID（作廢）';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.FromStatus         IS '動作前的公告狀態；首次送審為 NULL，其他動作必填';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.ToStatus           IS '動作後的公告狀態';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Actor_User_No      IS '實際執行人帳號 (FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Reviewer_User_No   IS '動作當下的應審核主管帳號 (FK: SYS_tbUser.User_No)，快照保存；REASSIGN 為改派後的審核人';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.OnBehalfOf_User_No IS '代理審核時的原應審核人帳號 (FK: SYS_tbUser.User_No)；非代理為 NULL';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Comment            IS '審核意見／改派、手動下架或作廢原因；RETURN 必填';
+COMMENT ON COLUMN ANN_ttAnnouncementReview.Action_dt          IS '執行時間';
+
+CREATE INDEX ix_ann_ttannouncementreview_announcement ON ANN_ttAnnouncementReview (AnnouncementId, Action_dt);
+CREATE INDEX ix_ann_ttannouncementreview_actor        ON ANN_ttAnnouncementReview (Actor_User_No, Action_dt);
+
+CREATE OR REPLACE FUNCTION ann_prevent_announcementreview_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'ANN_ttAnnouncementReview 為 append-only，不允許 %', TG_OP;
+END;
+$$;
+
+CREATE TRIGGER trg_ann_ttannouncementreview_prevent_change
+BEFORE UPDATE OR DELETE ON ANN_ttAnnouncementReview
+FOR EACH ROW
+EXECUTE FUNCTION ann_prevent_announcementreview_change();
+
+-- ----------------------------------------------------------------------------
+-- ANN_ttAnnouncementRead（公告點閱紀錄表）
+-- 每人每則公告一列；有列即已讀，每開啟一次明細 ReadCount 加 1（INSERT ... ON CONFLICT DO UPDATE）。
+-- ----------------------------------------------------------------------------
+CREATE TABLE ANN_ttAnnouncementRead (
+    AnnouncementId  varchar(40) NOT NULL REFERENCES ANN_tbAnnouncement (AnnouncementId),
+    User_No         varchar(20) NOT NULL REFERENCES SYS_tbUser (User_No),
+    ReadCount       integer     NOT NULL DEFAULT 1,
+    FirstRead_dt    timestamp   NOT NULL DEFAULT now(),
+    LastRead_dt     timestamp   NOT NULL DEFAULT now(),
+    PRIMARY KEY (AnnouncementId, User_No),
+    CONSTRAINT ck_ann_ttannouncementread_count CHECK (ReadCount > 0),
+    CONSTRAINT ck_ann_ttannouncementread_time  CHECK (LastRead_dt >= FirstRead_dt)
+);
+
+COMMENT ON TABLE  ANN_ttAnnouncementRead IS '公告點閱紀錄表；以使用者帳號為單位，每人每則公告一列，有列即為已讀';
+COMMENT ON COLUMN ANN_ttAnnouncementRead.AnnouncementId IS '公告編號 (PK，FK: ANN_tbAnnouncement.AnnouncementId)';
+COMMENT ON COLUMN ANN_ttAnnouncementRead.User_No        IS '閱讀者帳號 (PK，FK: SYS_tbUser.User_No)';
+COMMENT ON COLUMN ANN_ttAnnouncementRead.ReadCount      IS '該帳號的累計點閱次數，須大於 0';
+COMMENT ON COLUMN ANN_ttAnnouncementRead.FirstRead_dt   IS '首次閱讀時間（即已讀時間）';
+COMMENT ON COLUMN ANN_ttAnnouncementRead.LastRead_dt    IS '最近一次閱讀時間，不早於 FirstRead_dt';
+
+CREATE INDEX ix_ann_ttannouncementread_user ON ANN_ttAnnouncementRead (User_No);
 
 -- ============================================================================
 -- 書表報表資料表（模組代碼 RPT）

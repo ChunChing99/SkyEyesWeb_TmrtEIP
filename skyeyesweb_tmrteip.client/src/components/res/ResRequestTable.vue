@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 資源申請清單（我的申請／待我審核／總務辦理共用）；點選列開啟詳細抽屜
+// 資源申請清單（我的申請／待我審核／總務辦理共用）；點選列開啟詳細浮窗
 import { orgName, REQUEST_STATUS, RESOURCE_TYPES, ResDemoService, USAGE_MODES, userName, type ResRequest } from '@/pages/RES/resDemoService';
 
 withDefaults(

@@ -3,12 +3,20 @@
 // 自訂首頁中本元件可能被放在任一寬度的欄位，因此自帶 grid，並以 container query（@container）
 // 依「所在欄位寬度」而非視窗寬度決定每列卡片數。
 import { HomeDemoService, type HomeStat } from '@/pages/Home/homeDemoService';
-import { onMounted, ref } from 'vue';
+import { AnnDemoService } from '@/pages/ANN/annDemoService';
+import { HOME_USER } from '@/pages/RES/resDemoService';
+import { computed, onMounted, ref } from 'vue';
 
-const stats = ref<HomeStat[]>([]);
+const baseStats = ref<HomeStat[]>([]);
+
+/** 未讀公告改由公告管理 DEMO 即時計算，閱讀後數字隨之減少 */
+const stats = computed(() => {
+    const unread = AnnDemoService.board(HOME_USER).filter((a) => !AnnDemoService.isRead(a.AnnouncementId, HOME_USER));
+    return baseStats.value.map((s) => (s.label === '未讀公告' ? { ...s, value: String(unread.length), highlight: `${unread.filter((a) => a.IsTop).length} 則` } : s));
+});
 
 onMounted(async () => {
-    stats.value = await HomeDemoService.getStats();
+    baseStats.value = await HomeDemoService.getStats();
 });
 </script>
 

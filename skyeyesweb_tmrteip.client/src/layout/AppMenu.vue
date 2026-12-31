@@ -42,6 +42,13 @@ const model = ref<MenuItem[]>([
         ]
     },
     {
+        label: '公告管理',
+        items: [
+            // 公告管理：公告清單／公告審核／置頂排序／分類維護（DEMO，可切換身分）；由直屬主管審核，不走電子簽核
+            { label: '公告管理', icon: 'pi pi-fw pi-megaphone', to: '/ANN/AnnouncementAdmin' }
+        ]
+    },
+    {
         label: '知識管理',
         items: [
             // 知識管理後台：知識清單／分類維護／操作紀錄（DEMO）；前台知識查詢尚未建置

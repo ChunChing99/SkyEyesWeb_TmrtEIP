@@ -16,6 +16,7 @@ import { Mandarin } from 'flatpickr/dist/l10n/zh.js'
 import PrimeVue from 'primevue/config'
 import ConfirmationService from 'primevue/confirmationservice'
 import ToastService from 'primevue/toastservice'
+import Dialog from 'primevue/dialog'
 import Aura from '@primeuix/themes/aura'
 
 import 'primeicons/primeicons.css'
@@ -30,11 +31,24 @@ import { applyThemeConfig as applySakaiThemeConfig, fetchDefaultThemeConfig } fr
 //#endregion
 
 /**
+ * 全站浮窗按 Esc 不關閉，避免誤觸而遺失輸入中的內容。
+ * PrimeVue 沒有元件屬性的全域設定，改寫 Dialog 的 closeOnEscape 預設值；ConfirmDialog 內部也使用 Dialog，一併生效。
+ * 個別浮窗需要 Esc 關閉時，自行加上 closeOnEscape 即可。
+ */
+function disableDialogEscape() {
+  const base = (Dialog as unknown as { extends?: { props?: { closeOnEscape?: { default: boolean } } } }).extends
+  const prop = base?.props?.closeOnEscape
+  if (prop) prop.default = false
+  else console.error('PrimeVue Dialog 結構已變更，無法停用 Esc 關閉浮窗')
+}
+
+/**
  * 應用程式初始化入口。
  * - 先初始化 router（包含動態路由/權限等設定）
  * - 建立 Vue App 並掛載 PrimeVue 與 router
  */
 async function bootstrap() {
+  disableDialogEscape()
   await initializeRouter()
   const app = createApp(App)
   app.use(router)

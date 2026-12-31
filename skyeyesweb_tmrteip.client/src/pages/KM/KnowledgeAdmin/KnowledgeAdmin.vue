@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 知識管理後台（DEMO）：依 docs/schemas/database_schema.md「知識管理資料表」建置。
 //   知識清單：KM_tbKnowledge（主檔）＋ KM_ttKnowledgeVersion（上架版本／進行中版本），左側以 KM_tbCategory 分類樹篩選；
-//             點選後開啟詳細抽屜（components/km/KmKnowledgeDetail.vue）處理改版、草稿編輯、送審、停用。
+//             點選後開啟詳細浮窗（components/km/KmKnowledgeDetail.vue）處理改版、草稿編輯、送審、停用。
 //   分類維護：KM_tbCategory 樹狀多層級（components/km/KmCategoryManager.vue）。
 //   操作紀錄：KM_ttKnowledgeLog（components/km/KmLogTable.vue）。
 // 資料來自 kmDemoService.ts，不串接後端，重新整理頁面即還原。
@@ -116,7 +116,7 @@ function orgLabel(code: string): string {
 
 //#endregion
 
-//#region 詳細抽屜
+//#region 詳細浮窗
 
 const detailVisible = ref(false);
 const detailId = ref<string | null>(null);
